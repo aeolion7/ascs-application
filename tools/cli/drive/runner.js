@@ -38,7 +38,9 @@
             if (!element) throw new Error(`Nothing to click: ${target}`);
             element.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
             element.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
-            element.click();
+            // SVG elements have no click() of their own.
+            if (typeof element.click === "function") element.click();
+            else element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
             return element;
         },
         key(key, options = {}, target = document.activeElement ?? document.body) {
@@ -131,6 +133,168 @@
         },
         hostTimes: async () => Object.fromEntries(String(await drive.request("times")).split(",").map(pair => pair.split("=")).map(([key, value]) => [key, Number(value)])),
         log: text => drive.send("log", text),
+
+        // ---- the large pass (2.12.1): checks recorded by item and part.
+        // A plan's checks go into its result as `checks`; one failing part
+        // never stops the rest.
+        checks: [],
+        // ok true/false, or a string: the reason it failed.
+        check(item, part, ok, detail = "") {
+            const passed = ok === true;
+            d.checks.push({ item: String(item), part, ok: passed, detail: passed ? String(detail || "") : String(typeof ok === "string" ? ok : detail || "failed").slice(0, 400) });
+            return passed;
+        },
+        // Runs fn (it returns true, false or a reason, or throws) as one check.
+        async test(item, part, fn) {
+            try {
+                return d.check(item, part, await fn());
+            } catch (error) {
+                return d.check(item, part, `threw: ${String(error?.message ?? error)}`);
+            }
+        },
+        // A part the plan can't settle, recorded so the user sees it.
+        needsYou(item, part, why = "") {
+            d.checks.push({ item: String(item), part, ok: null, detail: why });
+        },
+        // One area of a pass plan: an error in it is recorded and the next runs.
+        async section(name, run) {
+            try {
+                await run();
+            } catch (error) {
+                d.check("plan", name, `the plan stopped: ${String(error?.stack ?? error).slice(0, 300)}`);
+            }
+        },
+        // A page, and a tab in it by its data-section-tab.
+        async open(view, tab = "") {
+            if (!document.getElementById(view)?.classList.contains("active")) {
+                navigate(view);
+                await wait(400);
+            }
+            if (tab) {
+                const button = document.querySelector(`#${view} [role="tab"][data-section-tab="${tab}"]`);
+                if (!button) throw new Error(`No tab ${tab} on ${view}.`);
+                if (button.getAttribute("aria-selected") !== "true") {
+                    d.click(button);
+                    await wait(300);
+                }
+            }
+            await d.paint();
+        },
+        toastText: () => (document.getElementById("toast")?.classList.contains("show") ? document.getElementById("toast").firstChild?.textContent ?? "" : ""),
+        async toastAction() {
+            const button = document.querySelector("#toast.show .toast-action");
+            if (!button) throw new Error("No toast action showing.");
+            d.click(button);
+            await d.paint();
+        },
+        hideToast: () => document.getElementById("toast")?.classList.remove("show"),
+        // A value typed into a field (or chosen in a select), with its events.
+        type(field, text) {
+            const input = typeof field === "string" ? document.querySelector(field) : field;
+            if (!input) throw new Error(`No field ${field}.`);
+            input.focus();
+            input.value = text;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+            return input;
+        },
+        read: path => d.host("read", path),
+        // Waits for AHK to have written a file in the copy's data, and gives its text.
+        async readUntil(path, test, ms = 4000) {
+            let text = "";
+            const end = performance.now() + ms;
+            while (performance.now() < end) {
+                text = String(await d.read(path));
+                if (test(text)) return text;
+                await wait(150);
+            }
+            return text;
+        },
+        async textSize(size) {
+            const select = document.getElementById("textSize");
+            select.value = String(size);
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+            await d.paint();
+        },
+        // Pointer and mouse events at a point inside an element (client coordinates).
+        point(target, x, y, type, options = {}) {
+            const element = typeof target === "string" ? document.querySelector(target) : target;
+            const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, buttons: 1, pointerId: 1, pointerType: "mouse", isPrimary: true, view: window, ...options };
+            const PointerType = type.startsWith("pointer") ? PointerEvent : type === "wheel" ? WheelEvent : MouseEvent;
+            return element.dispatchEvent(new PointerType(type, init));
+        },
+        center(target) {
+            const element = typeof target === "string" ? document.querySelector(target) : target;
+            const box = element.getBoundingClientRect();
+            return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        },
+        hoverAt(target, x, y, options = {}) {
+            for (const type of ["pointerover", "pointerenter", "mouseover", "pointermove", "mousemove"]) d.point(target, x, y, type, { buttons: 0, ...options });
+        },
+        clickAt(target, x, y, options = {}) {
+            d.hoverAt(target, x, y, options);
+            d.point(target, x, y, "pointerdown", options);
+            d.point(target, x, y, "mousedown", options);
+            d.point(target, x, y, "pointerup", { buttons: 0, ...options });
+            d.point(target, x, y, "mouseup", { buttons: 0, ...options });
+            d.point(target, x, y, "click", { buttons: 0, ...options });
+        },
+        // A right-click: true when the page stopped the browser's own menu.
+        rightClickAt(target, x, y, options = {}) {
+            const right = { button: 2, buttons: 2, ...options };
+            d.point(target, x, y, "pointerdown", right);
+            d.point(target, x, y, "mousedown", right);
+            d.point(target, x, y, "pointerup", { ...right, buttons: 0 });
+            d.point(target, x, y, "mouseup", { ...right, buttons: 0 });
+            return !d.point(target, x, y, "contextmenu", { ...right, buttons: 0 });
+        },
+        leave(target) {
+            const element = typeof target === "string" ? document.querySelector(target) : target;
+            for (const type of ["pointerout", "pointerleave", "mouseout", "mouseleave"]) element.dispatchEvent(new PointerEvent(type, { bubbles: type.endsWith("out"), pointerType: "mouse" }));
+        },
+        // One notch of a wheel (100 px), or deltaX for a sideways one.
+        wheel(target, { deltaX = 0, deltaY = 0, shiftKey = false, at } = {}) {
+            const element = typeof target === "string" ? document.querySelector(target) : target;
+            const { x, y } = at ?? d.center(element);
+            return d.point(element, x, y, "wheel", { deltaX, deltaY, deltaMode: 0, shiftKey, buttons: 0 });
+        },
+        // Sounds the page started since mark() (drive.audio, instrument.js).
+        audioMark: () => drive.audio.events.length,
+        audioSince: mark => drive.audio.events.slice(mark),
+        audioLive: () => drive.audio.live.size,
+        // Wraps one of the page's global functions (a function declaration, so
+        // its callers reach it through the global object) and keeps what
+        // record(args, result) makes of each call, in d.spied[name].
+        spied: {},
+        spy(name, record = args => args) {
+            const real = window[name];
+            if (typeof real !== "function") throw new Error(`No function ${name} to watch.`);
+            if (real.__driveReal) return d.spied[name];
+            const calls = d.spied[name] = [];
+            const wrapped = function (...args) {
+                const result = real.apply(this, args);
+                try { calls.push({ at: Math.round(performance.now()), ...record(args, result) }); } catch { /* not recorded */ }
+                if (calls.length > 20000) calls.splice(0, 5000);
+                return result;
+            };
+            wrapped.__driveReal = real;
+            window[name] = wrapped;
+            return calls;
+        },
+        // Boxes that overlap by more than a pixel each way.
+        overlaps(a, b) {
+            const one = a.getBoundingClientRect(), two = b.getBoundingClientRect();
+            return Math.min(one.right, two.right) - Math.max(one.left, two.left) > 1 && Math.min(one.bottom, two.bottom) - Math.max(one.top, two.top) > 1;
+        },
+        // Inside the window, whole.
+        onScreen(element) {
+            const box = element.getBoundingClientRect();
+            return box.left >= -1 && box.top >= -1 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1;
+        },
+        // AutoHotkey's side, through the hook's own small list of calls.
+        // The channel turns tabs and line breaks into spaces, so a host call
+        // carries %, tab, CR and LF as %25, %09, %0D and %0A (the hook decodes them).
+        host: (call, data = "") => drive.request("host", `${call}|${String(data).replace(/[%\t\r\n]/g, character => `%${character.charCodeAt(0).toString(16).padStart(2, "0").toUpperCase()}`)}`),
         async save(name, text) {
             for (let index = 0; index < text.length || index === 0; index += 20000)
                 await drive.request("write", `${name}|${text.slice(index, index + 20000)}`);
@@ -154,6 +318,7 @@
         } catch (error) {
             result = { phase, ok: false, error: String(error?.stack ?? error) };
         }
+        if (d.checks.length) result.checks = d.checks;
         result.errorsAll = drive.errors;
         await d.save("result.json", JSON.stringify(result));
         drive.send("done", result.ok ? "ok" : "failed");

@@ -135,7 +135,7 @@
             // 2.3.0: the Conservatory and its metronome, with a stand-in for the
             // audio, so nothing sounds. Clicks are counted as they're booked.
             {
-                const heard = { clicks: 0, suspended: 0, resumed: 0, sources: [], rooms: 0, places: [] };
+                const heard = { clicks: 0, suspended: 0, resumed: 0, sources: [], rooms: 0, places: [], starts: [] };
                 class FakeParam { setValueAtTime() {} exponentialRampToValueAtTime() {} linearRampToValueAtTime() {} setTargetAtTime(value) { this.target = value; } cancelScheduledValues() {} }
                 class FakeNode {
                     constructor() { this.gain = new FakeParam(); this.frequency = new FakeParam(); this.frequency.value = 0; this.Q = new FakeParam(); this.playbackRate = { value: 1 }; }
@@ -143,7 +143,7 @@
                     disconnect() {}
                     addEventListener(type, listener) { (this.listeners ??= {})[type] = listener; }
                     setPeriodicWave() {}
-                    start() { heard.clicks += 1; }
+                    start(when) { heard.clicks += 1; heard.starts.push(when); }
                     stop() { this.stopped = true; }
                 }
                 class FakeAudio {
@@ -584,6 +584,36 @@
                         checks.push(["Counterpoint: and the name opens Rules", !$("cpRulesPanel").hidden ? [] : ["closed"]]);
                         setCpExercise(MaestroCounterpoint.cantusExercise({ mode: "dorian", final: "D" }));
                         checks.push(["Counterpoint: a cantus firmus has no styles, and lists its own rules", $("cpRuleStyleRow").hidden && $("cpRuleList").querySelector('[data-rule="tritone"]') && !$("cpRuleList").querySelector('[data-rule="parallel"]') ? [] : ["styles shown"]]);
+                        // 2.12.1: at 1600 a four-part exercise's rules in Bach's style fit in the room the panel has beside the sidebar
+                        // (about 1180 px; this page gives it more); they scrolled sideways, the third column cut off.
+                        setCpExercise(MaestroCounterpoint.withStyle(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "C", mode: "major", progression: ["I", "IV", "V", "I"], title: "Rules, four parts" }), "bach"));
+                        toggleConsPopover("cpRules", false);
+                        toggleConsPopover("cpRules", true);
+                        $("cpRulesPanel").style.maxWidth = "1180px";
+                        const rulesRoom = [$("cpRulesPanel").scrollWidth, $("cpRulesPanel").clientWidth];
+                        $("cpRulesPanel").style.maxWidth = "";
+                        checks.push(["2.12.1: Rules in four parts doesn't scroll sideways in a 1600 window", $("cpRuleList").querySelectorAll("fieldset").length === 3 && rulesRoom[1] > 1000 && rulesRoom[0] <= rulesRoom[1] + 1 ? [] : [`${rulesRoom[0]} in ${rulesRoom[1]}`]]);
+                        // 2.12.1: at 2540 with Largest text the panel has about 1606 px and its rules took 1667: the
+                        // fix was for narrow windows only. Measured in a frame 2540 wide, as this page is 1600.
+                        const rulesFrame = document.createElement("iframe");
+                        rulesFrame.style.cssText = "position: fixed; left: 0; top: 0; width: 2540px; height: 1224px; border: 0; visibility: hidden";
+                        const rulesSheets = [...document.querySelectorAll('link[rel="stylesheet"]')].map(link => `<link rel="stylesheet" href="${link.href}">`).join("");
+                        rulesFrame.srcdoc = `<!DOCTYPE html><html><head>${rulesSheets}</head><body>${$("cpRulesPanel").outerHTML}</body></html>`;
+                        const rulesFrameLoaded = new Promise(resolve => rulesFrame.addEventListener("load", resolve, { once: true }));
+                        document.body.append(rulesFrame);
+                        await Promise.race([rulesFrameLoaded, pause(3000)]);
+                        const wideRoom = [0, 0];
+                        const framePanel = rulesFrame.contentDocument?.getElementById("cpRulesPanel");
+                        if (framePanel) {
+                            rulesFrame.contentDocument.documentElement.style.setProperty("--text-scale", "1.2");
+                            framePanel.hidden = false;
+                            framePanel.style.maxWidth = "1606px";
+                            wideRoom[0] = framePanel.scrollWidth;
+                            wideRoom[1] = framePanel.clientWidth;
+                        }
+                        const frameWidth = rulesFrame.contentWindow?.innerWidth;
+                        rulesFrame.remove();
+                        checks.push(["2.12.1: Rules in four parts doesn't scroll sideways at 2540 with Largest text", frameWidth === 2540 && wideRoom[1] > 1500 && wideRoom[0] <= wideRoom[1] + 1 ? [] : [`${wideRoom[0]} in ${wideRoom[1]}, frame ${frameWidth}`]]);
                         setCpRulesOff(rulesBefore);
                         cp.styles = stylesBefore;
                         setCpExercise(exerciseBefore211);
@@ -661,6 +691,30 @@
                         setMetroTempo(metro.settings.tempo / 2);
                         $("consPlayScale").click();
                         checks.push(["and Stop stops it", cons.scalePlay === null && $("consPlayScale").textContent === "Play scale" ? [] : ["playing"]]);
+                        // 2.12.1: the notes evenly spaced on the audio clock, though the audio takes
+                        // a varying moment to be ready for each batch, as WebView2's does (they were up to 11 ms off).
+                        {
+                            const realReady = window.readyConsAudio;
+                            const kept = { tempo: metro.settings.tempo, count: metro.settings.count };
+                            let turn = 0;
+                            window.readyConsAudio = async (...args) => {
+                                const context = await realReady(...args);
+                                await pause(turn++ % 2 ? 14 : 2);
+                                return context;
+                            };
+                            metro.settings.tempo = 300;
+                            metro.settings.count = "sixteenth";
+                            const from = heard.starts.length;
+                            $("consPlayScale").click();
+                            for (let waited = 0; cons.scalePlay && waited < 3000; waited += 50) await pause(50);
+                            const notes = heard.starts.slice(from);
+                            const step = 60 / 300 / 4;
+                            const off = notes.slice(1).reduce((most, when, at) => Math.max(most, Math.abs(when - notes[at] - step)), 0);
+                            checks.push(["2.12.1: Play scale's notes evenly spaced on the audio clock, though the audio is a moment late to be ready", notes.length === 15 && off < 0.0005 ? [] : [`${notes.length} notes, worst off by ${Math.round(off * 1e4) / 10} ms`]]);
+                            window.readyConsAudio = realReady;
+                            Object.assign(metro.settings, kept);
+                            if (cons.scalePlay) $("consPlayScale").click();
+                        }
                         navigate("notes");
                         checks.push(["leaving the page ends the drone", cons.drone === null ? [] : ["droning"]]);
                         navigate("conservatory");
@@ -1209,13 +1263,31 @@
                             const writtenToken = () => progSketch().sections[0].bars[2][0];
                             $("progVoicingNext").click();
                             const steppedTo = progVoicings().choices[shownShape.index][(firstChoice + 1) % shownShape.count];
-                            checks.push(["2.7.0: › another voicing, written into the song as its notes, a format 2 chart, and Reset offered", progVoicingNow({ picked: true }).chosen === (firstChoice + 1) % shownShape.count && writtenToken() === `Dm7=${steppedTo.midis.join(".")}` && progSongText().startsWith("Maestro chart 2\n") && !$("progVoicingReset").hidden && $("progSheet").querySelectorAll(".prog-chord")[2].getAttribute("aria-label").endsWith("its voicing written") ? [] : [writtenToken(), progVoicingNow({ picked: true }).chosen, firstChoice]]);
+                            checks.push(["2.7.0: › another voicing, written into the song as its notes, a format 2 chart, and Reset offered", progVoicingNow({ picked: true }).chosen === (firstChoice + 1) % shownShape.count && writtenToken() === `Dm7=${[...new Set(steppedTo.midis)].sort((a, b) => a - b).join(".")}` && progSongText().startsWith("Maestro chart 2\n") && !$("progVoicingReset").hidden && $("progSheet").querySelectorAll(".prog-chord")[2].getAttribute("aria-label").endsWith("its voicing written") ? [] : [writtenToken(), progVoicingNow({ picked: true }).chosen, firstChoice]]);
                             $("progVoicingReset").click();
                             checks.push(["Reset voicing takes it out of the song, chosen again around the rest, with Undo", writtenToken() === "Dm7" && progVoicingNow({ picked: true }).chosen === firstChoice && $("progVoicingReset").hidden && progSongText().startsWith("Maestro chart 1\n") && /Reset the voicing of Dm7/.test($("toast").textContent) ? [] : [writtenToken(), $("toast").textContent]]);
                             lastToastUndo();
-                            checks.push(["Undo puts the voicing back", writtenToken() === `Dm7=${steppedTo.midis.join(".")}` && !$("progVoicingReset").hidden ? [] : [writtenToken()]]);
+                            checks.push(["Undo puts the voicing back", writtenToken() === `Dm7=${[...new Set(steppedTo.midis)].sort((a, b) => a - b).join(".")}` && !$("progVoicingReset").hidden ? [] : [writtenToken()]]);
                             setProgChord("Dm9");
                             checks.push(["another chord in its place drops the voicing", writtenToken() === "Dm9" ? [] : [writtenToken()]]);
+                            // 2.12.1: every voicing a guitar offers can be written, one that doubles a note
+                            // (an open E and the E on the B string) too, as its notes rising; › moves on
+                            // from the shape stepped to, even when another shape sounds the same notes.
+                            if (!consKeyboard()) {
+                                setProgChord("C");
+                                const first = progVoicingNow({ picked: true });
+                                let stuck = 0, unwritten = 0, otherShape = 0;
+                                for (let step = 0; step < first.count; step++) {
+                                    const before = progVoicingNow({ picked: true }).chosen;
+                                    $("progVoicingNext").click();
+                                    const now = progVoicingNow({ picked: true });
+                                    if (now.chosen !== (before + 1) % now.count) stuck++;
+                                    if (!MaestroHarmony.isVoicing(MaestroHarmony.slotVoicing(writtenToken()))) unwritten++;
+                                    if (now.voicing !== progVoicings().choices[now.index][now.chosen]) otherShape++;
+                                }
+                                const doubled = progVoicings().choices[first.index].filter(each => new Set(each.midis).size < each.midis.length).length;
+                                checks.push(["2.12.1: › steps through every voicing of C on a guitar, each written into the song, those that double a note too", first.count > 10 && doubled > 0 && !stuck && !unwritten && !otherShape ? [] : [`${first.count} voicings, ${doubled} doubling a note, ${stuck} stuck, ${unwritten} not written, ${otherShape} shown as another shape`]]);
+                            }
                             setProgChord("Dm7");
                             // 2.7.0: the Staff view, the song on a grand staff, edited note by note.
                             const staffKept = { sketch: structuredClone(progSketch()), at: { ...prog.at } };
@@ -1939,6 +2011,10 @@
                             const nctTones = MaestroCounterpoint.nonChordTones(cp.exercise);
                             const nctLabels = () => [...$("cpStaff").querySelectorAll(".cp-nct-label")];
                             checks.push(["each non-chord tone labeled by its note", nctTones.length > 0 && nctLabels().length === nctTones.length && nctLabels().every(label => label.textContent && label.querySelector("title")?.textContent) ? [] : [nctTones.length, nctLabels().length]]);
+                            // 2.12.1: hovered, a label names its tone and says what makes it one.
+                            const nctTitles = nctLabels().map(label => label.querySelector("title").textContent);
+                            const nctUndefined = nctTitles.filter(title => !/^[A-Z][^:]+: [A-Z].{30,}\.$/.test(title));
+                            checks.push(["2.12.1: each label's tooltip names the tone and defines it", !nctUndefined.length && Object.keys(CP_NCT_DEFINITIONS).every(kind => MaestroCounterpoint.NCT_KINDS.includes(kind)) && MaestroCounterpoint.NCT_KINDS.every(kind => CP_NCT_DEFINITIONS[kind]) ? [] : nctUndefined.slice(0, 3)]);
                             const spans = MaestroCounterpoint.chordSpans(cp.exercise.numerals.length);
                             const numeralX = [...$("cpStaff").querySelectorAll(".cp-beneath:not(.cp-row-label):not(.cp-figure-small)")].map(node => Number(node.getAttribute("x")));
                             const chordX = spans.map(span => cp.drawn.columns.find(column => column.time === span.onset)?.x + 0.8 * cp.drawn.space);
@@ -2525,6 +2601,12 @@
             checks.push(["with no shutdown sound, it says so", $("soundStartup").querySelector(".is-shutdown .sound-board-empty") ? [] : ["blank"]]);
             handleStartupSounds({ signin: [{ weight: 100, file: "a.wav", id: "a.wav", origin: "a.wav", exists: true, changed: false }], shutdown: { file: "b.wav", id: "b.wav", origin: "b.wav", exists: true, changed: false }, taskWarning: "" });
             checks.push(["a shutdown sound is in its own module", $("soundStartup").querySelectorAll(".is-shutdown .sound-assignment").length === 1 && $("soundStartup").querySelectorAll(".is-signin .sound-assignment").length === 1 ? [] : ["wrong rows"]]);
+            // 2.12.1: in the narrow Shutdown Sound card, the bar had no length left beside its figures.
+            soundSections.show("startup");
+            const shutdownRow = $("soundStartup").querySelector(".is-shutdown .sound-assignment");
+            const shutdownBar = shutdownRow?.querySelector(".notify-bar")?.getBoundingClientRect().width ?? 0;
+            checks.push(["2.12.1: the Shutdown Sound card's level bar keeps its length", shutdownRow && shutdownBar >= shutdownRow.getBoundingClientRect().width * 0.6 ? [] : [`bar ${Math.round(shutdownBar)} px`]]);
+            soundSections.show("library");
 
             // Games' Next Up holds its place while RetroAchievements answers.
             navigate("games");
@@ -2814,6 +2896,10 @@
             checks.push(["Logs are on the page", $("systemActivity").contains($("logList")) ? [] : ["list elsewhere"]]);
             checks.push(["another section stops the readings", liveTimer === null ? [] : ["still reading"]]);
             navigate("home");
+            // 2.12.1: under 1701 wide, System showed only its heading and Quick Actions ran out of its module.
+            const podiumSystem = homeModule("system").querySelector(".sys-rows").getBoundingClientRect().height;
+            const podiumSpills = [...document.querySelectorAll("#homeFace .face-stack > .module")].filter(module => module.scrollHeight > module.clientHeight + 1).length;
+            checks.push(["2.12.1: in a window under 1701 wide, System shows its readings and Quick Actions holds its buttons", innerWidth >= 1701 || (podiumSystem >= 20 && !podiumSpills) ? [] : [`System ${Math.round(podiumSystem)} px, ${podiumSpills} spilling`]]);
             checks.push(["leaving the page stops the checks", logState.timer === null ? [] : ["polling"]]);
             sent.clear();
             navigate("dashboard");

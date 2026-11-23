@@ -1643,6 +1643,7 @@ function Get-DriveMedian($values) {
 function Get-DrivePlanOf($result) {
     if ($result.ContainsKey('sizes')) { return 'walk' }
     if ($result.ContainsKey('hidden')) { return 'idle' }
+    if ($result.ContainsKey('checks')) { return 'pass' }
     return 'unknown'
 }
 
@@ -1691,8 +1692,30 @@ function Get-DriveRunsLine($summary) {
     return "Plan $($summary.Plan): $($summary.Runs) run(s), $($summary.Ok) finished ($medians)."
 }
 
+# A large-pass plan's checks (2.12.1): every run's, in order, as passed,
+# failed or needing the user; the failures and those, each on its line.
+function Show-DrivePassSummary([object[]]$runs) {
+    $counts = @{ pass = 0; fail = 0; you = 0 }
+    $lines = [Collections.Generic.List[string]]::new()
+    $number = 0
+    foreach ($run in $runs) {
+        $number++
+        if (-not $run.ok) { $lines.Add("  Run ${number}: the plan stopped: $("$($run.error)".Split("`n")[0])") }
+        foreach ($check in @($run.checks)) {
+            if ($null -eq $check) { continue }
+            if ($check.ok -eq $true) { $counts.pass++; continue }
+            $kind = if ($null -eq $check.ok) { $counts.you++; 'NEEDS YOU' } else { $counts.fail++; 'FAIL' }
+            $lines.Add("  $kind  item $($check.item): $($check.part)$(if ($check.detail) { " ($($check.detail))" })")
+        }
+    }
+    Write-Host "Plan pass: $($runs.Count) run(s): $($counts.pass) passed, $($counts.fail) failed, $($counts.you) for you."
+    $lines | ForEach-Object { Write-Host $_ }
+}
+
 function Show-DriveSummary([string]$folder) {
-    $summary = Get-DriveMetrics (Read-DriveResults $folder)
+    $runs = Read-DriveResults $folder
+    if (@($runs | Where-Object { $_.ContainsKey('checks') }).Count) { Show-DrivePassSummary $runs; return }
+    $summary = Get-DriveMetrics $runs
     Write-Host (Get-DriveRunsLine $summary)
     if ($summary.Plan -eq 'unknown') { Write-Host "  A plan this summary doesn't know: only its errors are counted. The figures are in the result files." }
     foreach ($metric in $summary.Metrics) { Write-Host ('  {0,-48} {1,12}' -f $metric.Name, (Format-DriveValue $metric.Value $metric.Unit)) }
@@ -1702,6 +1725,7 @@ function Compare-DriveResults([string]$before, [string]$after) {
     $old = Get-DriveMetrics (Read-DriveResults $before)
     $new = Get-DriveMetrics (Read-DriveResults $after)
     if ($old.Plan -ne $new.Plan) { Stop-WithError "These are different plans ($($old.Plan) and $($new.Plan)), so they can't be compared." }
+    if ($new.Plan -eq 'pass') { Stop-WithError "A large-pass plan's checks pass or fail; there are no figures to compare. See: maestro drive --summary <folder>" }
     Write-Host "Before: $(Get-DriveRunsLine $old)"
     Write-Host "After:  $(Get-DriveRunsLine $new)"
     Write-Host ('  {0,-48} {1,12} {2,12} {3,8}' -f '', 'before', 'after', 'change')

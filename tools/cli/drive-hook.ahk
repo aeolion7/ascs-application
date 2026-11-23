@@ -77,8 +77,13 @@ Drive_Took(raw) {
     if (text != "") {
         for request in StrSplit(text, "`n")
             try Drive_Handle(request)
-            catch as err
+            catch as err {
                 Isolate_Note("error", "drive: " err.Message)
+                ; Answered all the same, so the plan isn't left waiting.
+                parts := StrSplit(request, "`t", , 3)
+                if (parts.Length >= 2)
+                    try Drive_Reply(parts[1], "error: " err.Message)
+            }
     }
 }
 
@@ -115,6 +120,8 @@ Drive_Handle(request) {
                 answer .= (answer = "" ? "" : ",") key "=" value
         case "write":
             answer := Drive_Write(detail)
+        case "host":
+            answer := Drive_Host(detail)
         case "log":
             Isolate_Note("drive", detail)
         case "done":
@@ -131,6 +138,126 @@ Drive_Reply(id, answer) {
     global ASCS_App
     if (id != "0")
         ASCS_App.ExecuteScriptAsync("window.__maestroDrive.reply(" Integer(id) ", " JsonQuote(answer) ")")
+}
+
+; The large pass (2.12.1): a short list of calls a plan may make on AutoHotkey's
+; side. Files only inside the copy's data folder, by a plain relative path.
+Drive_Host(detail) {
+    split := InStr(detail, "|")
+    call := split ? SubStr(detail, 1, split - 1) : detail
+    rest := split ? SubStr(detail, split + 1) : ""
+    ; Tabs and line breaks come encoded (runner.js), % last.
+    for code, character in Map("%09", "`t", "%0D", "`r", "%0A", "`n", "%25", "%")
+        rest := StrReplace(rest, code, character)
+    switch call {
+        case "read":
+            path := Drive_DataPath(rest)
+            if (path = "")
+                return "refused"
+            return FileExist(path) && !InStr(FileExist(path), "D") ? FileRead(path, "UTF-8") : "<missing>"
+        case "list":
+            path := Drive_DataPath(rest)
+            if (path = "")
+                return "refused"
+            names := ""
+            loop files path "\*", "F"
+                names .= (names = "" ? "" : "/") A_LoopFileName
+            return names
+        case "write":
+            bar := InStr(rest, "|")
+            path := bar ? Drive_DataPath(SubStr(rest, 1, bar - 1)) : ""
+            if (path = "")
+                return "refused"
+            if FileExist(path)
+                FileDelete(path)
+            FileAppend(SubStr(rest, bar + 1), path, "UTF-8-RAW")
+            return "ok"
+        ; The desktops, through Maestro's own functions (the user allowed the
+        ; pass to switch the real desktops, 2026-11-20). Numbers are from 1.
+        case "desktops":
+            return DesktopCount() "," (CurrentDesktop() + 1)
+        case "goto":
+            return GoToDesktop(Integer(rest) - 1) ? "ok" : "failed"
+        case "switch":
+            SwitchVirtualDesktop(Integer(rest))
+            return CurrentDesktop() + 1
+        case "move":
+            MoveActiveWindowToDesktop(Integer(rest))
+            return CurrentDesktop() + 1
+        case "carry":
+            CarryWindowToAdjacentDesktop(Integer(rest))
+            return CurrentDesktop() + 1
+        ; A window of the copy's own to move around, never one of the user's.
+        case "window":
+            return Drive_TestWindow(rest)
+        ; The copy's own log of calls it stopped (launches, volume, media keys).
+        case "isolog":
+            text := FileExist(A_ScriptDir "\isolate-log.txt") ? FileRead(A_ScriptDir "\isolate-log.txt", "UTF-8") : ""
+            lines := StrSplit(text, "`n", "`r")
+            out := ""
+            for index, line in lines
+                if (index > lines.Length - 80 && !InStr(line, "DriveProbe"))
+                    out .= line "`n"
+            return out
+        case "visible":
+            return IsDashboardWindowVisible() ? "1" : "0"
+        case "notices":
+            text := ""
+            for notice in ASCS_Notices
+                text .= (text = "" ? "" : " | ") notice["text"]
+            return text
+    }
+    return "unknown call " call
+}
+
+global Drive_Window := 0
+
+Drive_TestWindow(what) {
+    global Drive_Window
+    switch what {
+        case "open":
+            ; Made afresh each time, so it opens on the desktop shown now.
+            if Drive_Window
+                Drive_Window.Destroy()
+            Drive_Window := Gui("+Resize", "Maestro drive test window")
+            Drive_Window.Add("Text", "w300", "A window for maestro drive's desktop checks.")
+            Drive_Window.Show("x200 y200 w420 h200")
+            try WinActivate("ahk_id " Drive_Window.Hwnd)
+            WinWaitActive("ahk_id " Drive_Window.Hwnd, , 2)
+            return Drive_Window.Hwnd
+        case "state":
+            if !Drive_Window
+                return "none"
+            previous := A_DetectHiddenWindows
+            DetectHiddenWindows(true)
+            active := WinActive("ahk_id " Drive_Window.Hwnd) ? 1 : 0
+            DetectHiddenWindows(previous)
+            return "desktop=" (WindowDesktop(Drive_Window.Hwnd) + 1) ",active=" active
+        case "activate":
+            return Drive_Window && ActivateWindow(Drive_Window.Hwnd) ? "ok" : "failed"
+        case "focusother":
+            ; Something else in front (the taskbar), so the test window isn't active.
+            try WinActivate("ahk_class Shell_TrayWnd")
+            return "ok"
+        case "close":
+            if Drive_Window
+                Drive_Window.Destroy()
+            Drive_Window := 0
+            return "ok"
+    }
+    return "unknown"
+}
+
+; A path inside the copy's data folder: letters, digits, spaces and ._- in each
+; part, parts joined by \ or /, never .. or a drive.
+Drive_DataPath(relative) {
+    relative := StrReplace(relative, "/", "\")
+    if (relative = "" || InStr(relative, "..") || InStr(relative, ":") || SubStr(relative, 1, 1) = "\")
+        return ""
+    for part in StrSplit(relative, "\")
+        if !RegExMatch(part, "^[A-Za-z0-9 ._()-]{1,120}$")
+            return ""
+    return A_ScriptDir "\data\" relative
 }
 
 ; Only plain names, written inside the copy's drive folder.

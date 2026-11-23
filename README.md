@@ -74,7 +74,7 @@ C:\Maestro\
 ├── ASCS.Launcher.ahk         Resident Ctrl+Alt+Shift+A helper: starts or reloads Maestro
 ├── frontend\
 │   ├── index.html, app.js    The shell: navigation, messaging, shared components
-│   ├── styles\               Stylesheets in cascade order, 01-foundation.css … 57-2.12.0-routines.css
+│   ├── styles\               Stylesheets in cascade order, 01-foundation.css … 58-2.12.1-fixes.css
 │   ├── assets\               Icon, fonts (with licenses), start-screen pictures
 │   ├── *.js                  Pure logic (palette, notes, charts, almanac, games, sounds, calendar,
 │   │                         workspaces, logs, keymap, metronome, music, harmony, prompts, notation,
@@ -155,7 +155,7 @@ A music workshop for guitar, bass, mandolin, ukulele and keyboard, with a neck o
 - **Scales:** 49 scales on the neck, spelled by key, with their chords, positions, a drone and drills.
 - **Chords:** build a chord on the neck, name it, see it on a staff, and keep a library of chords.
 - **Progressions:** a song as a chord chart in sections, looped with the metronome, with bass and drums; chord suggestions, voicings, the circle of fifths, cadences, forms and writing prompts; a **Staff** view where each chord's voicing is written and edited note by note, and a **Tab** view with its frets under the staff on a stringed instrument; the whole song in negative harmony; songs saved, printed and linked from Quick Notes.
-- **Counterpoint:** species and four-part exercises and melodies, written on a staff and checked as they're written, with model answers, playback, clefs chosen per staff, printing and MusicXML export. Each problem names the rule it breaks, which opens that rule in Rules; each rule can be switched off there except the fundamentals (parallel and hidden fifths and octaves, dissonance treatment, crossing voices, the leading tone and sevenths), and an exercise is checked in a style: species as Fux has it or in the Renaissance style, four parts in common practice or as Bach's chorales have it. Four-part voices can move in quarters and eighths and hold notes over, and their non-chord tones are named by their notes as Kostka and Payne's *Tonal Harmony* names them; Embellish adds some to a finished answer, and a new exercise's given bass or soprano can come with them.
+- **Counterpoint:** species and four-part exercises and melodies, written on a staff and checked as they're written, with model answers, playback, clefs chosen per staff, printing and MusicXML export. Each problem names the rule it breaks, which opens that rule in Rules; each rule can be switched off there except the fundamentals (parallel and hidden fifths and octaves, dissonance treatment, crossing voices, the leading tone and sevenths), and an exercise is checked in a style: species as Fux has it or in the Renaissance style, four parts in common practice or as Bach's chorales have it. Four-part voices can move in quarters and eighths and hold notes over, and their non-chord tones are named by their notes as Kostka and Payne's *Tonal Harmony* names them (hovered, a label says what makes that tone one); Embellish adds some to a finished answer, and a new exercise's given bass or soprano can come with them.
 - **Rhythm:** a step sequencer on a synthesized kit, rhythms written on percussion staves, and a polyrhythm trainer that scores taps.
 - **Theory:** a twelve-tone row's matrix, its forms played or sent to Counterpoint; a pitch-class set's Forte name, prime form, interval vector and transformations; and negative harmony in a key.
 - **Finder:** names the chord from notes picked on the neck, and the scales that hold them.
@@ -310,7 +310,7 @@ Every request names the client `Maestro/<version> (Aeolionware)` with no contact
 - **Each app's volume** is set through Windows' audio sessions (COM), probed with guard bytes in a separate process before use; Maestro reads them only while the tray's Apps panel is open or a routine step runs, and names apps by program name, never by a path from the page.
 - **Workspaces and launch rules** never take an app's path from the page; paths are captured by AutoHotkey from real windows and checked again at restore.
 - **Backups** hold `secrets.ini`; the folder must be on a fixed drive of this PC, outside Maestro's folder, and is checked before every backup. A test build never backs up.
-- **Upkeep commands** (`maestro doctor`, `preview`, `isolate`, `try`) use no network, listener or elevation; `isolate` copies no `data\` and runs a copy only after a scan finds nothing in it that could act outside. `drive` runs such a copy with a test hook that can run script in its page and read the results; the hook lives only in `tools\cli`, `maestro check` fails if the app's own files ever name it, and the copy of `data\` it can take leaves out `secrets.ini`.
+- **Upkeep commands** (`maestro doctor`, `preview`, `isolate`, `try`) use no network, listener or elevation; `isolate` copies no `data\` and runs a copy only after a scan finds nothing in it that could act outside. `drive` runs such a copy with a test hook that can run script in its page and read the results, read and write files only inside the copy's own `data\`, and switch the real virtual desktops, moving the active window between them (the plans first make it a test window of the copy's own); the hook lives only in `tools\cli`, `maestro check` fails if the app's own files ever name it, and the copy of `data\` it can take leaves out `secrets.ini`.
 - Maestro exits or reloads on its own window messages, which any program running as the same user can send.
 
 ## 9. Dependencies
@@ -398,7 +398,7 @@ The current version, and each release's contents, checks and manual results, are
 
 ## 14. Development Roadmap
 
-**Next:** the large pass, run on a test copy by `maestro drive` with what it can't check flagged for a manual look; then iPhone calendar sync (a second Radicale on the home network with a private certificate authority, after its setup guide is reviewed), which comes after the large pass.
+**Next:** the large pass's manual part, what `maestro drive`'s pass plans couldn't check on a test copy; then iPhone calendar sync (a second Radicale on the home network with a private certificate authority, after its setup guide is reviewed), which comes after the large pass.
 
 **Planned:**
 

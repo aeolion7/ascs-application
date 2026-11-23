@@ -234,6 +234,14 @@ $run = Invoke-Cli $r @('drive', '--compare', "$($r.base)\drive-before", "$($r.ba
 Add-Check 'drive --compare: more memory is WORSE' ($run.code -eq 0 -and $run.text -match 'Memory, hidden\s+500 MB\s+600 MB\s+\+20%\s+WORSE' -and $run.text -match '1 figure\(s\) worse') $run.text
 $run = Invoke-Cli $r @('drive', '--compare', "$($r.base)\drive-before", "$($r.base)\drive-walk")
 Add-Check 'drive --compare: different plans are refused' ($run.code -ne 0 -and $run.text -match 'different plans \(idle and walk\)') $run.text
+# A large-pass plan (2.12.1): its checks counted, the failures and the user's listed.
+[IO.Directory]::CreateDirectory("$($r.base)\drive-pass") | Out-Null
+[IO.File]::WriteAllText("$($r.base)\drive-pass\result-1.json", '{"ok":true,"checks":[{"item":"7","part":"loop on the beat","ok":true,"detail":""},{"item":"9","part":"file written","ok":false,"detail":"missing"},{"item":"2","part":"a tuner","ok":null,"detail":"by ear"}],"errorsAll":[]}')
+[IO.File]::WriteAllText("$($r.base)\drive-pass\result-2.json", '{"ok":false,"error":"Error: stopped here\nat x","checks":[{"item":"9","part":"kept","ok":true,"detail":""}],"errorsAll":[]}')
+$run = Invoke-Cli $r @('drive', '--summary', "$($r.base)\drive-pass")
+Add-Check 'drive --summary: a pass plan counts its checks and lists failures' ($run.code -eq 0 -and $run.text -match 'Plan pass: 2 run\(s\): 2 passed, 1 failed, 1 for you' -and $run.text -match 'FAIL  item 9: file written \(missing\)' -and $run.text -match 'NEEDS YOU  item 2: a tuner' -and $run.text -match 'Run 2: the plan stopped: Error: stopped here') $run.text
+$run = Invoke-Cli $r @('drive', '--compare', "$($r.base)\drive-pass", "$($r.base)\drive-pass")
+Add-Check 'drive --compare: pass plans have nothing to compare' ($run.code -ne 0 -and $run.text -match 'no figures to compare') $run.text
 $run = Invoke-Cli $r @('drive', '--summary', "$($r.base)\drive-none")
 Add-Check 'drive --summary: a missing folder is refused' ($run.code -ne 0 -and $run.text -match "There's no folder") $run.text
 $run = Invoke-Cli $r @('drive', '--compare', "$($r.base)\drive-before")

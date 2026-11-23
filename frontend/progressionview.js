@@ -907,6 +907,15 @@ function showProgPlaying() {
 // list, as the chord's own: on a neck, where one hand plays it, or, if none
 // can, with no shape (its notes are shown wherever they are).
 const sameMidis = (a, b) => a.length === b.length && a.every((midi, at) => midi === b[at]);
+// A voicing as a song keeps it (2.12.1): its notes rising, each once. A shape
+// that doubles a note (an open E and the E on the B string) is written so;
+// before, the song's check refused it and › stayed where it was.
+const progWrittenMidis = midis => [...new Set(midis)].sort((a, b) => a - b);
+// The shape last stepped to in each slot, by its frets: several shapes can
+// sound the same notes, and the one chosen is the one shown and stepped from.
+const progShapeChosen = new Map();
+const progSlotKey = entry => `${entry.section}:${entry.bar}:${entry.slot}`;
+const progShapeKey = voicing => (voicing.frets ? voicing.frets.join(",") : voicing.midis.join("."));
 function progOwnVoicing(entry, tuning, frets) {
     const midis = Object.freeze([...entry.voicing]);
     const bassTone = MaestroHarmony.chordTones(entry.name).find(tone => tone.pc === ((midis[0] % 12) + 12) % 12);
@@ -925,7 +934,7 @@ function progVoicings() {
     const keyboard = consKeyboard();
     const tuning = keyboard ? null : MaestroMusic.currentTuning(cons.settings);
     const frets = keyboard ? 0 : MaestroMusic.INSTRUMENTS[cons.settings.instrument].frets;
-    const key = JSON.stringify([keyboard ? "keys" : tuning?.pitches, frets, chords.map(entry => [entry.name, entry.voicing])]);
+    const key = JSON.stringify([keyboard ? "keys" : tuning?.pitches, frets, chords.map(entry => [entry.name, entry.voicing, entry.voicing ? progShapeChosen.get(progSlotKey(entry)) ?? "" : ""])]);
     if (progVoicingCache.key === key) return progVoicingCache;
     const byName = new Map();
     const pins = [];
@@ -933,7 +942,11 @@ function progVoicings() {
         if (!byName.has(entry.name)) byName.set(entry.name, keyboard ? MaestroHarmony.keyVoicings(entry.name) : MaestroHarmony.chordShapes(entry.name, tuning.pitches, frets));
         const list = byName.get(entry.name);
         if (!entry.voicing) return list;
-        const found = list.findIndex(voicing => sameMidis(voicing.midis, entry.voicing));
+        // Its notes as written; among shapes that sound them, the one stepped to.
+        const written = progWrittenMidis(entry.voicing);
+        const matching = list.map((voicing, at) => (sameMidis(progWrittenMidis(voicing.midis), written) ? at : -1)).filter(at => at >= 0);
+        const stepped = progShapeChosen.get(progSlotKey(entry));
+        const found = matching.find(at => progShapeKey(list[at]) === stepped) ?? matching[0] ?? -1;
         pins[k] = found >= 0 ? found : 0;
         return found >= 0 ? list : [progOwnVoicing(entry, tuning, frets), ...list];
     });
@@ -998,7 +1011,7 @@ function setProgVoicing(entry, midis, said = "") {
     changeProgression(() => {
         const bar = progSketch().sections[entry.section]?.bars[entry.bar];
         if (!bar || MaestroHarmony.slotChord(bar[entry.slot]) !== entry.name) return false;
-        const token = MaestroHarmony.voicedSlot(entry.name, midis);
+        const token = MaestroHarmony.voicedSlot(entry.name, midis && progWrittenMidis(midis));
         if (bar[entry.slot] === token) return false;
         bar[entry.slot] = token;
     }, said);
@@ -1011,6 +1024,7 @@ function stepProgVoicing(by) {
     if (!now || now.count < 2) return;
     const next = progVoicings().choices[now.index][(now.chosen + by + now.count) % now.count];
     const replaced = now.voicing.kind === "own" ? `Replaced your voicing of ${now.entry.name}.` : "";
+    progShapeChosen.set(progSlotKey(now.entry), progShapeKey(next));
     setProgVoicing(now.entry, [...next.midis], replaced);
     strumProgChord(now.entry.name);
 }

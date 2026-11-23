@@ -1,0 +1,75 @@
+/* 2.12.1: layout fixes from the automated pass. */
+
+/* On Progressions, the metronome's bar on one line at 2540: the word beside
+   Sound goes (it still names its select for a screen reader) and the bar's
+   gaps narrow. */
+:root .metro-bar:has(> .prog-transport:not([hidden])) {
+  column-gap: 8px;
+}
+
+:root .metro-bar:has(> .prog-transport:not([hidden])) .metro-field[for="metroSound"] > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Backing's grooves scroll in a shorter list when the window is short, so the
+   popover stays inside it. */
+@media (max-height: 1100px) {
+  .prog-drums {
+    max-height: calc(220px * var(--text-scale));
+  }
+}
+
+/* Counterpoint's Rules keeps three columns where they'd scroll sideways, at
+   any window or text size: each column as wide as its rules where the panel
+   has room, narrower with its rules wrapping where it hasn't. */
+.cp-rule-list {
+  grid-template-columns: repeat(3, minmax(0, max-content));
+}
+
+:root .cp-rule {
+  white-space: normal;
+}
+
+/* At 1700 and narrower the Podium's modules are as tall as what they hold:
+   System's readings and the stacked Quick Actions and Arrangements no longer
+   share a height that only the three-by-three grid gives them. */
+@media (max-width: 1700px) {
+  :root .face > [data-module] .sys-rows,
+  :root .face > [data-module] .sys-drives,
+  :root .face-stack > .module {
+    flex: none;
+  }
+}
+
+/* In a narrow window the Conservatory's tabs sit closer together, so the Neck
+   switch and the instrument chip stay beside them. */
+@media (max-width: 1700px) {
+  :root .cons-tabs [role="tab"] {
+    padding-inline: 10px;
+  }
+}
+
+/* A sound's level bar keeps its length: in a narrow card (the Shutdown Sound's
+   at 1600) it takes its own line, with its figures under it on the right.
+   Wider cards keep the bar and its figures on one line. */
+.notify-meter {
+  container-type: inline-size;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+@container (max-width: 600px) {
+  .notify-bar {
+    flex-basis: 100%;
+  }
+
+  .notify-status {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}

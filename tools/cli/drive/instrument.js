@@ -70,6 +70,53 @@
         note("drive", ["Long tasks can't be observed: " + error]);
     }
 
+    // The large pass (2.12.1): every sound the page schedules, read from the
+    // Web Audio graph rather than heard. An event holds the node's kind, when
+    // it starts and stops on its context's clock, the context's time then, an
+    // oscillator's frequency or a buffer's length, and its stereo position if
+    // it feeds a panner directly. `live` holds the sources not yet ended.
+    drive.audio = { events: [], live: new Set() };
+    try {
+        const source = AudioScheduledSourceNode.prototype;
+        const realStart = source.start, realStop = source.stop, realConnect = AudioNode.prototype.connect;
+        const panOf = new WeakMap();
+        AudioNode.prototype.connect = function (target, ...rest) {
+            if (target instanceof StereoPannerNode) panOf.set(this, target);
+            else if (panOf.has(target)) panOf.set(this, panOf.get(target));
+            return realConnect.call(this, target, ...rest);
+        };
+        source.start = function (when = 0, ...rest) {
+            const event = {
+                kind: this.constructor.name.replace(/Node$/, ""),
+                when: Number(when) || this.context.currentTime,
+                now: this.context.currentTime,
+                at: Math.round(performance.now()),
+                stop: null,
+                ended: null,
+                frequency: this.frequency ? this.frequency.value : null,
+                type: this.type ?? null,
+                buffer: this.buffer ? Math.round(this.buffer.duration * 1000) / 1000 : null,
+                rate: this.playbackRate ? this.playbackRate.value : null,
+                pan: panOf.has(this) ? panOf.get(this).pan.value : null
+            };
+            drive.audio.events.push(event);
+            if (drive.audio.events.length > 20000) drive.audio.events.splice(0, 5000);
+            drive.audio.live.add(this);
+            this.__driveEvent = event;
+            this.addEventListener("ended", () => {
+                event.ended = Math.round(performance.now());
+                drive.audio.live.delete(this);
+            });
+            return realStart.call(this, when, ...rest);
+        };
+        source.stop = function (when = 0, ...rest) {
+            if (this.__driveEvent) this.__driveEvent.stop = Number(when) || this.context.currentTime;
+            return realStop.call(this, when, ...rest);
+        };
+    } catch (error) {
+        note("drive", ["Sounds can't be recorded: " + error]);
+    }
+
     const webview = window.chrome?.webview;
     if (webview) {
         const realPost = webview.postMessage.bind(webview);

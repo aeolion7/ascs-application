@@ -194,20 +194,23 @@ function startConsOrgan(context, midi, when, stop) {
 // thread is woken once, before any is booked.
 // `spread` may instead list each note's start in seconds, and `ends` when each
 // is damped (2.4.0: a progression's chords, each stopping as the next sounds).
-function pluckConsNotes(midis, spread = 0, ends = null) {
-    return soundConsNotes(midis, spread, ends, (context, midi, when) => startConsVoice(context, midi, when, consPluckOutput(context)));
+function pluckConsNotes(midis, spread = 0, ends = null, from = null) {
+    return soundConsNotes(midis, spread, ends, (context, midi, when) => startConsVoice(context, midi, when, consPluckOutput(context)), from);
 }
 
 // The organ's notes (2.11.0), each in its voice's stop from organVoices();
 // a note with no end is held for a moment.
 const CONS_ORGAN_HOLD = 1.2;
-function organConsNotes(midis, stops, spread = 0, ends = null) {
+function organConsNotes(midis, stops, spread = 0, ends = null, from = null) {
     const starts = midis.map((_, at) => (Array.isArray(spread) ? spread[at] : at * spread));
     const held = midis.map((_, at) => ends?.[at] ?? starts[at] + CONS_ORGAN_HOLD);
-    return soundConsNotes(midis, starts, held, (context, midi, when, at) => startConsOrgan(context, midi, when, stops[at]));
+    return soundConsNotes(midis, starts, held, (context, midi, when, at) => startConsOrgan(context, midi, when, stops[at]), from);
 }
 
-async function soundConsNotes(midis, spread, ends, start) {
+// Offsets count from `from` on the audio clock when given (2.12.1: a sequence's
+// notes are timed from its tick, not from whenever the audio was ready), or
+// from now.
+async function soundConsNotes(midis, spread, ends, start, from = null) {
     cons.starting += 1;
     let context;
     try {
@@ -216,7 +219,7 @@ async function soundConsNotes(midis, spread, ends, start) {
         cons.starting -= 1;
     }
     if (!context) return [];
-    const now = context.currentTime;
+    const now = from ?? context.currentTime;
     return midis.map((midi, at) => {
         while (cons.voices.size >= CONS_VOICES) {
             const oldest = cons.voices.values().next().value;
@@ -323,11 +326,12 @@ async function playConsSequence(events, { onBeat = null, onEnd = null, stops = n
     const context = await readyConsAudio();
     if (!context) return null;
     const end = Math.max(0, ...events.map(event => event.at + event.length));
-    const run = { events, next: 0, voices: [], timer: null, beat: 0, time: context.currentTime + 0.08, tempo: metro.settings.tempo, stopped: false };
+    const run = { events, next: 0, voices: [], timer: null, frame: 0, beat: 0, time: context.currentTime + 0.08, tempo: metro.settings.tempo, stopped: false };
     run.stop = () => {
         if (run.stopped) return;
         run.stopped = true;
         clearTimeout(run.timer);
+        cancelAnimationFrame(run.frame);
         run.voices.forEach(dampConsVoice);
         restConsAudio();
     };
@@ -346,7 +350,7 @@ async function playConsSequence(events, { onBeat = null, onEnd = null, stops = n
             const offsets = due.map(event => Math.max(0, (event.at - beat) * seconds));
             const ends = due.map((event, at) => offsets[at] + event.length * seconds - 0.03);
             const midis = due.map(event => event.midi);
-            (stops ? organConsNotes(midis, due.map(event => stops[event.voice]), offsets, ends) : pluckConsNotes(midis, offsets, ends)).then(voices => {
+            (stops ? organConsNotes(midis, due.map(event => stops[event.voice]), offsets, ends, now) : pluckConsNotes(midis, offsets, ends, now)).then(voices => {
                 if (run.stopped) voices.forEach(dampConsVoice);
                 else run.voices.push(...voices);
             });
@@ -359,7 +363,15 @@ async function playConsSequence(events, { onBeat = null, onEnd = null, stops = n
         }
         run.timer = setTimeout(tick, 60);
     };
+    // The notes lit as they sound (2.12.1): each frame while the page shows,
+    // as well as each tick, which goes on while it's hidden.
+    const frame = () => {
+        if (run.stopped) return;
+        onBeat?.(run.beat + ((context.currentTime - run.time) * run.tempo) / 60);
+        run.frame = requestAnimationFrame(frame);
+    };
     tick();
+    if (onBeat && !run.stopped) run.frame = requestAnimationFrame(frame);
     return run;
 }
 

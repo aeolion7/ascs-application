@@ -771,7 +771,7 @@ function drawCpNctLabels(svg, drawn) {
         const node = svgNode("text", { class: "cp-nct-label", x: head.x + 0.75 * space, y, "text-anchor": "middle" });
         node.textContent = tone.label;
         const title = svgNode("title", {});
-        title.textContent = `${CP_NCT_WORDS[tone.kind]}${tone.accented && (tone.kind === "passing" || tone.kind === "neighbor") ? ", accented" : ""}`;
+        title.textContent = cpNctTitle(tone);
         node.append(title);
         svg.append(node);
     });
@@ -780,6 +780,27 @@ const CP_NCT_WORDS = Object.freeze({
     passing: "Passing tone", neighbor: "Neighboring tone", suspension: "Suspension", retardation: "Retardation", appoggiatura: "Appoggiatura",
     escape: "Escape tone", neighborGroup: "Neighbor group", anticipation: "Anticipation", pedal: "Pedal point"
 });
+// What makes each one (2.12.1), shown with its name when its label is
+// hovered: how it's approached and left, as the checker finds it
+// (counterpoint.js, after Kostka and Payne's Tonal Harmony).
+const CP_NCT_DEFINITIONS = Object.freeze({
+    passing: "Approached and left by step in the same direction, filling in between two chord tones.",
+    neighbor: "Approached by step and left by step back to the note it came from.",
+    suspension: "Held over from the chord before, where it was a chord tone, then resolved down by step.",
+    retardation: "Held over from the chord before, like a suspension, then resolved up by step.",
+    appoggiatura: "Approached by leap and left by step, usually the other way.",
+    escape: "Approached by step and left by leap, usually the other way.",
+    neighborGroup: "The notes on both sides of a chord tone in turn, then the chord tone they surround.",
+    anticipation: "A note of the next chord sounded early, then kept as that chord arrives.",
+    pedal: "A note held or repeated as the chords change around it, a chord tone where it begins and where it ends."
+});
+// "Suspension 4–3: …"; an accented passing or neighboring tone says it falls with the chord.
+function cpNctTitle(tone) {
+    const figures = (tone.kind === "suspension" || tone.kind === "retardation") && /\d/.test(tone.label) ? ` ${tone.label}` : "";
+    const accented = tone.accented && (tone.kind === "passing" || tone.kind === "neighbor") ? ", accented" : "";
+    const where = accented ? " Accented: it sounds as the chord begins, the chord tone after it." : "";
+    return `${CP_NCT_WORDS[tone.kind]}${figures}${accented}: ${CP_NCT_DEFINITIONS[tone.kind]}${where}`;
+}
 
 // The pitch on a staff's middle line, where a note with none before it starts.
 const cpMiddleLine = clef => MaestroNotation.pitch(MaestroNotation.STAFF_BOTTOM[clef] + 4, 0);
