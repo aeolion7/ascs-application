@@ -3496,6 +3496,10 @@
             const softRows = [...$("gamesAchievements").querySelectorAll(".ra-achievement strong")].map(node => node.textContent).join();
             checks.push(["and lists only those", softRows === "Got It" ? [] : [softRows]]);
             gamesState.ra.filter = "all";
+            // 2.13.1: the list scrolls inside itself. Its rows' screen-reader words
+            // once lengthened the page, and the title bar and sidebar scrolled away.
+            renderAchievements();
+            checks.push(["a game's achievements scroll inside the list, never the page", $("games").classList.contains("active") && document.scrollingElement.scrollHeight <= innerHeight ? [] : [`page ${document.scrollingElement.scrollHeight} in ${innerHeight}`]]);
             gamesState.ra.openGame = 0;
             gamesState.ra.games.delete(77);
             gamesState.items = [];
@@ -4350,7 +4354,9 @@
                 checks.push(["its messages are allowlisted", ["GetConsoles", "PushPayload", "GetPayloadBytes", "SetPayloadChoice", "ChoosePayloadFolder", "SetConsoleUpdated", "OpenConsoleCard", "ImportAlbum", "OpenAlbumFolder", "OpenConsoleBackups", "OpenConsoleLink"].filter(type => !new Set(window.SMOKE_ALLOWLIST || []).has(type))]);
                 messages.length = 0;
                 handleWebMessage({ data: consolesData });
-                const payloadRows = [...$("consolesPayloads").querySelectorAll(".consoles-payload-row")];
+                // 2.13.1: Consoles scrolls inside its tab, as Controllers does.
+                checks.push(["Consoles scrolls inside its tab, never the page", $("games").classList.contains("active") && document.scrollingElement.scrollHeight <= innerHeight ? [] : [`page ${document.scrollingElement.scrollHeight} in ${innerHeight}`]]);
+                const payloadRows =[...$("consolesPayloads").querySelectorAll(".consoles-payload-row")];
                 checks.push(["payloads are listed, with hekate's version", payloadRows.length === 2 && payloadRows[0].textContent.includes("hekate 6.5.1 · 123 KB") ? [] : [payloadRows.length]]);
                 checks.push(["none chosen, so Push and pushing by itself wait", $("consolesPush").disabled && $("consolesAuto").disabled ? [] : ["enabled"]]);
                 checks.push(["the first payload's bytes are asked for, to show its SHA-256", messages.includes("GetPayloadBytes\n1") ? [] : [messages.join(";")]]);

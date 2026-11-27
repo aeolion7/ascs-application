@@ -69,6 +69,9 @@ if (-not (Show-Result "timers" ($report -join "`n"))) { $failed = $true }
 # still waiting on WebView2, and Super reached for a window that wasn't there yet.
 $main = Get-Content (Join-Path $root "ASCS.ahk") -Raw -Encoding utf8
 $keys = Get-Content (Join-Path $root "lib\features\SuperKey.ahk") -Raw -Encoding utf8
+$launcher = Get-Content (Join-Path $root "ASCS.Launcher.ahk") -Raw -Encoding utf8
+$keyHistory = [regex]::Match($main, '(?m)^KeyHistory\((\d+)\)').Groups[1].Value
+$readsPriorKey = ($main -match 'A_PriorKey') -or @(Get-ChildItem -LiteralPath (Join-Path $root "lib") -Filter *.ahk -Recurse | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw -Encoding utf8) -match 'A_PriorKey' }).Count -gt 0
 $checks = [ordered]@{
     "hotkeys are suspended before the window is made" = ($main.IndexOf("Suspend(true)") -ge 0 -and $main.IndexOf("Suspend(true)") -lt $main.IndexOf("ASCS_App := WebViewGui("))
     "and come back once it exists" = ($main.IndexOf("Suspend(false)") -gt $main.IndexOf("ASCS_App := WebViewGui("))
@@ -81,9 +84,12 @@ $checks = [ordered]@{
     "Maestro says when it's ready" = ($main -match 'ShowNotice\("Maestro is ready\."\)')
     "the daily backup waits for start-up to finish" = ((Get-Content (Join-Path $root "lib\features\Backups.ahk") -Raw -Encoding utf8) -match '(?s)CheckBackupDue\(\*\) \{.*?BackupWaitsForStart\(A_TickCount - ASCS_StartedAt\).*?RunBackup\(\)')
     "the launcher uses the toast, not a tooltip" = ((Get-Content (Join-Path $root "ASCS.Launcher.ahk") -Raw -Encoding utf8) -notmatch 'ToolTip\(')
-    # 2.13.0: the keyboard hook sees every key; neither script keeps them.
-    "Maestro keeps no key history" = ($main -match '(?m)^KeyHistory\(0\)')
-    "nor does the launcher" = ((Get-Content (Join-Path $root "ASCS.Launcher.ahk") -Raw -Encoding utf8) -match '(?m)^KeyHistory\(0\)')
+    # 2.13.0: the keyboard hook sees every key, so key history stays as short as it can.
+    # 2.13.1: a Super tap reads A_PriorKey, which is blank with fewer than two events
+    # (2.13.0's none left the tap doing nothing). The launcher reads no prior key.
+    "Maestro keeps at most two key events" = ($keyHistory -match '^\d+$' -and [int]$keyHistory -le 2)
+    "but the two a Super tap needs" = (-not $readsPriorKey -or ($keyHistory -match '^\d+$' -and [int]$keyHistory -ge 2))
+    "the launcher keeps none" = ($launcher -match '(?m)^KeyHistory\(0\)' -and $launcher -notmatch 'A_PriorKey')
 }
 $bad = @($checks.Keys | Where-Object { -not $checks[$_] })
 $report = @("PASS $($checks.Count - $bad.Count) FAIL $($bad.Count)") + @($bad | ForEach-Object { "FAIL: $_" })

@@ -74,7 +74,7 @@ C:\Maestro\
 ├── ASCS.Launcher.ahk         Resident Ctrl+Alt+Shift+A helper: starts or reloads Maestro
 ├── frontend\
 │   ├── index.html, app.js    The shell: navigation, messaging, shared components
-│   ├── styles\               Stylesheets in cascade order, 01-foundation.css … 59-2.13.0-routines.css
+│   ├── styles\               Stylesheets in cascade order, 01-foundation.css … 60-2.13.1-fixes.css
 │   ├── assets\               Icon, fonts (with licenses), start-screen pictures
 │   ├── *.js                  Pure logic (palette, notes, charts, almanac, games, sounds, calendar,
 │   │                         workspaces, logs, keymap, metronome, music, harmony, prompts, notation,
@@ -312,7 +312,7 @@ Every request names the client `Maestro/<version> (Aeolionware)` with no contact
 - **Backups** hold `secrets.ini`; the folder must be on a fixed drive of this PC, outside Maestro's folder, and is checked before every backup. A test build never backs up.
 - **Upkeep commands** (`maestro doctor`, `preview`, `isolate`, `try`) use no network, listener or elevation; `isolate` copies no `data\` and runs a copy only after a scan finds nothing in it that could act outside. `drive` runs such a copy with a test hook that can run script in its page and read the results, read and write files only inside the copy's own `data\`, and switch the real virtual desktops, moving the active window between them (the plans first make it a test window of the copy's own); the hook lives only in `tools\cli`, `maestro check` fails if the app's own files ever name it, and the copy of `data\` it can take leaves out `secrets.ini`.
 - Maestro exits or reloads on its own window messages, which any program running as the same user can send.
-- **Keys:** the Super key and the reload keys need AutoHotkey's keyboard hook, which sees every key typed; Maestro and its launcher keep no history of them.
+- **Keys:** the Super key and the reload keys need AutoHotkey's keyboard hook, which sees every key typed; Maestro keeps only the last two key events, which a tap of Super reads, and its launcher keeps none.
 
 ## 9. Dependencies
 

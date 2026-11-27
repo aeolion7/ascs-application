@@ -1,0 +1,23 @@
+/* ==========================================================================
+   2.13.1: fixes. Games fits the window, and its lists scroll inside
+   themselves.
+   ========================================================================== */
+
+/* A list that scrolls is the place its rows' screen-reader words are laid out
+   from. They're positioned absolutely, and with no positioned box between
+   them and the page they lengthened the page instead, so the title bar and
+   the sidebar scrolled away with it. */
+:root .ra-browser > .ra-list,
+:root .ra-column > .ra-progress,
+:root .ra-column > .ra-unlocks,
+:root .ra-awards > .ra-award-content,
+#gamesLibrary {
+  position: relative;
+}
+
+/* Consoles scrolls inside its tab, as Controllers does. */
+@media (min-width: 1101px) {
+  #gamesConsolesPanel:not([hidden]) {
+    overflow-y: auto;
+  }
+}

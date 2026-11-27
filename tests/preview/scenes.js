@@ -541,7 +541,8 @@ const PreviewScenes = (() => {
             openHomeLayoutForm("new");
             $("homeLayoutNameInput").value = "gaming";
             checkHomeLayoutName();
-        },        "home-tall-lists": () => {
+        },
+        "home-tall-lists": () => {
             PreviewScenes["home-full"]();
             showHomeLayout({ ...MaestroHomeLayout.defaults(), order: ["now", "next", "today", "system", "note", "continue", "stack"], heights: { ...MaestroHomeLayout.defaults().heights, next: 2, note: 2 } });
         },
@@ -952,7 +953,8 @@ const PreviewScenes = (() => {
                 cards: [{ drive: "E", kind: "switch", label: "SWITCH SD", free: 12595, total: 60928, copied: 1, versions: [{ name: "hekate", version: "6.5.1" }, { name: "Atmosphère", version: "" }] }],
                 updated: { switch: "2026-11-08", "3ds": "2025-06-14", wiiu: "" }, album: { running: false }, albumFolder: "C:\\Users\\Player\\Pictures\\Switch" });
             gamesSections.show("consoles");
-        },        "games-controllers": () => { baseData(); navigate("games"); gamesData(); live(); gamesSections.show("controllers"); },
+        },
+        "games-controllers": () => { baseData(); navigate("games"); gamesData(); live(); gamesSections.show("controllers"); },
         "games-tester": () => { baseData(); navigate("games"); gamesData(); say({ type: "gamesLive", playing: [], apps: {}, controllers: [{ id: "x1", key: "x1", name: "Xbox Wireless Controller", mode: "xinput", connection: "bluetooth", slot: 1, rumble: true, power: "medium" }, { id: "h2", key: "h2", name: "8BitDo Pro 2", mode: "d-input", connection: "usb", slot: 0, rumble: false, testable: true }] }); gamesSections.show("controllers"); openTester(gamesState.pads[0]); renderControllerInput({ id: "x1", connected: true, kind: "xinput", lx: 12000, ly: -8000, rx: 0, ry: 0, lt: 120, rt: 40, buttons: 4096 }); },
         "sounds-version": () => {
             baseData(); navigate("sounds"); soundsData();

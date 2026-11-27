@@ -2,6 +2,14 @@
 
 All notable changes to Aeolionware Maestro (code name ASCS; before 2.0.0, the Aeolionware Super Command System). The newest release is first. For current behavior, see [README.md](README.md).
 
+## Version 2.13.1
+
+**Summary.** A patch for two bugs: a **tap of Super opens the Podium again**, and **Games no longer scrolls the whole window** under a long achievement list or on Consoles. A test of AutoHotkey's prior key showed it blank with no key history and with one event, and filled with two. Previews of every scene at 2540 and 1600 wide no longer scroll the Games page, and a comparison of every scene's computed styles against 2.13.0 changed only the lists the fix holds, beyond what two runs of the same version differ by. These results are automated, not reported by the user, and there was no manual pass, since manual testing is suspended until the large pass. Checks at release: core 1138, timers 45, startup 14, frontend 2848, smoke 1353, cli 257. Nothing moved out. Still open: the achievement list gets little room under the summary and the game's notes at smaller window heights.
+
+- **A tap of Super opens the Podium again.** 2.13.0's empty key history left the tap doing nothing: Maestro tells a tap from Super + a key by the key pressed before Super's release (`A_PriorKey`), which AutoHotkey reads from that history and leaves blank with fewer than two events. Maestro now keeps the last two key events, the fewest the tap reads, and its launcher, which reads none, still keeps none. A startup check fails if a script reads `A_PriorKey` with less.
+- **Games no longer scrolls the whole window.** A long achievement list lengthened the page with its rows' screen-reader words, which were laid out from the page rather than from the list, so the title bar and the sidebar scrolled away (4,611 px in the long preview). The lists that scroll inside themselves now hold those words. Consoles, taller than the window, scrolls inside its tab as Controllers does. Two smoke checks fail if either scrolls the page.
+- **Previews.** Two scenes, `home-tall-lists` and `games-controllers`, shared a line with the scene before them, so `preview.ps1` didn't list or run them; they're on lines of their own.
+
 ## Version 2.13.0
 
 **Summary.** **Routines can start when a game does**, set from a routine's new Starts menu, and Maestro keeps **no key history**. An isolated copy fed a stand-in game started the routine set for it and passed all 8 of its checks, and `maestro drive walk` opened every page and tab at 2540 and 1600 wide with no errors or long tasks. These results are automated, not reported by the user, and there was no manual pass, since manual testing is suspended until the large pass. Checks at release: core 1138, timers 45, startup 13, frontend 2848, smoke 1351, cli 257. Nothing moved out: everything planned for 2.13.0 shipped.

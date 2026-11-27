@@ -3,7 +3,7 @@
 #SingleInstance Force
 #Warn
 #Warn LocalSameAsGlobal, Off
-KeyHistory(0)       ; 2.13.0: the keyboard hook sees every key; keep none of them
+KeyHistory(2)       ; the keyboard hook sees every key: keep only the two a Super tap reads (A_PriorKey; 2.13.1)
 
 SetWorkingDir(A_ScriptDir)
 
@@ -15,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.13.0
+; Version 2.13.1
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -25,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.13.0"
+global ASCS_Version := "2.13.1"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"
