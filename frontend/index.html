@@ -40,6 +40,7 @@
   <link rel="stylesheet" href="styles/56-2.11.0-nct.css">
   <link rel="stylesheet" href="styles/57-2.12.0-routines.css">
   <link rel="stylesheet" href="styles/58-2.12.1-fixes.css">
+  <link rel="stylesheet" href="styles/59-2.13.0-routines.css">
 </head>
 <body>
   <div class="app-shell">
@@ -50,7 +51,7 @@
           <span>Aeolionware</span>
           <strong>Maestro</strong>
         </span>
-        <span id="sidebarVersion" hidden>Maestro <span>2.12.1</span></span>
+        <span id="sidebarVersion" hidden>Maestro <span>2.13.0</span></span>
       </div>
 
       <nav class="primary-nav" aria-label="Pages">
@@ -980,6 +981,11 @@
               <div class="ws-actions rt-actions" id="routineActions"></div>
             </div>
             <div class="rt-body" id="routineEditorBody" hidden>
+              <div class="rt-trigger">
+                <label for="routineWhen">Starts</label>
+                <select id="routineWhen" aria-describedby="routineWhenNote"></select>
+                <small id="routineWhenNote"></small>
+              </div>
               <ol class="rt-steps" id="routineSteps" aria-label="Steps"></ol>
               <div class="rt-foot">
                 <button class="secondary" type="button" id="addRoutineStep">Add step</button>

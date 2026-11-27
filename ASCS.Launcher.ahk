@@ -1,6 +1,7 @@
 #Requires AutoHotkey v2.0 64-bit
 #SingleInstance Off
 #NoTrayIcon
+KeyHistory(0)       ; 2.13.0: the keyboard hook sees every key; keep none of them
 
 ; ==========================================
 ; ASCS LAUNCHER

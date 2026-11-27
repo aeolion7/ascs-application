@@ -8,7 +8,8 @@
 ; and says why. What a step may be is fixed in Core (ValidateRoutineStep):
 ; Maestro's own arrangements, desktops, volume (the output's or an app's), palette apps, custom commands
 ; and games, a page of Maestro, media keys and waits. Routines are checked
-; when saved and when read, and started only by the user.
+; when saved and when read. The user starts them, or (2.13.0) a game starting
+; does, for a routine set to start with it; such a routine can't start a game.
 
 LoadRoutines() {
     global ASCS_RoutinesFile, ASCS_Routines
@@ -55,7 +56,7 @@ SendRoutines() {
         steps := ""
         for stepIndex, step in routine["steps"]
             steps .= (stepIndex > 1 ? "," : "") '{"kind":' JsonQuote(step["kind"]) ',"arg":' JsonQuote(step["arg"]) '}'
-        json .= (index > 1 ? "," : "") '{"name":' JsonQuote(routine["name"]) ',"steps":[' steps ']}'
+        json .= (index > 1 ? "," : "") '{"name":' JsonQuote(routine["name"]) ',"when":' JsonQuote(routine["when"]) ',"steps":[' steps ']}'
     }
     SendToFrontend('{"type":"routines","items":' json ']}')
     SendRoutineState()
@@ -73,7 +74,8 @@ SendRoutineState() {
         SendToFrontend('{"type":"routineState","name":"","step":0,"count":0}')
 }
 
-RunRoutine(name) {
+; `byGame`: what started it, when a game starting did (2.13.0), else "".
+RunRoutine(name, byGame := "") {
     global ASCS_Routines, ASCS_RoutineRun
 
     if IsObject(ASCS_RoutineRun) {
@@ -93,9 +95,40 @@ RunRoutine(name) {
     ; The steps as they are now: saving routines while one runs doesn't
     ; change the run.
     ASCS_RoutineRun := Map("name", routine["name"], "steps", routine["steps"].Clone(), "index", 0)
-    RecordActivity("command", "Routine “" routine["name"] "”")
-    WriteLog("Routine started: " routine["name"])
+    RecordActivity("command", "Routine “" routine["name"] "”" (byGame = "" ? "" : " · " byGame " started"))
+    WriteLog("Routine started: " routine["name"] (byGame = "" ? "" : " (" byGame " started)"))
+    if (byGame != "")
+        ShowNotice("“" routine["name"] "” started with " byGame ".")
     SetTimer(RoutineNextStep, -1)
+}
+
+; A game started (Now playing's look every 10 s saw it), so the routine set to
+; start with it does (2.13.0), unless a routine is already running: then it's
+; logged and left. `started` is from StartedPlaySessions.
+StartRoutineForGames(started) {
+    global ASCS_Routines, ASCS_RoutineRun
+    routine := GameStartRoutine(ASCS_Routines, started)
+    if !IsObject(routine)
+        return
+    game := RoutineGameName(started, routine["when"])
+    if IsObject(ASCS_RoutineRun) {
+        WriteLog("Routine “" routine["name"] "” didn't start with " game ": “" ASCS_RoutineRun["name"] "” is running.")
+        return
+    }
+    RunRoutine(routine["name"], game)
+}
+
+; What started, in words, for the notice and the activity feed.
+RoutineGameName(started, trigger) {
+    global ASCS_GameIndex
+    for game in started {
+        if (trigger != "any" && trigger != game["source"] && trigger != game["id"])
+            continue
+        if (game["id"] != "")
+            return ASCS_GameIndex.Has(game["id"]) ? ASCS_GameIndex[game["id"]]["title"] : "a Steam game"
+        return PlaySourceName(game["source"])
+    }
+    return "a game"
 }
 
 StopRoutine(reason := "") {

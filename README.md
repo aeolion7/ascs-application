@@ -74,7 +74,7 @@ C:\Maestro\
 ├── ASCS.Launcher.ahk         Resident Ctrl+Alt+Shift+A helper: starts or reloads Maestro
 ├── frontend\
 │   ├── index.html, app.js    The shell: navigation, messaging, shared components
-│   ├── styles\               Stylesheets in cascade order, 01-foundation.css … 58-2.12.1-fixes.css
+│   ├── styles\               Stylesheets in cascade order, 01-foundation.css … 59-2.13.0-routines.css
 │   ├── assets\               Icon, fonts (with licenses), start-screen pictures
 │   ├── *.js                  Pure logic (palette, notes, charts, almanac, games, sounds, calendar,
 │   │                         workspaces, logs, keymap, metronome, music, harmony, prompts, notation,
@@ -146,7 +146,7 @@ Every Windows sound from 3.x to 11, from a local library, plus a custom folder. 
 
 ### Commands
 
-**Key Map** draws the customized keyboard with every Super binding, where letters are reassigned; **Custom Commands** adds apps, folders and links to the palette and to free letters; **Routines** are named lists of steps run in order from here, the palette or the Podium (restore an arrangement, go to a desktop, open an app, run a custom command, play a game, set the volume or an app's, press a media key, show a page, wait), using only what Maestro already knows; **Palette** sets the web search address; **Quick Actions** chooses the Podium's buttons.
+**Key Map** draws the customized keyboard with every Super binding, where letters are reassigned; **Custom Commands** adds apps, folders and links to the palette and to free letters; **Routines** are named lists of steps run in order from here, the palette or the Podium (restore an arrangement, go to a desktop, open an app, run a custom command, play a game, set the volume or an app's, press a media key, show a page, wait), using only what Maestro already knows; a routine can also start as a game does (any game, Steam, an emulator, PSO or one Steam game), and then can't play a game itself; **Palette** sets the web search address; **Quick Actions** chooses the Podium's buttons.
 
 ### Conservatory
 
@@ -304,14 +304,15 @@ Every request names the client `Maestro/<version> (Aeolionware)` with no contact
 - **Calendar:** Radicale listens on 127.0.0.1 only, with a random password Maestro keeps (the page never sees it), and was installed from hash-pinned wheels. The page names an operation; Maestro builds the one request and guards edits with `If-Match` / `If-None-Match`.
 - **Files Maestro writes** (notes, settings, songs, exercises, rhythms, chords, sounds) are validated in AutoHotkey on save and on read, written through a temporary file and moved into place. Leveled sound copies go only into `ASCS Leveled`; Windows sounds change only for 19 allowlisted events, with the previous value kept for Restore; deletions go to the Recycle Bin.
 - **Notes:** Markdown never becomes HTML and images are never loaded; a link opens only on Ctrl + click and only as a checked http(s) address. Notes are pasted through the clipboard (restored afterwards), never typed as keystrokes.
-- **Consoles:** a payload is pushed only by TegraRcmGUI's own sender, with a path Maestro read from TegraRcmGUI's files or your folder and checked (a .bin, no characters the command line would read); the page names it only by its place in the list. Maestro listens for USB devices to see a Switch in RCM mode and reads SD cards without changing them: their config files are copied into `data\consoles`, and the album is copied, never moved or overwritten. Release pages open in the browser; Maestro checks nothing online.
+- **Consoles:** a payload is pushed only by TegraRcmGUI's own sender, with a path Maestro read from TegraRcmGUI's files or your folder and checked (a .bin, no characters the command line would read); the page names it only by its place in the list. Maestro listens for USB devices to see a Switch in RCM mode; with automatic pushing on (off unless you turn it on), any device that names itself as one is sent the chosen payload, so leave it off where others can plug a device in. It reads SD cards without changing them: their config files are copied into `data\consoles`, and the album is copied, never moved or overwritten. Release pages open in the browser; Maestro checks nothing online.
 - **Games and controllers:** emulator and Steam files are only read; games start through Maestro's own index or `steam://rungameid/` with a checked id. Controllers are read through XInput and Raw Input only: DirectInput and the winmm joystick API corrupted Maestro's memory in testing. Every new native call is probed with guard bytes.
-- **Routines** take their steps from a fixed list checked in AutoHotkey on save, on read and before each step: arrangements, desktops, apps and games by Maestro's own names and ids, never a path, a power action or an audio device. They run only when started.
+- **Routines** take their steps from a fixed list checked in AutoHotkey on save, on read and before each step: arrangements, desktops, apps and games by Maestro's own names and ids, never a path, a power action or an audio device. They run when started, or when a game starts for one set to start with it: the game is noticed by the same look Now playing already takes, and a routine a game starts can't start a game, so one can't set off another.
 - **Each app's volume** is set through Windows' audio sessions (COM), probed with guard bytes in a separate process before use; Maestro reads them only while the tray's Apps panel is open or a routine step runs, and names apps by program name, never by a path from the page.
 - **Workspaces and launch rules** never take an app's path from the page; paths are captured by AutoHotkey from real windows and checked again at restore.
 - **Backups** hold `secrets.ini`; the folder must be on a fixed drive of this PC, outside Maestro's folder, and is checked before every backup. A test build never backs up.
 - **Upkeep commands** (`maestro doctor`, `preview`, `isolate`, `try`) use no network, listener or elevation; `isolate` copies no `data\` and runs a copy only after a scan finds nothing in it that could act outside. `drive` runs such a copy with a test hook that can run script in its page and read the results, read and write files only inside the copy's own `data\`, and switch the real virtual desktops, moving the active window between them (the plans first make it a test window of the copy's own); the hook lives only in `tools\cli`, `maestro check` fails if the app's own files ever name it, and the copy of `data\` it can take leaves out `secrets.ini`.
 - Maestro exits or reloads on its own window messages, which any program running as the same user can send.
+- **Keys:** the Super key and the reload keys need AutoHotkey's keyboard hook, which sees every key typed; Maestro and its launcher keep no history of them.
 
 ## 9. Dependencies
 
@@ -373,7 +374,7 @@ The current version, and each release's contents, checks and manual results, are
 
 - **Virtual desktops:** cross-desktop focus, workspaces across desktops and desktop switching need `VirtualDesktopAccessor.dll`. The window switcher and **Add an open window…** list the current desktop only.
 - **Windows and workspaces:** restore launches apps without arguments (except Explorer folders and Terminal) and captures up to 24 windows (48 across desktops). Launch rules act only on an app's own new process. A window that fills the usable screen counts as maximized. Dragging keeps a window on its monitor.
-- **Routines:** one runs at a time, and a step only starts once the one before it has been done, not once its app has finished opening: a Wait step gives an app time. An app's volume applies to an app that has made a sound since it started, on the default output; media keys go to whichever player Windows chooses.
+- **Routines:** one runs at a time, and a step only starts once the one before it has been done, not once its app has finished opening: a Wait step gives an app time. An app's volume applies to an app that has made a sound since it started, on the default output; media keys go to whichever player Windows chooses. A game starting is noticed within about 10 seconds, not if it was already running when Maestro started, and not while another routine runs; RetroArch starts it even at its menu, and only Steam games can be named one by one.
 - **Power:** actions count down inside Maestro, so they don't happen if Maestro closes first; unsaved work is recognized only by a mark in a window's title (and VS Code's backups).
 - **Steam:** uninstalled games appear only if Steam's app cache names them; Steam achievements aren't shown.
 - **Controllers:** identical controllers share a name; battery isn't reported through a 2.4 GHz receiver or in D-input and Switch modes; the Bluetooth name needs administrator rights.
@@ -398,13 +399,17 @@ The current version, and each release's contents, checks and manual results, are
 
 ## 14. Development Roadmap
 
-**Next:** the large pass's manual part, what `maestro drive`'s pass plans couldn't check on a test copy; then iPhone calendar sync (a second Radicale on the home network with a private certificate authority, after its setup guide is reviewed), which comes after the large pass.
+**Next:** an audit of the whole codebase for what can be removed or consolidated, and the consolidation it finds, in stages that each prove nothing changed; then the large manual pass, which covers both the features still to be checked by hand and the consolidated code.
 
-**Planned:**
+**Planned, in order:**
+
+- **Permissions:** one gate that refuses every WebView2 permission request except those named, from Maestro's own page, with its own plan first. Then a tuner that uses the microphone, and MIDI in for the Trainer, the by-ear quiz and Counterpoint.
+- **3D printer status** as a Podium module, with its own network plan, which first checks that the printer allows it.
+- **iPhone calendar sync** (a second Radicale on the home network with a private certificate authority, after its setup guide is reviewed), then **tasks on the calendar server**.
+
+**Later:**
 
 - **Moving `C:\Scripts` into Maestro,** with a migration and rollback plan.
-- **Tasks on the calendar server,** and 3D printer status (which needs its own network plan).
 - **A tonal style for species counterpoint:** species in major and minor keys, each bar's implied chord worked out and its other notes treated as dissonances, as nineteenth-century courses teach it.
-- **Stylesheets merged:** the stylesheets' later overrides folded into the rules they override, proven unchanged scene by scene.
-- **Ideas needing new access, each with its own plan first:** MIDI in and out, MusicXML import, slowing a track, and tools that use the microphone.
+- **Ideas needing new access, each with its own plan first:** MIDI out, MusicXML import and slowing a track.
 - **Smaller ideas:** notes and settings export, reminders that aren't events, live Markdown in the editor, and palette actions on results.

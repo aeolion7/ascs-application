@@ -2,7 +2,8 @@
     Runs Maestro's automated checks:
       * core     tests\core.tests.ahk — lib\ASCS.Core.ahk (validators, workspace matching, search, activity)
       * timers   no timer is set both repeating and one-shot
-      * startup  hotkeys wait for the window, the start notices, and the daily backup waits for start-up
+      * startup  hotkeys wait for the window, the start notices, the daily backup waits for start-up,
+                 and no script keeps a key history
       * frontend tests\frontend.tests.html — the frontend modules' pure logic, in headless Edge
       * smoke    tests\smoke.js (1.9.0) — the real page, every module and stylesheet, with a stand-in
                  for WebView2: every view opens without script errors, every message it sends is
@@ -80,6 +81,9 @@ $checks = [ordered]@{
     "Maestro says when it's ready" = ($main -match 'ShowNotice\("Maestro is ready\."\)')
     "the daily backup waits for start-up to finish" = ((Get-Content (Join-Path $root "lib\features\Backups.ahk") -Raw -Encoding utf8) -match '(?s)CheckBackupDue\(\*\) \{.*?BackupWaitsForStart\(A_TickCount - ASCS_StartedAt\).*?RunBackup\(\)')
     "the launcher uses the toast, not a tooltip" = ((Get-Content (Join-Path $root "ASCS.Launcher.ahk") -Raw -Encoding utf8) -notmatch 'ToolTip\(')
+    # 2.13.0: the keyboard hook sees every key; neither script keeps them.
+    "Maestro keeps no key history" = ($main -match '(?m)^KeyHistory\(0\)')
+    "nor does the launcher" = ((Get-Content (Join-Path $root "ASCS.Launcher.ahk") -Raw -Encoding utf8) -match '(?m)^KeyHistory\(0\)')
 }
 $bad = @($checks.Keys | Where-Object { -not $checks[$_] })
 $report = @("PASS $($checks.Count - $bad.Count) FAIL $($bad.Count)") + @($bad | ForEach-Object { "FAIL: $_" })

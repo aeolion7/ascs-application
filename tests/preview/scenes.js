@@ -157,7 +157,7 @@ const PreviewScenes = (() => {
             { name: "Print a model", steps: [
                 { kind: "command", arg: "Bambu Studio" }, { kind: "command", arg: "Old slicer" }, { kind: "launch", arg: "explorer" }] },
             { name: "Later", steps: [] },
-            { name: "Quiet evening", steps: [{ kind: "appvolume", arg: "discord.exe|20" }, { kind: "appvolume", arg: "spotify.exe|60" }, { kind: "volume", arg: "35" }] }
+            { name: "Quiet evening", when: "any", steps: [{ kind: "appvolume", arg: "discord.exe|20" }, { kind: "appvolume", arg: "spotify.exe|60" }, { kind: "volume", arg: "35" }] }
         ] });
         say({ type: "appVolumes", error: "", items: [{ id: "vivaldi.exe", label: "Vivaldi", level: 80, muted: false }, { id: "discord.exe", label: "Discord", level: 100, muted: false }, { id: "system", label: "System sounds", level: 40, muted: false }] });
         say(state ?? { type: "routineState", name: "", step: 0, count: 0 });

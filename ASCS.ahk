@@ -3,6 +3,7 @@
 #SingleInstance Force
 #Warn
 #Warn LocalSameAsGlobal, Off
+KeyHistory(0)       ; 2.13.0: the keyboard hook sees every key; keep none of them
 
 SetWorkingDir(A_ScriptDir)
 
@@ -14,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.12.1
+; Version 2.13.0
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -24,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.12.1"
+global ASCS_Version := "2.13.0"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"
@@ -136,6 +137,7 @@ global ASCS_AscsSoundFiles := Map(
 global ASCS_PsoVoiceChannel := ""
 ; Now playing's sessions: source -> Map(owner, title, since in Unix seconds).
 global ASCS_PlaySessions := Map()
+global ASCS_PlaySessionsSeen := false   ; 2.13.0: Now playing has had its first look
 ; The cache cap (2.9.0: set in Preferences › Storage, 500 MB unless changed):
 ; past it, the least recently shown images are removed down to four-fifths.
 global ASCS_RaImageCacheMB := 500

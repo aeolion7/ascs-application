@@ -3473,6 +3473,60 @@ RoutinePages() => "home,notes,calendar,workspaces,games,dashboard,sounds,command
 
 RoutineMediaKeys() => "playpause,next,previous,stop"
 
+; What can start a routine besides the user (2.13.0): any game starting, one
+; of Now playing's sources starting, or a particular Steam game. Emulator
+; games are known only by their window titles, so they can't be named.
+RoutineSources() => "steam,retroarch,dolphin,pcsx2,pso"
+
+; A source's name as people write it.
+PlaySourceName(source) {
+    static names := Map("steam", "Steam", "retroarch", "RetroArch", "dolphin", "Dolphin", "pcsx2", "PCSX2", "pso", "PSO")
+    return names.Has(source) ? names[source] : "a game"
+}
+
+; A routine's trigger, checked and made plain: "" (by hand only), "any", a
+; source, or a Steam game's id; else throws.
+ValidateRoutineTrigger(text) {
+    text := StrLower(Trim(text))
+    if (text = "" || text = "any" || InStr("," RoutineSources() ",", "," text ","))
+        return text
+    if RegExMatch(text, "^st:\d{1,10}$")
+        return text
+    throw Error("A routine starts by hand, when a game starts, when Steam, RetroArch, Dolphin, PCSX2 or PSO starts, or when a Steam game starts.")
+}
+
+; The routine to start as a game starts, or "". `started` lists what began
+; this time, as Maps of "source" (Now playing's name for it) and "id" (a
+; Steam game's, else ""). The most particular trigger wins: the game, then
+; its source, then any game.
+GameStartRoutine(routines, started) {
+    for want in ["id", "source", "any"] {
+        for game in started {
+            key := want = "any" ? "any" : game[want]
+            if (key = "")
+                continue
+            for routine in routines
+                if (routine.Has("when") && routine["when"] = key)
+                    return routine
+        }
+    }
+    return ""
+}
+
+; Which play sessions are new since the last look: Maps of "source" and
+; "id", from the sessions before (source to Map("owner")) and the ones seen
+; now (source to Map("owner", "id")). A session is new when its source wasn't
+; playing or now has another owner (a new process, another Steam game).
+StartedPlaySessions(before, now) {
+    started := []
+    for source, session in now {
+        previous := before.Has(source) ? before[source] : 0
+        if !IsObject(previous) || previous["owner"] != session["owner"]
+            started.Push(Map("source", source, "id", session.Has("id") ? session["id"] : ""))
+    }
+    return started
+}
+
 ValidateRoutineName(name) {
     name := Trim(name)
     if (name = "" || StrLen(name) > 48)
@@ -3539,7 +3593,7 @@ ValidateRoutineStep(kind, arg) {
 ; Map("name", "steps"), "problems", Array of text).
 ParseRoutines(text, lenient := false) {
     limits := RoutineLimits()
-    routines := [], problems := [], names := Map(), current := ""
+    routines := [], problems := [], names := Map(), triggers := Map(), current := ""
     names.CaseSense := false
     Fail(message) {
         if !lenient
@@ -3559,8 +3613,27 @@ ParseRoutines(text, lenient := false) {
                 if (routines.Length >= limits["routines"])
                     throw Error("At most " limits["routines"] " routines are kept.")
                 names[name] := true
-                current := Map("name", name, "steps", [])
+                current := Map("name", name, "steps", [], "when", "")
                 routines.Push(current)
+            } else if (fields[1] = "when" && fields.Length = 2) {
+                ; 2.13.0. A routine a game starts can't start a game itself,
+                ; so one game can't set off a chain of them.
+                if (current == 0)
+                    continue
+                if !IsObject(current)
+                    throw Error("Line " index ": a trigger comes before any routine.")
+                if (current["when"] != "")
+                    throw Error("“" current["name"] "” has two triggers.")
+                trigger := ValidateRoutineTrigger(fields[2])
+                if (trigger = "")
+                    continue
+                for step in current["steps"]
+                    if (step["kind"] = "game")
+                        throw Error("“" current["name"] "” starts a game, so a game starting can't start it.")
+                if triggers.Has(trigger)
+                    throw Error("“" triggers[trigger] "” and “" current["name"] "” would start at the same time.")
+                triggers[trigger] := current["name"]
+                current["when"] := trigger
             } else if (fields[1] = "step" && fields.Length = 3) {
                 if (current == 0)
                     continue
@@ -3568,9 +3641,12 @@ ParseRoutines(text, lenient := false) {
                     throw Error("Line " index ": a step comes before any routine.")
                 if (current["steps"].Length >= limits["steps"])
                     throw Error("“" current["name"] "” has more than " limits["steps"] " steps.")
-                current["steps"].Push(ValidateRoutineStep(fields[2], fields[3]))
+                step := ValidateRoutineStep(fields[2], fields[3])
+                if (step["kind"] = "game" && current["when"] != "")
+                    throw Error("“" current["name"] "” starts when a game does, so it can't start a game.")
+                current["steps"].Push(step)
             } else {
-                throw Error("Line " index " of the routines isn't a routine or a step.")
+                throw Error("Line " index " of the routines isn't a routine, a trigger or a step.")
             }
         } catch as err {
             Fail(err.Message)
@@ -3583,6 +3659,8 @@ FormatRoutines(routines) {
     text := ""
     for routine in routines {
         text .= "routine`t" routine["name"] "`n"
+        if (routine.Has("when") && routine["when"] != "")
+            text .= "when`t" routine["when"] "`n"
         for step in routine["steps"]
             text .= "step`t" step["kind"] "`t" step["arg"] "`n"
     }

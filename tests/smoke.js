@@ -3271,6 +3271,36 @@
                 $("routineName").value = "evening";
                 $("routineName").dispatchEvent(new Event("input"));
                 checks.push(["two routines can't share a name", $("routinesStatus").textContent.includes("Two routines") ? [] : [$("routinesStatus").textContent]]);
+                // 2.13.0: what starts a routine.
+                rtView.items = [];
+                rtView.version = rtView.savedVersion;
+                rtView.problem = "";
+                clearTimeout(rtView.saveTimer);
+                rtView.saveTimer = null;
+                handleWebMessage({ data: { type: "routines", items: [
+                    { name: "Gaming", when: "any", steps: [{ kind: "volume", arg: "40" }] },
+                    { name: "Play", when: "", steps: [{ kind: "game", arg: "st:620" }] },
+                    { name: "Later", when: "pso", steps: [{ kind: "wait", arg: "2" }] }
+                ] } });
+                $("routineList").querySelectorAll(".rt-item")[0].click();
+                const whenOption = value => [...$("routineWhen").options].find(option => option.value === value);
+                checks.push(["Starts shows what starts it, and when", $("routineWhen").value === "any" && $("routineWhenNote").textContent.includes("10 seconds") ? [] : [$("routineWhen").value, $("routineWhenNote").textContent]]);
+                checks.push(["a trigger another routine has is marked and can't be chosen", whenOption("pso")?.disabled && whenOption("pso").textContent.includes("“Later” does") && !whenOption("steam")?.disabled ? [] : [whenOption("pso")?.textContent]]);
+                checks.push(["a routine a game starts can't play a game", stepRows()[0].querySelector('.rt-kind option[value="game"]').disabled ? [] : ["Play a game offered"]]);
+                checks.push(["the list says what starts it", $("routineList").querySelector(".rt-item small").textContent === "1 step · when any game starts" ? [] : [$("routineList").querySelector(".rt-item small").textContent]]);
+                $("routineList").querySelectorAll(".rt-item")[1].click();
+                checks.push(["a routine that plays a game starts only by hand", [...$("routineWhen").options].every(option => option.value === "" || option.disabled) && $("routineWhenNote").textContent.includes("only by hand") ? [] : [$("routineWhenNote").textContent]]);
+                $("routineList").querySelectorAll(".rt-item")[0].click();
+                messages.length = 0;
+                $("routineWhen").value = "steam";
+                $("routineWhen").dispatchEvent(new Event("change"));
+                saveRoutinesNow();
+                const triggerText = messages.find(message => message.startsWith("SaveRoutines\n"))?.slice("SaveRoutines\n".length);
+                checks.push(["a new trigger saves after the name", triggerText === "routine\tGaming\nwhen\tsteam\nstep\tvolume\t40\nroutine\tPlay\nstep\tgame\tst:620\nroutine\tLater\nwhen\tpso\nstep\twait\t2\n" ? [] : [JSON.stringify(triggerText)]]);
+                handleWebMessage({ data: { type: "routines", items: [{ name: "Gaming", when: "steam", steps: [{ kind: "volume", arg: "40" }] }, { name: "Play", when: "", steps: [{ kind: "game", arg: "st:620" }] }, { name: "Later", when: "pso", steps: [{ kind: "wait", arg: "2" }] }] } });
+                handleWebMessage({ data: { type: "routinesSaved" } });
+                checks.push(["the Podium's row says it too", podiumRows()[0].textContent === "Gaming1 step · when any Steam game starts" ? [] : [podiumRows()[0]?.textContent]]);
+                checks.push(["and the palette", paletteSources("all").find(item => item.label === "Run routine “Gaming”")?.description === "Set the volume to 40% · when any Steam game starts" ? [] : [paletteSources("all").find(item => item.label === "Run routine “Gaming”")?.description]]);
                 rtView.items = [];
                 rtView.version = rtView.savedVersion;
                 rtView.problem = "";

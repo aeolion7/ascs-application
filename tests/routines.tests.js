@@ -82,6 +82,29 @@
     equal("words: whole minutes", words("wait", "120").text, "Wait 2 minutes");
     equal("words: one minute", words("wait", "60").text, "Wait 1 minute");
 
+    // Routines a game starts (2.13.0).
+    const trigger = text => { const checked = R.checkTrigger(text); return checked.error ? "error" : checked.when; };
+    equal("trigger: by hand", trigger(" "), "");
+    equal("trigger: any game, any case", trigger("Any"), "any");
+    equal("trigger: a source", trigger(" PCSX2 "), "pcsx2");
+    equal("trigger: a Steam game", trigger("st:620"), "st:620");
+    equal("trigger: not another kind of game", trigger("ra:12"), "error");
+    equal("trigger: not a program", trigger("notepad.exe"), "error");
+    equal("trigger: every listed one is accepted", R.TRIGGERS.filter(pair => R.checkTrigger(pair[0]).error).length, 0);
+    const triggered = R.clean([{ name: "Gaming", when: "ANY", steps: [{ kind: "volume", arg: "40" }] }, { name: "Odd", when: "boot", steps: [] }, { name: "Old", steps: [] }]);
+    equal("clean: a trigger kept, a bad one by hand, none by hand", triggered.map(routine => routine.when).join("|"), "any||");
+    equal("text: the trigger after the name", R.toText(triggered.slice(0, 1)), "routine\tGaming\nwhen\tany\nstep\tvolume\t40\n");
+    equal("text: by hand writes none", R.toText([{ name: "A", when: "", steps: [] }]), "routine\tA\n");
+    check("problems: a routine a game starts can't play one", R.problemIn([{ name: "A", when: "any", steps: [{ kind: "game", arg: "st:620" }] }]).includes("can't play a game"));
+    check("problems: one trigger, two routines", R.problemIn([{ name: "A", when: "steam", steps: [] }, { name: "B", when: "steam", steps: [] }]).includes("same time"));
+    equal("problems: different triggers", R.problemIn([{ name: "A", when: "steam", steps: [] }, { name: "B", when: "st:620", steps: [] }, { name: "C", when: "", steps: [] }, { name: "D", when: "", steps: [] }]), "");
+    check("problems: a bad trigger", R.problemIn([{ name: "A", when: "boot", steps: [] }]).includes("by hand"));
+    equal("trigger words: by hand", R.describeTrigger("").text, "By hand");
+    equal("trigger words: a source", R.describeTrigger("retroarch").text, "When RetroArch starts");
+    equal("trigger words: a Steam game by title", R.describeTrigger("st:620", known.games).text, "When Portal 2 starts");
+    equal("trigger words: a Steam game the library doesn't list", R.describeTrigger("st:1", known.games).text + "|" + R.describeTrigger("st:1", known.games).missing, "When Steam game 1 starts|true");
+    equal("trigger words: before the library is read, not missing", R.describeTrigger("st:1").missing, false);
+
     equal("unique name: the first", R.uniqueName([]), "Routine");
     equal("unique name: the next free", R.uniqueName([{ name: "Routine" }, { name: "routine 2" }]), "Routine 3");
     equal("move: down", R.moveStep(["a", "b", "c"], 0, 2).join(""), "bca");

@@ -19,6 +19,7 @@ const rtView = {
 function withStepIds(items) {
     return items.map(routine => ({
         name: routine.name,
+        when: routine.when ?? "",
         steps: routine.steps.map(step => ({ ...step, id: rtView.nextStepId++ }))
     }));
 }
@@ -59,6 +60,45 @@ function routineTargetOptions(kind) {
         case "media": return Routines.MEDIA;
         default: return null;
     }
+}
+
+// What can start a routine (2.13.0): by hand, the sources, then each Steam
+// game in the library, as [value, label] pairs.
+function routineTriggerOptions() {
+    const steam = gamesState.loaded ? routineGames().filter(game => game.id.startsWith("st:")).map(game => [game.id, `When ${game.title} starts`]) : [];
+    return [["", "By hand"], ...Routines.TRIGGERS, ...steam];
+}
+
+// Which routine already starts with each trigger, by trigger.
+function routineTriggersTaken(except) {
+    const taken = new Map();
+    rtView.items.forEach(routine => {
+        if (routine !== except && routine.when) taken.set(routine.when, routine.name.trim());
+    });
+    return taken;
+}
+
+function renderRoutineTrigger(routine, running) {
+    const select = $("routineWhen");
+    const plays = routine.steps.some(step => step.kind === "game");
+    const taken = routineTriggersTaken(routine);
+    const words = Routines.describeTrigger(routine.when, gamesState.loaded ? routineGames() : undefined);
+    const pairs = routineTriggerOptions();
+    if (routine.when && !pairs.some(pair => pair[0] === routine.when)) pairs.push([routine.when, words.text]);
+    select.replaceChildren(...pairs.map(([value, label]) => {
+        const option = element("option", "", taken.has(value) ? `${label} (“${taken.get(value)}” does)` : label);
+        option.value = value;
+        // A trigger another routine has, or any at all for a routine that
+        // plays a game, can't be chosen; the routine's own stays listed.
+        option.disabled = value !== routine.when && value !== "" && (taken.has(value) || plays);
+        return option;
+    }));
+    select.value = routine.when;
+    select.disabled = Boolean(running);
+    $("routineWhenNote").textContent = words.missing ? "That game isn't in the library now; the routine still starts if it runs."
+        : routine.when ? "Within about 10 seconds of it starting, unless a routine is running then."
+        : plays ? "A routine that plays a game starts only by hand." : "";
+    select.closest(".rt-trigger").classList.toggle("is-missing", words.missing);
 }
 
 function defaultRoutineArg(kind) {
@@ -171,7 +211,7 @@ function renderRoutineList() {
         node.classList.toggle("is-running", Boolean(running));
         const copy = element("span", "ws-item-copy");
         copy.append(element("strong", "", routine.name),
-            element("small", "", running ? `Running · step ${rtView.running.step} of ${rtView.running.count}` : routine.steps.length ? plural(routine.steps.length, "step") : "No steps yet"));
+            element("small", "", running ? `Running · step ${rtView.running.step} of ${rtView.running.count}` : routineSummary(routine)));
         node.append(copy);
         node.addEventListener("click", () => {
             rtView.selected = index;
@@ -183,6 +223,18 @@ function renderRoutineList() {
     if (!rtView.items.length) list.append(element("li", "module-empty", "None yet."));
     $("routineCount").textContent = rtView.items.length ? `${rtView.items.length} of ${Routines.LIMITS.routines}` : "";
     $("newRoutineButton").disabled = rtView.items.length >= Routines.LIMITS.routines;
+}
+
+// Its steps, and what starts it when that isn't you.
+function routineSummary(routine) {
+    const steps = routine.steps.length ? plural(routine.steps.length, "step") : "No steps yet";
+    return routine.when ? `${steps} · ${routineTriggerPhrase(routine)}` : steps;
+}
+
+// "when any game starts", to follow other words.
+function routineTriggerPhrase(routine) {
+    const words = Routines.describeTrigger(routine.when, gamesState.loaded ? routineGames() : undefined).text;
+    return words[0].toLowerCase() + words.slice(1);
 }
 
 function renderRoutineEditor() {
@@ -206,6 +258,7 @@ function renderRoutineEditor() {
         : [plural(routine.steps.length, "step"), waits ? `waits ${Routines.describe({ kind: "wait", arg: String(waits) }).text.slice(5)} in all` : "",
             gone ? `${gone === 1 ? "a step points" : `${gone} steps point`} at something that's gone` : ""].filter(Boolean).join(" · ");
     renderRoutineActions(routine, running);
+    renderRoutineTrigger(routine, running);
     renderRoutineSteps(routine, running, known);
     $("addRoutineStep").disabled = routine.steps.length >= Routines.LIMITS.steps;
 }
@@ -220,7 +273,8 @@ function renderRoutineActions(routine, running) {
     const duplicate = iconButton("duplicate", `Duplicate ${routine.name}`);
     duplicate.disabled = rtView.items.length >= Routines.LIMITS.routines;
     duplicate.addEventListener("click", () => {
-        const copy = { name: Routines.uniqueName(rtView.items, `${routine.name.slice(0, 40)} copy`), steps: routine.steps.map(step => ({ ...step, id: rtView.nextStepId++ })) };
+        // The copy starts by hand: one trigger starts one routine.
+        const copy = { name: Routines.uniqueName(rtView.items, `${routine.name.slice(0, 40)} copy`), when: "", steps: routine.steps.map(step => ({ ...step, id: rtView.nextStepId++ })) };
         rtView.items.splice(rtView.selected + 1, 0, copy);
         rtView.selected++;
         routinesChanged();
@@ -240,12 +294,14 @@ function renderRoutineActions(routine, running) {
     $("routineActions").replaceChildren(run, duplicate, remove);
 }
 
-function routineKindSelect(step) {
+function routineKindSelect(step, routine) {
     const select = element("select", "rt-kind");
     select.setAttribute("aria-label", "What this step does");
     Routines.KINDS.forEach(kind => {
         const option = element("option", "", kind.label);
         option.value = kind.id;
+        // A routine a game starts can't play a game (2.13.0).
+        option.disabled = kind.id === "game" && Boolean(routine.when) && step.kind !== "game";
         select.append(option);
     });
     select.value = step.kind;
@@ -357,7 +413,7 @@ function renderRoutineSteps(routine, running, known) {
         remove.tabIndex = -1;       // for the mouse; from the keyboard, Delete on the grip
         remove.dataset.pointerOnly = "";
         remove.addEventListener("click", () => removeRoutineStep(routine, step));
-        row.append(grip, number, routineKindSelect(step), routineTargetControl(step, words.missing), remove, note);
+        row.append(grip, number, routineKindSelect(step, routine), routineTargetControl(step, words.missing), remove, note);
         return row;
     }));
     if (!routine.steps.length) list.append(element("li", "module-empty", "No steps yet. Add one, such as restoring an arrangement or opening an app."));
@@ -425,6 +481,15 @@ $("routineName").addEventListener("input", () => {
     renderRoutineList();
 });
 
+$("routineWhen").addEventListener("change", () => {
+    const routine = currentRoutine();
+    if (!routine) return;
+    routine.when = $("routineWhen").value;
+    routinesChanged();
+    renderRoutines();
+    $("routineWhen").focus();
+});
+
 $("addRoutineStep").addEventListener("click", () => {
     const routine = currentRoutine();
     if (!routine || routine.steps.length >= Routines.LIMITS.steps) return;
@@ -438,7 +503,7 @@ $("addRoutineStep").addEventListener("click", () => {
 
 $("newRoutineButton").addEventListener("click", () => {
     if (rtView.items.length >= Routines.LIMITS.routines) return;
-    rtView.items.push({ name: Routines.uniqueName(rtView.items), steps: [] });
+    rtView.items.push({ name: Routines.uniqueName(rtView.items), when: "", steps: [] });
     rtView.selected = rtView.items.length - 1;
     routinesChanged();
     renderRoutines();
@@ -476,7 +541,7 @@ function renderHomeRoutines() {
         button.type = "button";
         button.title = running ? `Stop ${routine.name}` : `Run ${routine.name}; Maestro hides while it runs`;
         button.append(element("span", "module-row-name", routine.name),
-            element("small", "module-row-when", running ? `Step ${rtView.running.step} of ${rtView.running.count} · Stop` : plural(routine.steps.length, "step")));
+            element("small", "module-row-when", running ? `Step ${rtView.running.step} of ${rtView.running.count} · Stop` : routineSummary(routine)));
         button.addEventListener("click", () => running ? send("StopRoutine") : runRoutine(routine.name));
         item.append(button);
         return item;
@@ -492,11 +557,12 @@ function routinePaletteItems() {
             const text = Routines.describe(step, known).text;
             return index ? text[0].toLowerCase() + text.slice(1) : text;
         });
+        const starts = routine.when ? ` · ${routineTriggerPhrase(routine)}` : "";
         return {
             id: `routine:${routine.name.toLowerCase()}`,
             label: running ? `Stop routine “${routine.name}”` : `Run routine “${routine.name}”`,
             description: running ? `Running step ${rtView.running.step} of ${rtView.running.count}`
-                : words.join(", then ") + (routine.steps.length > 2 ? `, and ${plural(routine.steps.length - 2, "more step")}` : ""),
+                : words.join(", then ") + (routine.steps.length > 2 ? `, and ${plural(routine.steps.length - 2, "more step")}` : "") + starts,
             keywords: `routine sequence ${routine.name}`, badge: "ROUTINE",
             run: () => running ? send("StopRoutine") : runRoutine(routine.name)
         };

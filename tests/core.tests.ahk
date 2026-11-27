@@ -1547,8 +1547,8 @@ Equal("routines: a routine with no steps yet", ParseRoutines("routine`tLater")["
 Equal("routines: nothing", ParseRoutines("")["routines"].Length, 0)
 Throws("routines: two with one name, any case", () => ParseRoutines("routine`tPlay`nroutine`tplay"), "Two routines")
 Throws("routines: a step before any routine", () => ParseRoutines("step`twait`t3"), "before any routine")
-Throws("routines: a line that's neither", () => ParseRoutines("routine`tA`nrun`tcmd.exe"), "isn't a routine or a step")
-Throws("routines: a step with an extra field", () => ParseRoutines("routine`tA`nstep`twait`t3`tx"), "isn't a routine or a step")
+Throws("routines: a line that's neither", () => ParseRoutines("routine`tA`nrun`tcmd.exe"), "isn't a routine, a trigger or a step")
+Throws("routines: a step with an extra field", () => ParseRoutines("routine`tA`nstep`twait`t3`tx"), "isn't a routine, a trigger or a step")
 manySteps := "routine`tLong`n"
 Loop 41
     manySteps .= "step`twait`t1`n"
@@ -1564,6 +1564,49 @@ Equal("routines, loading: a dropped routine's steps go with it", lenient["routin
 Equal("routines, loading: each problem listed", lenient["problems"].Length, 2)
 Equal("routines: found by name, any case", FindRoutine(parsed["routines"], " evening ")["name"], "Evening")
 Equal("routines: not found", FindRoutine(parsed["routines"], "Morning"), "")
+; Routines a game starts (2.13.0).
+Equal("trigger: by hand", ValidateRoutineTrigger(" "), "")
+Equal("trigger: any game", ValidateRoutineTrigger("Any"), "any")
+Equal("trigger: a source", ValidateRoutineTrigger(" RetroArch "), "retroarch")
+Equal("trigger: a Steam game", ValidateRoutineTrigger("st:620"), "st:620")
+Throws("trigger: not another kind of game", () => ValidateRoutineTrigger("ra:123"), "Steam game starts")
+Throws("trigger: not a program", () => ValidateRoutineTrigger("notepad.exe"), "by hand")
+Throws("trigger: not a path", () => ValidateRoutineTrigger("C:\Games\x.exe"), "by hand")
+triggered := ParseRoutines("routine`tGaming`nwhen`tany`nstep`tvolume`t40`nroutine`tPortal`nwhen`tst:620`nroutine`tLater`n")
+Equal("triggers: read", triggered["routines"][1]["when"] "|" triggered["routines"][2]["when"] "|" triggered["routines"][3]["when"], "any|st:620|")
+Equal("triggers: written back the same", FormatRoutines(triggered["routines"]), "routine`tGaming`nwhen`tany`nstep`tvolume`t40`nroutine`tPortal`nwhen`tst:620`nroutine`tLater`n")
+Equal("triggers: an empty one is by hand", ParseRoutines("routine`tA`nwhen`t")["routines"][1]["when"], "")
+Throws("triggers: two on one routine", () => ParseRoutines("routine`tA`nwhen`tany`nwhen`tsteam"), "two triggers")
+Throws("triggers: one trigger, two routines", () => ParseRoutines("routine`tA`nwhen`tsteam`nroutine`tB`nwhen`tSteam"), "same time")
+Throws("triggers: before any routine", () => ParseRoutines("when`tany"), "before any routine")
+Throws("triggers: a triggered routine can't start a game", () => ParseRoutines("routine`tA`nwhen`tany`nstep`tgame`tst:620"), "can't start a game")
+Throws("triggers: nor be triggered once it starts one", () => ParseRoutines("routine`tA`nstep`tgame`tst:620`nwhen`tany"), "starts a game")
+Throws("triggers: a bad one", () => ParseRoutines("routine`tA`nwhen`tboot"), "by hand")
+lenientTriggers := ParseRoutines("routine`tA`nwhen`tsteam`nroutine`tB`nwhen`tsteam`nstep`twait`t2`nroutine`tC`nwhen`tany`nstep`tgame`tst:620`nstep`twait`t1", true)
+Equal("triggers, loading: a taken trigger is left out", lenientTriggers["routines"][2]["when"] "|" lenientTriggers["routines"][2]["steps"].Length, "|1")
+Equal("triggers, loading: a game step under a trigger is left out", lenientTriggers["routines"][3]["when"] "|" lenientTriggers["routines"][3]["steps"].Length, "any|1")
+Equal("triggers, loading: each problem listed", lenientTriggers["problems"].Length, 2)
+starts := ParseRoutines("routine`tAny`nwhen`tany`nroutine`tSteam`nwhen`tsteam`nroutine`tPortal`nwhen`tst:620`nroutine`tHand`n")["routines"]
+StartName(started) => (startPick := GameStartRoutine(starts, started)) = "" ? "" : startPick["name"]
+Equal("game start: the game itself first", StartName([Map("source", "steam", "id", "st:620")]), "Portal")
+Equal("game start: then its source", StartName([Map("source", "steam", "id", "st:400")]), "Steam")
+Equal("game start: then any game", StartName([Map("source", "dolphin", "id", "")]), "Any")
+Equal("game start: the most particular of two at once", StartName([Map("source", "pcsx2", "id", ""), Map("source", "steam", "id", "st:620")]), "Portal")
+Equal("game start: nothing started", StartName([]), "")
+Equal("source: named", PlaySourceName("pcsx2") "|" PlaySourceName("retroarch"), "PCSX2|RetroArch")
+Equal("source: unknown", PlaySourceName("x"), "a game")
+Equal("game start: no triggers, no routine", GameStartRoutine(ParseRoutines("routine`tHand`n")["routines"], [Map("source", "pso", "id", "")]), "")
+SessionsText(list) {
+    listed := ""
+    for session in list
+        listed .= session["source"] ":" session["id"] ";"
+    return listed
+}
+Equal("sessions: a new one", SessionsText(StartedPlaySessions(Map(), Map("pso", Map("owner", 40)))), "pso:;")
+Equal("sessions: the same one", SessionsText(StartedPlaySessions(Map("pso", Map("owner", 40)), Map("pso", Map("owner", 40)))), "")
+Equal("sessions: a new process", SessionsText(StartedPlaySessions(Map("dolphin", Map("owner", 40)), Map("dolphin", Map("owner", 41)))), "dolphin:;")
+Equal("sessions: another Steam game", SessionsText(StartedPlaySessions(Map("steam", Map("owner", "620")), Map("steam", Map("owner", "400", "id", "st:400")))), "steam:st:400;")
+Equal("sessions: one closing isn't a start", SessionsText(StartedPlaySessions(Map("steam", Map("owner", "620")), Map())), "")
 ; The per-app mixer (2.12.0).
 Equal("app: a program", AppVolumeId(" Vivaldi.exe "), "vivaldi.exe")
 Equal("app: Windows' sounds", AppVolumeId("System"), "system")

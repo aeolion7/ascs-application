@@ -1147,8 +1147,10 @@ OpenBluetoothRename() {
 ; Steam, since). Also keeps ASCS_PlaySessions current, so Now playing can
 ; show how long the session has run. Called by the Games tab's live poll and
 ; every 10 s by TrackPlaySessions (a few process checks and window titles).
+; A session that began since the last look can start a routine (2.13.0); the
+; first look after Maestro starts only learns what's already running.
 CurrentlyPlaying(running := 0, names := 0) {
-    global ASCS_GameIndex, ASCS_PlaySessions
+    global ASCS_GameIndex, ASCS_PlaySessions, ASCS_PlaySessionsSeen
     if !IsObject(names)
         names := ProcessNames()
     if !IsObject(running)
@@ -1156,13 +1158,14 @@ CurrentlyPlaying(running := 0, names := 0) {
     now := DateDiff(A_NowUTC, "19700101000000", "Seconds")
     playing := []
     seen := Map()
-    Observe(source, owner, title, startedFn) {
+    before := ASCS_PlaySessions.Clone()
+    Observe(source, owner, title, startedFn, id := "") {
         global ASCS_PlaySessions
         previous := ASCS_PlaySessions.Has(source) ? ASCS_PlaySessions[source] : 0
         started := (IsObject(previous) && previous["owner"] = owner) ? 0 : startedFn()
         since := PlaySessionSince(previous, owner, title, now, started)
         ASCS_PlaySessions[source] := Map("owner", owner, "title", title, "since", since)
-        seen[source] := true
+        seen[source] := Map("owner", owner, "id", id)
         return since
     }
     for name in ["retroarch", "dolphin", "pcsx2"] {
@@ -1186,12 +1189,16 @@ CurrentlyPlaying(running := 0, names := 0) {
     ; Steam reports the running game's app id; the name comes from the library.
     if (appid := SteamRunningAppId()) {
         title := ASCS_GameIndex.Has("st:" appid) ? ASCS_GameIndex["st:" appid]["title"] : "App " appid
-        since := Observe("steam", appid, title, () => 0)
+        since := Observe("steam", appid, title, () => 0, "st:" appid)
         playing.Push(Map("emulator", "steam", "title", title, "id", "st:" appid, "since", since))
     }
     for source in [ASCS_PlaySessions*]          ; copy of the keys: forget what stopped
         if !seen.Has(source)
             ASCS_PlaySessions.Delete(source)
+    started := StartedPlaySessions(before, seen)
+    if (ASCS_PlaySessionsSeen && started.Length)
+        SetTimer(StartRoutineForGames.Bind(started), -1)
+    ASCS_PlaySessionsSeen := true
     return playing
 }
 
