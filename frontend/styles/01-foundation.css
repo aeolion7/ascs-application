@@ -2,16 +2,13 @@
   color-scheme: dark;
   --background: #111218;
   --sidebar: #151620;
-  --panel: #1b1c28;
   --panel-raised: #222332;
   --panel-input: #14151e;
-  --border: #303140;
   --border-soft: rgba(159, 158, 190, .12);
   --text: #f4f3fa;
   --muted: #9696aa;
   --muted-strong: #b6b5c7;
   --accent: #8b6ff5;
-  --accent-bright: #a892fb;
   --accent-secondary: #a892fb;
   --success: #5ed6a0;
   --accent-gradient: linear-gradient(115deg, #2b0071 0%, #4c1fb8 100%);
@@ -1142,16 +1139,13 @@ textarea:focus-visible {
 :root {
   --background: #0e1017;
   --sidebar: #131621;
-  --panel: #181b27;
   --panel-raised: #202434;
   --panel-input: #10131d;
-  --border: #303547;
   --border-soft: rgba(167, 174, 202, .14);
   --text: #f5f6fb;
   --muted: #a4a9bb;
   --muted-strong: #c4c8d7;
   --accent: #8b6ff5;
-  --accent-bright: #a892fb;
   --accent-secondary: #a892fb;
   --success: #66d9a8;
   --panel-shadow: 0 18px 42px rgba(0, 0, 0, .18);
@@ -2016,7 +2010,6 @@ textarea {
    ========================================================================== */
 
 :root {
-  --burgundy: #8a2846;
   --burgundy-bright: #c4587b;
   --burgundy-text: #e8a3b9;
   --burgundy-soft: rgba(196, 88, 123, .13);
@@ -2032,8 +2025,7 @@ body {
 }
 
 /* Memory is the second metric series. */
-#homeRamBar,
-#ramBar {
+#homeRamBar {
   background: var(--burgundy-gradient);
   box-shadow: 0 0 10px rgba(176, 74, 109, .35);
 }
@@ -2224,7 +2216,6 @@ body {
    ========================================================================== */
 
 :root {
-  --gold: #c9a24a;
   --gold-bright: #e3c072;
   --gold-text: #ecd49c;
   --gold-soft: rgba(227, 192, 114, .11);
@@ -2861,14 +2852,11 @@ body {
   --indigo-900: #2b0071;
   --indigo-800: #3a0d94;
   --indigo-700: #4c1fb8;
-  --indigo-600: #5f35d6;
   --indigo-400: #8b6ff5;
   --indigo-300: #a892fb;
   --indigo-200: #c7b8fd;
-  --indigo-100: #ece6fe;
 
   --accent: var(--indigo-400);
-  --accent-bright: var(--indigo-300);
   --accent-secondary: var(--indigo-300);
   --accent-gradient: linear-gradient(115deg, var(--indigo-900) 0%, var(--indigo-700) 100%);
 
@@ -3432,16 +3420,6 @@ body:not(.sidebar-collapsed) .brand {
   }
 }
 
-/* ==========================================================================
-   1.7.0: One page header for every tab
-   The Podium and every other tab share a single header spec, so
-   titles, descriptions and spacing match exactly (verified by measurement).
-   ========================================================================== */
-
-:root {
-  --page-title-size: clamp(32px, 2.7vw, 40px);
-}
-
 /* 1.7.0: the key detail line never wraps. It takes the footer's full width
    (the legend sits on its own row below) and is clamped to one line, with the
    full text in a tooltip, so hovering a long description cannot shift the
@@ -3881,11 +3859,6 @@ button.alm-story-copy:focus-visible {
    Guarded buttons carry a gold edge and fill while held; a plain click only
    flashes the hint. The countdown banner sits above every tab.
    ========================================================================== */
-
-@keyframes power-hint-flash {
-  0%, 60% { color: var(--gold-text, #e3c072); }
-  100% { color: #7d8298; }
-}
 
 .audio-menu {
   display: grid;

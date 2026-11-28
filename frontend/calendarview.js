@@ -1815,7 +1815,7 @@ $("todayOpen").addEventListener("click", () => { calState.cursor = startOfDay(Da
 // with Home closed or the window hidden too. A tick missed that way leaves it
 // stale, and it's drawn at once when Home is seen again (startHomePolling, and
 // a window brought back from the taskbar).
-const homeTodaySeen = () => $("home").classList.contains("active") && !windowIsHidden && !document.hidden;
+const homeTodaySeen = () => $("home").classList.contains("active") && pageSeen();
 setInterval(() => {
     if (homeTodaySeen()) renderHomeToday();
     else homeTodayStale = true;

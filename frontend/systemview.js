@@ -16,11 +16,10 @@ function systemShowing(section) {
 // Readings come every second while Live shows, and logs are read only while they
 // show. An open drive form closes with its section.
 function syncSystemView() {
-    const looking = !document.hidden && !windowIsHidden && !windowIsMinimized;
     $("historyScale").hidden = systemSections.current() !== "live";
-    if (systemShowing("live") && looking) startLiveReadings();
+    if (systemShowing("live") && pageSeen()) startLiveReadings();
     else stopLiveReadings();
-    if (systemShowing("activity") && !document.hidden) startLogPolling();
+    if (systemShowing("activity") && pageSeen()) startLogPolling();
     else stopLogPolling();
     if (!systemShowing("live")) closeDriveForm();
 }
@@ -507,7 +506,7 @@ function renderActivity() {
 const Logs = globalThis.ASCSLogs;
 const LOG_SOURCE_KEY = "ascs.logs.source";
 const LOG_RENDER_LIMIT = 600;
-const logState = { source: "ascs", level: "all", query: "", entries: [], missing: false, timer: null, loaded: false };
+const logState = { source: "ascs", level: "all", query: "", entries: [], missing: false, timer: null, loaded: false, read: "", drawnOn: "" };
 
 function requestLog(refresh = false) {
     send("GetLog", refresh ? `${logState.source}|refresh` : logState.source);
@@ -524,6 +523,7 @@ function renderLogs() {
     const visible = Logs.filterEntries(all, logState.level, logState.query);
     const shown = visible.slice(-LOG_RENDER_LIMIT);
     list.dataset.kinds = String(all.some(entry => entry.kind));
+    logState.drawnOn = new Date().toDateString();
     list.replaceChildren();
     Logs.groupByDay(shown).forEach(group => {
         const day = document.createElement("section");
@@ -561,6 +561,10 @@ function renderLogs() {
 
 function handleLogMessage(source, status, text) {
     if (source !== logState.source || !Logs) return;
+    // The same text again is drawn already (2.14.1), unless its "Today" has moved.
+    const read = `${status}\n${text}`;
+    if (logState.loaded && read === logState.read && logState.drawnOn === new Date().toDateString()) return;
+    logState.read = read;
     logState.loaded = true;
     logState.missing = status === "missing";
     logState.entries = Logs.parseLog(source, text);
@@ -580,11 +584,13 @@ function selectLogSource(source) {
     requestLog();
 }
 
+// A log already drawn today is asked for only if it has changed (2.14.1): this
+// runs each time the section or the window is shown.
 function startLogPolling() {
     stopLogPolling();
-    requestLog();
+    requestLog(logState.loaded && logState.drawnOn === new Date().toDateString());
     logState.timer = setInterval(() => {
-        if (systemShowing("activity") && !document.hidden) requestLog(true);
+        if (systemShowing("activity") && pageSeen()) requestLog(true);
         else stopLogPolling();
     }, 3000);
 }

@@ -2838,6 +2838,23 @@
                 checks.push(["2.12.0: moving an app's slider sets that app", messages.join(";") === "SetAppVolume\nvivaldi.exe|25" ? [] : [messages.join(";")]]);
                 handleWebMessage({ data: { type: "appVolumes", items: [{ id: "vivaldi.exe", label: "Vivaldi", level: 80, muted: false }, { id: "system", label: "System sounds", level: 40, muted: true }], error: "" } });
                 checks.push(["2.12.0: a reading doesn't move a slider in use", appRows()[1].querySelector('input[type="range"]') === appSlider && appSlider.value === "25" ? [] : [appSlider.value]]);
+                // 2.14.1: the same reading again isn't drawn again, but one after a slider moves is.
+                {
+                    const reading = () => [{ id: "vivaldi.exe", label: "Vivaldi", level: 80, muted: false }, { id: "system", label: "System sounds", level: 40, muted: true }];
+                    appSlider.blur();
+                    handleWebMessage({ data: { type: "appVolumes", items: reading(), error: "" } });
+                    const systemRow = appRows()[0];
+                    handleWebMessage({ data: { type: "appVolumes", items: reading(), error: "" } });
+                    checks.push(["2.14.1: a slider let go shows the reading, and the same reading isn't drawn again", appRows()[0] === systemRow && appRows()[1].querySelector("output").textContent === "80" ? [] : [appRows()[1].querySelector("output").textContent]]);
+                    const moved = appRows()[1].querySelector('input[type="range"]');
+                    moved.focus();
+                    moved.value = "30";
+                    moved.dispatchEvent(new Event("input", { bubbles: true }));
+                    handleWebMessage({ data: { type: "appVolumes", items: reading(), error: "" } });
+                    moved.blur();
+                    handleWebMessage({ data: { type: "appVolumes", items: reading(), error: "" } });
+                    checks.push(["2.14.1: a slider Windows didn't follow goes back with the same reading", appRows()[1].querySelector("output").textContent === "80" && appRows()[1].querySelector('input[type="range"]').value === "80" ? [] : [appRows()[1].querySelector("output").textContent]]);
+                }
                 messages.length = 0;
                 appRows()[0].querySelector(".icon-action").click();
                 checks.push(["2.12.0: Mute on a muted app unmutes it", messages.join(";") === "SetAppMute\nsystem|0" ? [] : [messages.join(";")]]);
@@ -2927,6 +2944,19 @@
             sent.clear();
             navigate("dashboard");
             checks.push(["coming back starts them again", logState.timer !== null && sent.has("GetLog") ? [] : ["not polling"]]);
+            // 2.14.1: the same log text isn't drawn again, and a log already drawn is asked for only if it changed.
+            {
+                const lines = "2026-11-08 10:26:04 | Maestro started\n2026-11-08 10:26:06 | Saved notes";
+                handleLogMessage(logState.source, "ok", lines);
+                const day = $("logList").firstChild;
+                handleLogMessage(logState.source, "ok", lines);
+                checks.push(["2.14.1: the same log text isn't drawn again", day && $("logList").firstChild === day ? [] : ["drawn again"]]);
+                handleLogMessage(logState.source, "ok", `${lines}\n2026-11-08 10:27:00 | Window hidden`);
+                checks.push(["2.14.1: a changed log is", $("logList").firstChild !== day && $("logList").textContent.includes("Window hidden") ? [] : ["not drawn"]]);
+                const from = messages.length;
+                startLogPolling();
+                checks.push(["2.14.1: showing it again asks only for a change", messages.slice(from).join() === `GetLog\n${logState.source}|refresh` ? [] : [messages.slice(from).join(" | ")]]);
+            }
             systemSections.show("hardware");
             checks.push(["and another section stops them", logState.timer === null ? [] : ["polling"]]);
             checks.push(["Hardware waits for its details", $("hardwareStatus")?.textContent.includes("Detecting") ? [] : ["no status"]]);
@@ -4199,6 +4229,57 @@
             checks.push(["the stopwatch runs in the page", $("timerStart").textContent === "Stop" && $("timerPresets").hidden ? [] : [$("timerStart").textContent]]);
             $("timerStart").click();
             document.querySelector('#timerModes [data-timer-mode="timer"]').click();
+            // 2.14.1: the timer ticks only while it's seen, and a tick changes only the time;
+            // a poll skipped unseen runs once when seen again; the same controllers aren't drawn again.
+            {
+                const hiddenBefore = windowIsHidden;
+                windowIsHidden = false;
+                pageSeenChanged();
+                document.querySelector('#timerPresets [data-minutes="10"]').click();
+                $("timerStart").click();
+                const startIcon = $("timerStart").firstChild;
+                await new Promise(resolve => setTimeout(resolve, 300));
+                checks.push(["2.14.1: a running timer ticks where it's seen, its button drawn once", timerTick !== null && $("timerStart").firstChild === startIcon ? [] : [String(timerTick), $("timerStart").textContent]]);
+                windowIsHidden = true;
+                pageSeenChanged();
+                checks.push(["2.14.1: unseen, it stops ticking", timerTick === null ? [] : ["ticking"]]);
+                windowIsHidden = false;
+                pageSeenChanged();
+                checks.push(["2.14.1: seen again, it ticks and shows the time left", timerTick !== null && /^(10:00|9:5\d)$/.test($("timerDisplay").textContent) ? [] : [String(timerTick), $("timerDisplay").textContent]]);
+                $("timerStart").click();
+                checks.push(["2.14.1: and cancels", timerTick === null && $("timerStart").textContent === "Start" ? [] : [$("timerStart").textContent]]);
+                windowIsHidden = true;
+                const from = messages.length;
+                const live = () => messages.slice(from).filter(message => message.startsWith("GetGamesLive")).length;
+                pollIfSeen("gamesLive", askGamesLive);
+                const whileHidden = live();
+                windowIsHidden = false;
+                pageSeenChanged();
+                pageSeenChanged();
+                await new Promise(resolve => setTimeout(resolve, 300));
+                checks.push(["2.14.1: a poll skipped while unseen runs once when seen again", whileHidden === 0 && live() === 1 ? [] : [whileHidden, live()]]);
+                windowIsHidden = true;
+                pollIfSeen("gamesLive", askGamesLive);
+                windowIsHidden = false;
+                pageSeenChanged();
+                startHomePolling();
+                await new Promise(resolve => setTimeout(resolve, 300));
+                checks.push(["2.14.1: and not as well when its page's polls start afresh", live() === 2 ? [] : [live()]]);
+                const padsBefore = gamesState.pads;
+                gamesState.pads = [{ name: "Pad", rumble: false, connection: "USB" }];
+                renderHomeControllers();
+                const padRow = $("homeControllers").firstChild;
+                gamesState.pads = [{ name: "Pad", rumble: false, connection: "USB" }];
+                renderHomeControllers();
+                checks.push(["2.14.1: the same controllers aren't drawn again", $("homeControllers").firstChild === padRow && padRow.textContent.includes("Pad") ? [] : ["drawn again"]]);
+                gamesState.pads = [{ name: "Other pad", rumble: false, connection: "Bluetooth" }];
+                renderHomeControllers();
+                checks.push(["2.14.1: other controllers are", $("homeControllers").textContent.includes("Other pad") ? [] : [$("homeControllers").textContent]]);
+                gamesState.pads = padsBefore;
+                renderHomeControllers();
+                windowIsHidden = hiddenBefore;
+                pageSeenChanged();
+            }
             changeHomeLayout(MaestroHomeLayout.defaults());
             checks.push(["no errors from the added modules", errors.splice(0)]);
             // Today's settings.
@@ -4343,6 +4424,11 @@
             checks.push(["then the box moves to the new game", nowBox() !== nowArea && nowBox()?.value === "" ? [] : ["didn't move"]]);
             live(null);
             checks.push(["with nothing running and nothing played, there's nothing to type in", !$("gamesNowNotes").hidden && !$("gamesNowNotes").querySelector("textarea") ? [] : ["wrong"]]);
+            {
+                const emptyHead = $("gamesNowNotes").firstChild;
+                live(null);
+                checks.push(["2.14.1: and it isn't drawn again with each reading", $("gamesNowNotes").firstChild === emptyHead ? [] : ["drawn again"]]);
+            }
             live("RetroArch");
             handleWebMessage({ data: { type: "gamesLive", playing: [{ emulator: "retroarch", title: "RetroArch", since: 5 }], apps: {}, controllers: [] } });
             checks.push(["nor at an emulator's menu", !$("gamesNowNotes").hidden && !$("gamesNowNotes").querySelector("textarea") ? [] : ["wrong"]]);

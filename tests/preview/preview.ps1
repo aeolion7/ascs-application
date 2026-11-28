@@ -5,7 +5,9 @@
       pwsh -File tests\preview\preview.ps1 -List
     Writes <scene>-<width>.png, and with -Audit <scene>-<width>.json. -Styles writes
     only <scene>-<width>.styles.txt, every element's computed style, for
-    compare-styles.ps1 (2.2.0). -List prints the scenes, one a line (2.2.0).
+    compare-styles.ps1 (2.2.0). -List prints the scenes, one a line (2.2.0). Without
+    -Scenes it runs every scene but start-screen-arm-0 to -40, the start screen's
+    frames, which start-screen.ps1 asks for by name (2.14.1).
     Its Edge browsers run at idle priority (2.14.0), so a run gives way to
     whatever else the computer is doing. `maestro preview` runs this.
 #>
@@ -24,16 +26,34 @@ $ErrorActionPreference = 'Stop'
 # pwsh -File passes a list as one comma-separated string.
 $Scenes = @($Scenes -split ',' | Where-Object { $_ })
 $Sizes = @($Sizes -split ',' | Where-Object { $_ })
-$source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'scenes.js'))
-$block = $source.Substring($source.IndexOf('return {'))
-$known = @([regex]::Matches($block, '(?m)^\s{8}"?([a-z][a-z-]*)"?:') | ForEach-Object { $_.Groups[1].Value })
-if ($List) { $known; return }
+$edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+# The scenes are the names scenes.js defines (2.14.1): a blank page loads it in Edge and lists
+# them, so a scene made in a loop or named with a digit is found too, as reading the text didn't.
+function Get-SceneName {
+    $folder = Join-Path ([IO.Path]::GetTempPath()) "ascs-preview-$PID-list"
+    [IO.Directory]::CreateDirectory($folder) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'scenes.js') -Destination $folder
+    $page = Join-Path $folder 'list.html'
+    [IO.File]::WriteAllText($page, '<!DOCTYPE html><html><body><pre id="names"></pre><script src="scenes.js"></script><script>document.getElementById("names").textContent = "SCENES " + Object.keys(PreviewScenes).join(",");</script></body></html>')
+    $out = Join-Path $folder 'list.txt'
+    $arguments = @('--headless=new', '--disable-gpu', '--allow-file-access-from-files', "--user-data-dir=`"$folder\edge`"", '--dump-dom', "`"file:///$($page -replace '\\', '/')`"")
+    Start-Process $edge -ArgumentList $arguments -Wait -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError (Join-Path $folder 'list.err')
+    $names = [regex]::Match([IO.File]::ReadAllText($out), 'SCENES ([^<]+)').Groups[1].Value -split ','
+    # Edge can still hold its profile for a moment after it exits.
+    for ($try = 0; $try -lt 20 -and (Test-Path -LiteralPath $folder); $try++) {
+        try { [IO.Directory]::Delete($folder, $true) } catch { Start-Sleep -Milliseconds 100 }
+    }
+    if (-not ($names | Where-Object { $_ })) { throw 'scenes.js defined no scenes: does it load on its own?' }
+    $names
+}
+if ($List) { Get-SceneName; return }
 if (-not $OutDir) { throw 'Name a folder for the screenshots: -OutDir <folder>' }
+$known = @(Get-SceneName)
 $unknown = @($Scenes | Where-Object { $_ -notin $known })
 if ($unknown.Count) { throw "Unknown scene: $($unknown -join ', '). See them with -List." }
-if (-not $Scenes.Count) { $Scenes = $known }
+# Without -Scenes, every scene but the start screen's frames, which start-screen.ps1 asks for by name.
+if (-not $Scenes.Count) { $Scenes = @($known | Where-Object { $_ -notlike 'start-screen-arm-*' }) }
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 [IO.Directory]::CreateDirectory($OutDir) | Out-Null
 $utf8 = [Text.UTF8Encoding]::new($false)
 

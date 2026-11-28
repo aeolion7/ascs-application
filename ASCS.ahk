@@ -15,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.14.0
+; Version 2.14.1
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -25,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.14.0"
+global ASCS_Version := "2.14.1"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"
@@ -124,6 +124,7 @@ global ASCS_SoundIndex := Map()
 ; reminders (pending, and fired in the last day).
 global ASCS_CalendarState := Map("state", "starting", "message", "")
 global ASCS_CalendarPid := 0
+global ASCS_CalendarListener := 0   ; 2.14.1: the process on port 5232 found to be that server
 global ASCS_CalendarRequests := Map()
 global ASCS_CalendarReminders := []
 global ASCS_CalendarFired := Map()
@@ -221,7 +222,7 @@ LoadSoundSettings()
 LoadBackupSettings()
 LoadStorageSettings()   ; 2.9.0: the image cache's limit
 StartLaunchRules()      ; 1.10.0: the shell hook for launch rules
-StartBackupSchedule()   ; 2.1.0: the daily backup, never in a test build
+StartBackupSchedule()   ; 2.1.0: the daily backup while it's on, never in a test build
 LoadCustomCommands()
 LoadRoutines()
 LoadActivity()
@@ -287,6 +288,7 @@ try {
     ; exposes every AutoHotkey function to page script. ASCS uses only the
     ; allowlisted postMessage bridge, so host objects are disabled entirely.
     ASCS_App.Settings.AreHostObjectsAllowed := false
+    DropWorkingFolderMapping(ASCS_App)
 
     ; Register WebView2 events.
     ASCS_App.WebMessageReceived(HandleWebMessage)
@@ -558,6 +560,18 @@ HandleNavigationStarting(sender, args) {
 HandleNewWindowRequested(sender, args) {
     args.Handled := true
     WriteLog("Blocked a WebView request to open a new window.")
+}
+
+; WebViewToo also maps its working folder, all of Maestro with data\, to
+; https://ahk.localhost as it builds a window. Nothing of Maestro's loads from
+; there, so each window drops it before loading a page. Should that fail, the
+; page's CSP and the navigation filter still keep the page from it.
+DropWorkingFolderMapping(win) {
+    try {
+        win.ClearVirtualHostNameToFolderMapping("ahk.localhost")
+    } catch as err {
+        WriteLog("WebViewToo's ahk.localhost folder mapping wasn't removed: " err.Message)
+    }
 }
 
 HandleNavigationCompleted(sender, args) {
@@ -1026,15 +1040,6 @@ HandleWebMessage(sender, args) {
                     WriteLog("Rejected SetHistoryScale payload.")
                 }
 
-            case "Log":
-                if (StrLen(content) <= 4096)
-                    WriteLog(content)
-                else
-                    WriteLog("Rejected oversized frontend log message.")
-
-            case "GetActivity":
-                SendActivity()
-
             case "GetAlmanac":
                 HandleGetAlmanac()
                 SendWeatherSettings()
@@ -1327,9 +1332,6 @@ HandleWebMessage(sender, args) {
             case "OpenRetroAchievementsProfile":
                 OpenRetroAchievementsProfile()
 
-            case "StartPsoSession":
-                StartPsoSession()
-
             case "OpenLogFile":
                 if (StrLen(content) <= 32)
                     OpenLogFile(content)
@@ -1417,9 +1419,6 @@ HandleWebMessage(sender, args) {
                     ShowExport()
                 else
                     WriteLog("Rejected ShowExport payload.")
-
-            case "GetCommands":
-                SendCustomCommands()
 
             case "SaveCommands":
                 if (StrLen(content) <= 65536)
@@ -1674,13 +1673,6 @@ HandleWebMessage(sender, args) {
     } catch as err {
         WriteLog("Frontend message error: " err.Message)
     }
-}
-
-IsTrustedWebViewUrl(url) {
-    return RegExMatch(
-        url,
-        "i)^https://ascs\.localhost(?::443)?(?:[/?#]|$)"
-    )
 }
 
 StartDashboardPolling() {

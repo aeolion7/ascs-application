@@ -785,6 +785,31 @@ Throws("windows sound: anything else refused", () => WindowsSoundEvent(".Default
 Throws("windows sound: case must match", () => WindowsSoundEvent(".default/windowslogon"), "can't be changed")
 
 ; ------------------------------------------------------------ Calendar
+; 2.14.1: the calendar's password goes only to Maestro's own server.
+calConfig := "C:\Maestro\data\radicale\config"
+calOwn := '"C:\Maestro\data\radicale\venv\Scripts\pythonw.exe" -I -m radicale --config "' calConfig '"'
+Equal("own server: as Maestro starts it", IsOwnCalendarServer(calOwn, calConfig), true)
+Equal("own server: path case doesn't matter", IsOwnCalendarServer(StrUpper(calOwn), calConfig), true)
+Equal("own server: another program isn't", IsOwnCalendarServer('"C:\Tools\listen.exe" 5232', calConfig), false)
+Equal("own server: one Windows won't describe isn't", IsOwnCalendarServer("", calConfig), false)
+Equal("own server: a config whose path only begins the same isn't", IsOwnCalendarServer('pythonw.exe -m radicale --config "' calConfig '2"', calConfig), false)
+Equal("own server: the path named without --config isn't", IsOwnCalendarServer('evil.exe "' calConfig '"', calConfig), false)
+Equal("own server: no config known, nothing is", IsOwnCalendarServer(calOwn, ""), false)
+calLookups := 0
+calLookup(pid) {
+    global calLookups, calOwn
+    calLookups++
+    return pid = 41 ? calOwn : pid = 42 ? '"C:\Tools\listen.exe"' : ""
+}
+Equal("calendar port: our listener, newly found", CalendarListenerIsOwn([41], 0, calLookup, calConfig), true)
+Equal("calendar port: another program", CalendarListenerIsOwn([42], 0, calLookup, calConfig), false)
+Equal("calendar port: ours beside another program", CalendarListenerIsOwn([41, 42], 41, calLookup, calConfig), false)
+Equal("calendar port: nobody listening", CalendarListenerIsOwn([], 41, calLookup, calConfig), false)
+Equal("calendar port: a new process where ours was", CalendarListenerIsOwn([42], 41, calLookup, calConfig), false)
+calLookups := 0
+Equal("calendar port: the one already known", CalendarListenerIsOwn([41], 41, calLookup, calConfig), true)
+Equal("calendar port: the one already known isn't looked up again", calLookups, 0)
+
 Equal("calendar id", ValidateCalendarId("personal"), "personal")
 Throws("calendar id: a path", () => ValidateCalendarId("../ascs"), "calendar id")
 Throws("calendar id: uppercase", () => ValidateCalendarId("Work"), "calendar id")
@@ -830,6 +855,12 @@ Equal("reminders: no start or location in the old form", reminders[1]["start"] r
 reminders := ParseReminderList("1762200000`tDentist`tToday 3:00 PM`t1762200300`tMain St`n1762200000`tTrip`tToday (all day)`t`t", 1762190000)
 Equal("reminders: start and location read", reminders[1]["start"] "|" reminders[1]["location"], "1762200300|Main St")
 Equal("reminders: all-day has no start", reminders[2]["start"], 0)
+; 2.14.1: one look when the soonest is due, not one every 15 s.
+Equal("reminder delay: none pending, no look", NextReminderDelay([], 1762190000), 0)
+Equal("reminder delay: the soonest, to the second", NextReminderDelay([Map("at", 1762190200), Map("at", 1762190030)], 1762190000), 30000)
+Equal("reminder delay: at least every 5 minutes", NextReminderDelay([Map("at", 1762200000)], 1762190000), 300000)
+Equal("reminder delay: one due already looks in a second", NextReminderDelay([Map("at", 1762189990)], 1762190000), 1000)
+Equal("reminder delay: one due now looks in a second", NextReminderDelay([Map("at", 1762190000)], 1762190000), 1000)
 Equal("reminder text: minutes and place", ReminderBalloonText(reminders[1], 1762200000), "Starts in 5 minutes · Today 3:00 PM`nMain St")
 Equal("reminder text: one minute", ReminderBalloonText(Map("start", 1762200060, "when", "Today 3:00 PM", "location", ""), 1762200000), "Starts in 1 minute · Today 3:00 PM")
 Equal("reminder text: now", ReminderBalloonText(Map("start", 1762200000, "when", "Today 3:00 PM", "location", ""), 1762200010), "Starting now · Today 3:00 PM")
@@ -1107,6 +1138,16 @@ Throws("note link: a control character doesn't", () => ValidateNoteLink("https:/
 Throws("note link: a user name doesn't", () => ValidateNoteLink("https://bank.com@evil.example/"), "user name")
 Equal("note link: an @ after the host is fine", ValidateNoteLink("https://example.com/@me"), "https://example.com/@me")
 Throws("note link: too long doesn't", () => ValidateNoteLink("https://example.com/" StrReplace(Format("{:2100}", ""), " ", "a")), "web links")
+
+; 2.14.1: the only page Maestro takes navigation and messages from.
+for url in ["https://ascs.localhost/index.html", "https://ascs.localhost", "https://ascs.localhost:443/notes-window.html",
+    "https://ASCS.localhost/?view=notes#top", "https://ascs.localhost#top"]
+    Equal("own page: " url, IsTrustedWebViewUrl(url), true)
+for url in ["http://ascs.localhost/index.html", "https://ahk.localhost/data/secrets.ini", "https://ascs.localhost.example.com/",
+    "https://ascs.localhostx/", "https://ascs.localhost:8443/", "https://ascs.localhost@example.com/",
+    "https://ascs.localhost:443@example.com/", "https://example.com/?u=https://ascs.localhost/", "data:text/html,hi",
+    " https://ascs.localhost/", ""]
+    Equal("not its page: [" url "]", IsTrustedWebViewUrl(url), false)
 
 ; ------------------------------------------------------------ processor and memory history (2.0.0)
 history := NewMetricHistory()

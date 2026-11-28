@@ -10,6 +10,7 @@
 // cursor and undo history.
 const gameNoteBoxes = new Map();
 let nowNotesTitle = "";
+let nowNotesEmpty = "";     // which empty state Now playing's notes show, if one
 let freshPlayingWaiters = [];
 
 function gameNoteFor(key) {
@@ -231,10 +232,17 @@ function syncNowPlayingNotes(title) {
     const root = key ? gameNotesBox("now", title) : null;
     panel.dataset.key = key;
     if (!root) {
+        // Drawn once, not again with each reading of what's running (2.14.1).
+        const empty = gamesState.loaded ? "none" : "loading";
+        if (nowNotesEmpty === empty) return;
+        nowNotesEmpty = empty;
         const head = element("div", "game-notes-head");
         head.append(element("h2", "", "Notes"));
         panel.replaceChildren(head, gamesState.loaded ? element("p", "module-empty", "No game to take notes on.") : placeholder("field"));
-    } else if (panel.firstChild !== root) panel.replaceChildren(root);
+    } else if (panel.firstChild !== root) {
+        nowNotesEmpty = "";
+        panel.replaceChildren(root);
+    }
 }
 
 // ---- the palette: Notes for current game

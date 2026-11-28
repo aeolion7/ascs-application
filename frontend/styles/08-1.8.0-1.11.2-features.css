@@ -839,31 +839,6 @@
   color: #fff;
 }
 
-.cal-scope {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  margin: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--gold-border);
-  border-radius: 10px;
-  background: var(--gold-soft);
-  color: #dfe1ea;
-  font-size: var(--t-floor);
-}
-
-.cal-scope legend {
-  padding: 0 6px;
-  color: var(--gold-text);
-  font-size: var(--t-floor);
-}
-
-.cal-scope label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .cal-form-error {
   margin: 0;
   color: var(--burgundy-text, #ff9aab);

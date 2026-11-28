@@ -42,7 +42,7 @@ function saveMetroSettings() {
     try { localStorage.setItem(METRO_KEY, JSON.stringify(metro.settings)); } catch { /* not kept */ }
 }
 
-const metroUnseen = () => document.hidden || windowIsHidden || windowIsMinimized;
+const metroUnseen = () => !pageSeen();
 
 // ---- Sound
 

@@ -4,7 +4,7 @@
 // Routines, drawn by routinesview.js). Each starts hidden; Arrange
 // shows it. What a module needs is asked for only while it shows.
 
-const homeShowing = id => $("home").classList.contains("active") && !homeModule(id)?.hidden && !windowIsHidden;
+const homeShowing = id => $("home").classList.contains("active") && !homeModule(id)?.hidden && pageSeen();
 
 // ---- polling: weather every 10 minutes (Maestro answers from a 30-minute
 // cache), network and apps every 3 seconds, while their modules show.
@@ -35,9 +35,10 @@ function askHomeExtras(force = false) {
 function startHomeExtras() {
     stopHomeExtras();
     askHomeExtras(true);
+    pollStarted("homeExtras");
     homeExtrasTimer = setInterval(() => {
         if (!$("home").classList.contains("active")) stopHomeExtras();
-        else askHomeExtras();
+        else pollIfSeen("homeExtras", askHomeExtras);
     }, 3000);
 }
 
@@ -105,11 +106,19 @@ function handleWeather(text) {
 
 // The last readings, kept so a change of height (2.9.0) can redraw them.
 let homeStatsData = null;
+// What each list shows, so the same readings aren't drawn again (2.14.1).
+const homeStatsDrawn = { processes: "", network: "" };
 
 function renderHomeStats(data = homeStatsData) {
     if (!data) return;
     homeStatsData = data;
-    if (data.processes && typeof data.processes === "object") {
+    const drawn = (part, value) => {
+        const key = JSON.stringify(value) ?? "";
+        if (homeStatsDrawn[part] === key) return true;
+        homeStatsDrawn[part] = key;
+        return false;
+    };
+    if (data.processes && typeof data.processes === "object" && !drawn("processes", [homeRoom("processes", 3, 4), data.processes])) {
         const list = (items, unit) => {
             const rows = element("ol", "stat-list");
             (Array.isArray(items) ? items : []).slice(0, homeRoom("processes", 3, 4)).forEach(item => {
@@ -126,7 +135,7 @@ function renderHomeStats(data = homeStatsData) {
             element("h3", "stat-heading", "Processor"), list(data.processes.cpu, value => `${value < 10 ? value.toFixed(1) : Math.round(value)}%`),
             element("h3", "stat-heading", "Memory"), list(data.processes.memory, memory));
     }
-    if (data.network !== undefined) {
+    if (data.network !== undefined && !drawn("network", data.network)) {
         const box = $("homeNetwork");
         const net = data.network;
         if (!net || !Number.isFinite(net.down) || !Number.isFinite(net.up)) {
@@ -151,10 +160,16 @@ $("homeMute").addEventListener("click", () => send("Launch", "mute"));
 
 // ---- Controllers: what Games already reads
 
+// What the list shows, so the same controllers aren't drawn again every 3 s (2.14.1).
+let homeControllersDrawn = "";
+
 function renderHomeControllers() {
     const list = $("homeControllers");
     if (!list) return;
     const pads = Array.isArray(gamesState.pads) ? gamesState.pads : null;
+    const shown = JSON.stringify(pads && pads.slice(0, 4).map(pad => [pad.name, pad.rumble ? powerText(pad.power) : "", pad.connection]));
+    if (shown === homeControllersDrawn) return;
+    homeControllersDrawn = shown;
     if (!pads) {
         list.replaceChildren(placeholderItem("rows", 2));
         return;
@@ -226,6 +241,8 @@ function renderHomeUnlocks() {
 
 const timerState = { mode: "timer", endsAt: 0, length: 300000, watchStart: 0, watchElapsed: 0 };
 let timerTick = null;
+// The state the buttons were last drawn for (2.14.1): a tick changes only the time.
+let timerDrawn = "";
 
 function formatClock(ms) {
     const total = Math.max(0, Math.round(ms / 1000));
@@ -243,15 +260,22 @@ function renderHomeTimer() {
     const shown = timer
         ? (timerState.endsAt ? timerState.endsAt - now : timerState.length)
         : timerState.watchElapsed + (timerState.watchStart ? now - timerState.watchStart : 0);
-    $("timerDisplay").textContent = formatClock(shown);
-    $("timerDisplay").classList.toggle("is-done", timer && timerState.endsAt > 0 && timerState.endsAt <= now);
-    $("timerPresets").hidden = !timer;
-    setIconWord($("timerStart"), running ? (timer ? "close" : "stop") : "play", running ? (timer ? "Cancel" : "Stop") : "Start");
-    $("timerStart").disabled = timer && !running && timerState.length <= 0;
-    $("timerReset").hidden = timer || running || !timerState.watchElapsed;
-    document.querySelectorAll("#timerModes [data-timer-mode]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.timerMode === timerState.mode)));
-    document.querySelectorAll("#timerPresets [data-minutes]").forEach(button => button.setAttribute("aria-pressed", String(Number(button.dataset.minutes) * 60000 === timerState.length)));
-    const ticking = (timer && timerState.endsAt > now) || (!timer && timerState.watchStart);
+    const clock = formatClock(shown);
+    if ($("timerDisplay").textContent !== clock) $("timerDisplay").textContent = clock;
+    const state = [timerState.mode, running, timerState.endsAt > 0, timerState.length, timerState.watchElapsed > 0].join();
+    if (state !== timerDrawn) {
+        timerDrawn = state;
+        $("timerDisplay").classList.toggle("is-done", timer && timerState.endsAt > 0 && timerState.endsAt <= now);
+        $("timerPresets").hidden = !timer;
+        setIconWord($("timerStart"), running ? (timer ? "close" : "stop") : "play", running ? (timer ? "Cancel" : "Stop") : "Start");
+        $("timerStart").disabled = timer && !running && timerState.length <= 0;
+        $("timerReset").hidden = timer || running || !timerState.watchElapsed;
+        document.querySelectorAll("#timerModes [data-timer-mode]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.timerMode === timerState.mode)));
+        document.querySelectorAll("#timerPresets [data-minutes]").forEach(button => button.setAttribute("aria-pressed", String(Number(button.dataset.minutes) * 60000 === timerState.length)));
+    }
+    // It ticks only while it can be seen (2.14.1); Maestro keeps the end, and
+    // showing the module, the Podium or the window draws it again.
+    const ticking = homeShowing("timer") && ((timer && timerState.endsAt > now) || (!timer && timerState.watchStart));
     if (ticking && timerTick === null) timerTick = setInterval(renderHomeTimer, 250);
     if (!ticking && timerTick !== null) {
         clearInterval(timerTick);

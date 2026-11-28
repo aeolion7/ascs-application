@@ -12,11 +12,12 @@ function startHomePolling() {
     if (!gamesState.loaded) send("GetGames");
     send("GetWorkspaces");
     send("GetGamesLive");
+    pollStarted("gamesLive");
     globalThis.startHomeExtras?.();
     globalThis.freshenHomeToday?.();
     homeTimer = setInterval(() => {
         if (!$("home").classList.contains("active")) stopHomePolling();
-        else if (!windowIsHidden) send("GetGamesLive");
+        else pollIfSeen("gamesLive", askGamesLive);
     }, 3000);
 }
 
@@ -413,6 +414,7 @@ function applyHomeLayout() {
     if (arranging) renderArrangeChrome();
     globalThis.askHomeExtras?.(true);
     globalThis.syncMetronomeView?.();
+    globalThis.renderHomeTimer?.();
 }
 
 function keepHomeLayout() {

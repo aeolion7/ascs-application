@@ -115,10 +115,6 @@
         return { ...win, ...place, maximized: fillsMonitor(place) };
     }
 
-    function percentText(value) {
-        return `${Math.round(fraction(value) * 1000) / 10}%`;
-    }
-
     // What the list says about a window's size.
     function sizeText(win) {
         return win?.maximized ? "Full" : `${Math.round(fraction(win?.width) * 100)}% × ${Math.round(fraction(win?.height) * 100)}%`;
@@ -234,6 +230,6 @@
 
     global.ASCSWorkspaces = {
         MIN_SIZE, PLACES, clampPlace, fillsMonitor, workspaceWindows, workspaceDesktops, workspaceScreens, placeOf, applyPlace,
-        setPercent, percentText, sizeText, editMessage, applyEdit, snapLines, dragPlace, nudgePlace, describeRule
+        setPercent, sizeText, editMessage, applyEdit, snapLines, dragPlace, nudgePlace, describeRule
     };
 })(globalThis);

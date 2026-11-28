@@ -240,7 +240,6 @@ The page sends text through `window.chrome.webview.postMessage()`: the message t
 | `OpenRetroAchievementsProfile` / `OpenBluetoothRename` | None | The profile page / Devices and Printers |
 | `GetControllerInput` / `RumbleController` / `RenameController` | `x0`–`x3`, `j0`–`j15` / same / `VVVV:PPPP\|name` | Controller tester, rumble, rename |
 | `StartControllerTester` / `StopControllerTester` | `h<handle>` / None | Raw Input tester |
-| `StartPsoSession` | None | The Super + M4 session |
 | `CalDav` / `SetReminders` | `id\|operation\|calendar\|event\|version` and a body / reminder lines | One CalDAV request Maestro builds / the next three days' reminders |
 | `ExportCalendarFile` / `ImportCalendarFile` | Calendar name and `.ics` text / None | Through Windows' Save and Open dialogs |
 | `PowerArm` / `PowerRun` / `PowerCancel` / `PowerAnyway` / `PowerNow` | An action / `action\|ticket` / None / None / `lock`, `display` | Guarded power actions with a single-use ticket; Lock and Turn off display at once |
@@ -252,7 +251,7 @@ The page sends text through `window.chrome.webview.postMessage()`: the message t
 | Startup: `GetSignInHistory`, `GetStartupSounds`, `SetStartupSound`, `RemoveStartupSound`, `RestoreStartupSound`, `SaveStartupOdds` | Slots, sound ids and whole-number chances | Sign-in timings and sounds |
 | `GetLog` / `OpenLogFile` | `ascs`, `activity`, `codebutton` | Log tail / open in Notepad |
 | `GetSettings` / `SaveSettings` / `SetStartScreen` | None / settings fields / `on`, `off` | Preferences and Commands |
-| `GetCommands` / `SaveCommands` / `RunCommand` / `BrowseCommandTarget` | None / up to 30 commands / an index 1–30 / `row\|app`, `row\|folder` | Custom commands |
+| `SaveCommands` / `RunCommand` / `BrowseCommandTarget` | Up to 30 commands / an index 1–30 / `row\|app`, `row\|folder` | Custom commands |
 | `GetRoutines` / `SaveRoutines` / `RunRoutine` / `StopRoutine` | None / up to 30 routines as text / a name / None | Routines |
 | `SaveBackups` / `ChooseBackupsFolder` / `BackupNow` / `OpenBackupsFolder` | `0\|HHmm`, `1\|HHmm` / None | The daily backup; the folder comes from Windows' picker |
 | `GetStorage` / `SetCacheLimit` / `ClearCache` | None / `100`, `250`, `500`, `1000` / `images`, `almanac`, `forecast` | The caches' sizes / the image cache's limit in MB / clears a cache, deleting only files named as Maestro's own |
@@ -264,13 +263,12 @@ The page sends text through `window.chrome.webview.postMessage()`: the message t
 | `GetWindows` / `FocusWindow` | None / a window handle | Window switcher |
 | `PasteNote` / `CopyNote` | Note text (≤ 256 KB) | Paste into the previous window / copy |
 | `SearchWeb` / `SearchFiles` / `OpenNoteLink` | A query (≤ 1000) / same / an address (≤ 2048) | Web search / Everything / an http(s) link from a note |
-| `GetActivity` / `SaveQuickActions` | None / up to six validated ids | Activity feed / Podium buttons |
+| `SaveQuickActions` | Up to six validated ids | Podium buttons |
 | `GetChords` / `SaveChords` | None / saved chords (≤ 32 KB) | The Conservatory's chord library (`data\chords.ini`) |
 | `GetCharts` / `SaveChart` / `DeleteChart` | None / an id and a chart (≤ 64 KB) / an id | Songs in `data\charts`, checked line by line |
 | `GetExercises` / `SaveExercise` / `DeleteExercise` | None / an id and an exercise (≤ 64 KB) / an id | Counterpoint exercises in `data\counterpoint` |
 | `ExportMusicXml` / `ShowExport` | A title and MusicXML (≤ 512 KB) / None | Write into `data\exports` under a name Maestro makes / show it in Explorer |
 | `GetRhythms` / `SaveRhythm` / `DeleteRhythm` | None / an id and a rhythm (≤ 16 KB) / an id | Rhythms in `data\rhythms` |
-| `Log` | Text (≤ 4 KB) | A diagnostic log entry |
 
 Song, exercise and rhythm ids are 8 to 24 lowercase letters and digits, so they can only name a file in their own folder.
 
@@ -283,7 +281,7 @@ AutoHotkey sends JSON with `PostWebMessageAsJson()`: views to show (`navigate`, 
 ### Boundaries
 
 - The backend accepts bridge messages only from `https://ascs.localhost`, validates every message type and payload, cancels navigation to other origins, and blocks new windows.
-- WebView settings disable DevTools, default context menus, browser accelerator keys, zoom and host objects (WebViewToo would otherwise expose every AutoHotkey function to page script).
+- WebView settings disable DevTools, default context menus, browser accelerator keys, zoom and host objects (WebViewToo would otherwise expose every AutoHotkey function to page script). Each window also drops the folder mapping WebViewToo makes for its working folder (all of `C:\Maestro`, `data\` included, at `https://ahk.localhost`) before its page loads. The **webview** test suite fails if any of these is undone.
 - The **game notes window** is a second WebView with the same settings, origin and policy. It accepts messages only from its own page, with a short list of its own: an edit for a note named by a checked key, a timestamp, opening the note in Maestro, and closing. It writes nothing itself: the main page changes the note and saves it as every other note.
 - The Content Security Policy allows only Maestro's own scripts, styles, fonts and images (inline styles and data images too) and no connections, so the page has no network access.
 - Nothing in the bridge runs arbitrary commands. Custom commands run only validated entries from `data\commands.ini`, referred to by index. The page never sends a file path: files are named by ids Maestro checks, or chosen in Windows' own dialogs.
@@ -301,7 +299,7 @@ Every request names the client `Maestro/<version> (Aeolionware)` with no contact
 ### Data and actions
 
 - **Power actions** need a completed press-and-hold, then a single-use 10-second ticket from Maestro; shutdowns are never forced, are counted down by Maestro and can be canceled. None is on a hotkey, quick action or the palette.
-- **Calendar:** Radicale listens on 127.0.0.1 only, with a random password Maestro keeps (the page never sees it), and was installed from hash-pinned wheels. The page names an operation; Maestro builds the one request and guards edits with `If-Match` / `If-None-Match`.
+- **Calendar:** Radicale listens on 127.0.0.1 only, with a random password Maestro keeps (the page never sees it), and was installed from hash-pinned wheels. The password goes only to Maestro's own server: before each request, the one process on the port must be the one started with Maestro's config, so a program that takes the port first, or after the server stops, gets nothing. The page names an operation; Maestro builds the one request and guards edits with `If-Match` / `If-None-Match`.
 - **Files Maestro writes** (notes, settings, songs, exercises, rhythms, chords, sounds) are validated in AutoHotkey on save and on read, written through a temporary file and moved into place. Leveled sound copies go only into `ASCS Leveled`; Windows sounds change only for 19 allowlisted events, with the previous value kept for Restore; deletions go to the Recycle Bin.
 - **Notes:** Markdown never becomes HTML and images are never loaded; a link opens only on Ctrl + click and only as a checked http(s) address. Notes are pasted through the clipboard (restored afterwards), never typed as keystrokes.
 - **Consoles:** a payload is pushed only by TegraRcmGUI's own sender, with a path Maestro read from TegraRcmGUI's files or your folder and checked (a .bin, no characters the command line would read); the page names it only by its place in the list. Maestro listens for USB devices to see a Switch in RCM mode; with automatic pushing on (off unless you turn it on), any device that names itself as one is sent the chosen payload, so leave it off where others can plug a device in. It reads SD cards without changing them: their config files are copied into `data\consoles`, and the album is copied, never moved or overwritten. Release pages open in the browser; Maestro checks nothing online.
@@ -358,6 +356,7 @@ pwsh -File C:\Maestro\tests\run-tests.ps1
 
 - **core:** `tests\core.tests.ahk` covers `lib\ASCS.Core.ahk`: every validator and parser, with hostile input.
 - **timers** and **startup:** no timer is set both repeating and once; the startup scripts behave.
+- **webview:** each window keeps host objects and DevTools off, drops WebViewToo's folder mapping and takes navigation and messages only from Maestro's page, and each page keeps its Content Security Policy.
 - **frontend:** `tests\frontend.tests.html`, in headless Edge, covers every pure frontend module, with hostile input.
 - **smoke:** `tests\smoke.js` runs the real page with a stand-in for WebView2: every view opens without a script error, every message is in the allowlist, every text is one of the seven sizes, every control is in the house style, and each feature's main paths work.
 - **cli:** `tests\cli.tests.ps1` covers the `maestro` command against throwaway repositories.

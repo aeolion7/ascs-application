@@ -40,10 +40,11 @@ BackupsOff() {
     return FileExist(ASCS_DataDir "\test-build.txt") != ""
 }
 
+; The minute check runs only while backups are on (2.14.1): saving the setting
+; starts or stops it.
 StartBackupSchedule() {
-    if BackupsOff()
-        return
-    SetTimer(CheckBackupDue, 60000)
+    global ASCS_BackupsEnabled
+    SetTimer(CheckBackupDue, ASCS_BackupsEnabled && !BackupsOff() ? 60000 : 0)
 }
 
 CheckBackupDue(*) {
@@ -216,6 +217,7 @@ SaveBackupSettings(content) {
         IniWrite(time, ASCS_SettingsFile, "Backups", "Time")
         ASCS_BackupsEnabled := enabled
         ASCS_BackupsTime := time
+        StartBackupSchedule()
         BackupsAnswer(true, "Saved.")
     } catch as err {
         WriteLog("Backup settings not saved: " err.Message)

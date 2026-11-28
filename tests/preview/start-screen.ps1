@@ -88,5 +88,9 @@ try {
     "The arm moves in $armWidth x $armHeight at $left, $top; $($frames + 4) pictures in $out"
 } finally {
     $shots | ForEach-Object { $_.Dispose() }
-    [IO.Directory]::Delete($work, $true)
+    # A frame can stay locked for a moment after it's read (2.14.1), so the delete is tried again.
+    for ($try = 0; $try -lt 50 -and (Test-Path -LiteralPath $work); $try++) {
+        try { [IO.Directory]::Delete($work, $true) } catch { Start-Sleep -Milliseconds 200 }
+    }
+    if (Test-Path -LiteralPath $work) { Write-Warning "Couldn't remove $work; the art is made." }
 }

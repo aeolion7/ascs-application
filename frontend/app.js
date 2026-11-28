@@ -1745,9 +1745,7 @@ $("notesSpellcheck").addEventListener("change", () => {
 
 document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flushPendingNotes();
-    else globalThis.freshenHomeToday?.();
-    globalThis.syncSystemView?.();
-    globalThis.syncMetronomeView?.();
+    pageSeenChanged();
 });
 window.addEventListener("blur", flushPendingNotes);
 
@@ -1844,7 +1842,6 @@ function handleWebMessage(event) {
             break;
         case "windowShown":
             windowIsHidden = false;
-            globalThis.freshenHomeToday?.();
             // 2.2.0: AutoHotkey's start screen swings the logo itself, so the sidebar's doesn't,
             // whatever Logo swing says; the sheen waits until it dissolves (startScreenDone),
             // so it's seen; three seconds at most.
@@ -1854,8 +1851,7 @@ function handleWebMessage(event) {
                 startScreenWait = setTimeout(() => openingMotion(false), 3000);
                 prepareGames();
             } else openingMotion();
-            globalThis.syncSystemView?.();
-            globalThis.syncMetronomeView?.();
+            pageSeenChanged();
             break;
         case "startScreenDone":
             if (startScreenWait !== null && !windowIsHidden) openingMotion(false);
@@ -1866,8 +1862,7 @@ function handleWebMessage(event) {
             startScreenWait = null;
             globalThis.MaestroMotion?.hidden();
             prepareMark();
-            globalThis.syncSystemView?.();
-            globalThis.syncMetronomeView?.();
+            pageSeenChanged();
             break;
         case "testBuild":
             isTestBuild = true;
@@ -2014,9 +2009,10 @@ function handleWebMessage(event) {
             if (typeof data.message === "string") showNotice(data.message);
             break;
         case "windowMinimized":
+            // Sent with every resize; only a change matters (2.14.1).
+            if (windowIsMinimized === (data.minimized === true)) break;
             windowIsMinimized = data.minimized === true;
-            globalThis.syncSystemView?.();
-            globalThis.syncMetronomeView?.();
+            pageSeenChanged();
             break;
         case "windowState": {
             const maximized = data.maximized === true;
@@ -2418,6 +2414,43 @@ function applyTextSize(size) {
 let markHasSwung = false;
 let windowIsHidden = true;
 let windowIsMinimized = false;
+
+// Whether the page can be seen (2.14.1). WebView2 reports document.hidden only
+// while the window is minimized (WebViewToo marks the WebView not visible then),
+// not when Maestro hides its window, so everything that waits while unseen asks here.
+const pageSeen = () => !document.hidden && !windowIsHidden && !windowIsMinimized;
+
+// A poll skipped while the page can't be seen runs once it's seen again, so a
+// page shown again isn't one poll out of date. Each checks that its page is
+// still open. A poll that starts afresh (pollStarted) needs no catch-up.
+const missedPolls = new Map();
+let missedPollsRun = 0;
+function pollIfSeen(key, poll) {
+    if (pageSeen()) poll();
+    else missedPolls.set(key, poll);
+}
+const pollStarted = key => missedPolls.delete(key);
+
+// When the window is shown, hidden, minimized or restored, or the page's
+// visibility changes.
+function pageSeenChanged() {
+    globalThis.syncSystemView?.();
+    globalThis.syncMetronomeView?.();
+    globalThis.renderHomeTimer?.();
+    tickNowPlaying();
+    if (!pageSeen()) return;
+    globalThis.freshenHomeToday?.();
+    // A moment later, so the navigate or resume that follows a show, which
+    // starts the open page's polls afresh, comes first.
+    clearTimeout(missedPollsRun);
+    missedPollsRun = setTimeout(() => {
+        if (!pageSeen()) return;
+        const missed = [...missedPolls.values()];
+        missedPolls.clear();
+        missed.forEach(poll => poll());
+    }, 250);
+}
+
 const markArm = () => document.querySelector(".brand-mark .mark-arm");
 const markMotionOff = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const markSwingDue = () => !markMotionOff()
@@ -3816,7 +3849,7 @@ let almanacHeld = false;
 function restartAlmanacTimer() {
     if (almanacTimer !== null) clearInterval(almanacTimer);
     almanacTimer = setInterval(() => {
-        if (almanacHeld || document.hidden || !$("home").classList.contains("active")) return;
+        if (almanacHeld || !pageSeen() || !$("home").classList.contains("active")) return;
         if (!almanacState.settings || $("homeAlmanac").hidden) return;
         stepAlmanac(1);
     }, ALMANAC_ROTATE_MS);
@@ -4213,7 +4246,7 @@ function tickNowPlaying() {
         clock.textContent = since ? Games.formatClock(Date.now() / 1000 - since) : "Just started";
     });
     // A clock on a page that's open, in a window that's showing.
-    const running = !windowIsHidden && ($("games").classList.contains("active") || $("home").classList.contains("active"));
+    const running = pageSeen() && ($("games").classList.contains("active") || $("home").classList.contains("active"));
     if (running && clocks.length && gamesState.nowTimer === null) gamesState.nowTimer = setInterval(tickNowPlaying, 1000);
     if ((!running || !clocks.length) && gamesState.nowTimer !== null) {
         clearInterval(gamesState.nowTimer);
@@ -4630,8 +4663,9 @@ function openTester(pad) {
         return;
     }
     gamesState.testerTimer = setInterval(() => {
-        if (!$("games").classList.contains("active") || document.hidden || $("controllerTester").hidden) return stopTester();
-        send("GetControllerInput", pad.id);
+        if (!$("games").classList.contains("active") || $("controllerTester").hidden) return stopTester();
+        // Unseen, it waits rather than stops, so it's live again when seen (2.14.1).
+        if (pageSeen()) send("GetControllerInput", pad.id);
     }, 60);
     $("controllerTester").scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
@@ -5260,13 +5294,19 @@ function startGamesPolling() {
     renderGamesNextUp();
     send("GetGames");
     send("GetGamesLive");
+    pollStarted("gamesLive");
     send("GetRetroAchievements");
     askForRaAwards();
     gamesState.liveTimer = setInterval(() => {
-        if ($("games").classList.contains("active") && !document.hidden) send("GetGamesLive");
-        else stopGamesPolling();
+        if (!$("games").classList.contains("active")) stopGamesPolling();
+        else pollIfSeen("gamesLive", askGamesLive);
     }, 3000);
 }
+
+// What's running, for Games and the Podium, while either is open.
+const askGamesLive = () => {
+    if ($("games").classList.contains("active") || $("home").classList.contains("active")) send("GetGamesLive");
+};
 
 function stopGamesPolling() {
     if (gamesState.liveTimer !== null) clearInterval(gamesState.liveTimer);
@@ -5280,11 +5320,16 @@ function stopGamesPolling() {
 function startRunningPolling() {
     stopRunningPolling();
     send("GetRunning");
+    pollStarted("running");
     gamesState.runningTimer = setInterval(() => {
-        if ($("commands").classList.contains("active") && !document.hidden) send("GetRunning");
-        else stopRunningPolling();
+        if (!$("commands").classList.contains("active")) stopRunningPolling();
+        else pollIfSeen("running", askRunning);
     }, 3000);
 }
+
+const askRunning = () => {
+    if ($("commands").classList.contains("active")) send("GetRunning");
+};
 
 function stopRunningPolling() {
     if (gamesState.runningTimer !== null) clearInterval(gamesState.runningTimer);

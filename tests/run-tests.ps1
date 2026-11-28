@@ -4,6 +4,8 @@
       * timers   no timer is set both repeating and one-shot
       * startup  hotkeys wait for the window, the start notices, the daily backup waits for start-up,
                  and no script keeps a key history
+      * webview  (2.14.1) the WebView stays a page: no host objects or DevTools, WebViewToo's folder
+                 mapping dropped, navigation and messages only from Maestro's page, each page's CSP
       * frontend tests\frontend.tests.html — the frontend modules' pure logic, in headless Edge
       * smoke    tests\smoke.js (1.9.0) — the real page, every module and stylesheet, with a stand-in
                  for WebView2: every view opens without script errors, every message it sends is
@@ -83,6 +85,9 @@ $checks = [ordered]@{
     "every start says it's tuning up, before WebView2" = ($main.IndexOf('ShowNotice("Maestro is tuning up') -ge 0 -and $main.IndexOf('ShowNotice("Maestro is tuning up') -lt $main.IndexOf("ASCS_App := WebViewGui(") -and $main -notmatch 'A_Args\[1\] = "--starting"')
     "Maestro says when it's ready" = ($main -match 'ShowNotice\("Maestro is ready\."\)')
     "the daily backup waits for start-up to finish" = ((Get-Content (Join-Path $root "lib\features\Backups.ahk") -Raw -Encoding utf8) -match '(?s)CheckBackupDue\(\*\) \{.*?BackupWaitsForStart\(A_TickCount - ASCS_StartedAt\).*?RunBackup\(\)')
+    # 2.14.1: the minute check runs only while backups are on, and a reminder is looked at when due.
+    "the backup check runs only while backups are on, and saving starts or stops it" = ((Get-Content (Join-Path $root "lib\features\Backups.ahk") -Raw -Encoding utf8) -match '(?s)StartBackupSchedule\(\) \{[^}]*SetTimer\(CheckBackupDue, ASCS_BackupsEnabled && !BackupsOff\(\) \? 60000 : 0\).*?SaveBackupSettings\(content\) \{.*?ASCS_BackupsEnabled := enabled.*?StartBackupSchedule\(\)' -and $main.IndexOf("LoadBackupSettings()") -lt $main.IndexOf("StartBackupSchedule()   ;"))
+    "reminders are looked at when one is due, not every 15 s" = ((Get-Content (Join-Path $root "lib\features\Calendar.ahk") -Raw -Encoding utf8) -match '(?s)SetCalendarReminders\(content\) \{[^}]*ScheduleCalendarReminders\(now\).*?FireCalendarReminders\(\) \{.*?ScheduleCalendarReminders\(now\)\s*\}' -and (Get-Content (Join-Path $root "lib\features\Calendar.ahk") -Raw -Encoding utf8) -notmatch 'SetTimer\(FireCalendarReminders, [^)]*15000')
     "the launcher uses the toast, not a tooltip" = ((Get-Content (Join-Path $root "ASCS.Launcher.ahk") -Raw -Encoding utf8) -notmatch 'ToolTip\(')
     # 2.13.0: the keyboard hook sees every key, so key history stays as short as it can.
     # 2.13.1: a Super tap reads A_PriorKey, which is blank with fewer than two events
@@ -94,6 +99,59 @@ $checks = [ordered]@{
 $bad = @($checks.Keys | Where-Object { -not $checks[$_] })
 $report = @("PASS $($checks.Count - $bad.Count) FAIL $($bad.Count)") + @($bad | ForEach-Object { "FAIL: $_" })
 if (-not (Show-Result "startup" ($report -join "`n"))) { $failed = $true }
+
+# --- 2.14.1: the WebView stays a page. WebViewToo gives every *.localhost page a
+# host object that reaches any AutoHotkey function, and maps its working folder
+# (all of Maestro, data\ included) to ahk.localhost; one setting and one call hold
+# those back in each window, so a change that drops either fails here.
+function Get-Between([string]$text, [string]$from, [string]$to) {
+    $start = $text.IndexOf($from, [StringComparison]::Ordinal)
+    $end = if ($start -ge 0) { $text.IndexOf($to, $start, [StringComparison]::Ordinal) } else { -1 }
+    if ($end -lt 0) { return "" }
+    return $text.Substring($start, $end - $start)
+}
+$notesWindow = Get-Content (Join-Path $root "lib\features\GameNotesWindow.ahk") -Raw -Encoding utf8
+$toolkit = Get-Content (Join-Path $root "webview\WebViewToo.ahk") -Raw -Encoding utf8
+$appScripts = @(Get-ChildItem -LiteralPath $root -Filter *.ahk -File) + @(Get-ChildItem -LiteralPath (Join-Path $root "lib") -Filter *.ahk -File -Recurse) |
+    ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding utf8 }
+$windows = [ordered]@{
+    "the main window" = Get-Between $main "ASCS_App := WebViewGui(" 'ASCS_App.Navigate("https://ascs.localhost/index.html")'
+    "the game notes window" = Get-Between $notesWindow "win := WebViewGui(" 'win.Navigate("https://ascs.localhost/notes-window.html")'
+}
+$checks = [ordered]@{}
+foreach ($name in $windows.Keys) {
+    $setup = $windows[$name]
+    $checks["$name allows no host objects before its page loads"] = $setup -match 'Settings\.AreHostObjectsAllowed := false'
+    $checks["$name has no DevTools"] = $setup -match 'Settings\.AreDevToolsEnabled := false'
+    $checks["$name drops the ahk.localhost folder mapping before its page loads"] = $setup -match 'DropWorkingFolderMapping\((ASCS_App|win)\)'
+    $checks["$name filters navigation and new windows"] = $setup -match 'NavigationStarting\(HandleNavigationStarting\)' -and $setup -match 'NewWindowRequested\(HandleNewWindowRequested\)'
+}
+$checks["the mapping dropped is the one WebViewToo makes"] = $toolkit -match '_DefaultHost := "ahk\.localhost"' -and $toolkit -match 'this\.BrowseFolder\(A_WorkingDir\)' -and
+    (Get-Between $main "DropWorkingFolderMapping(win) {" "`n}") -match 'ClearVirtualHostNameToFolderMapping\("ahk\.localhost"\)'
+$checks["no script turns host objects or DevTools on"] = -not ($appScripts | Where-Object { $_ -match '(AreHostObjectsAllowed|AreDevToolsEnabled)\s*:=\s*(true|1)\b' })
+$checks["no script hands the page a host object"] = -not ($appScripts | Where-Object { $_ -match '\b(AddHostObjectToScript|AddHostObjectToScriptWithOrigins|AddCallbackToScript)\s*\(' })
+$checks["navigation away from Maestro's page is canceled"] = $main -match '(?s)HandleNavigationStarting\(sender, args\) \{\s*global [^\n]*\s*uri := args\.Uri\s*if !IsTrustedWebViewUrl\(uri\) \{\s*args\.Cancel := true'
+$handler = Get-Between $main "HandleWebMessage(sender, args) {" "TryGetWebMessageAsString"
+$checks["the main window checks a message's origin before reading it"] = $handler -match 'if !IsTrustedWebViewUrl\(args\.Source\) \{\s*WriteLog\([^)]*\)\s*return'
+$handler = Get-Between $notesWindow "HandleNotesWindowMessage(sender, args) {" "TryGetWebMessageAsString"
+$checks["the game notes window checks a message's origin before reading it"] = $handler -match 'if !RegExMatch\(args\.Source, "i\)\^https://ascs\\\.localhost\(\?::443\)\?/notes-window\\\.html\(\?:\[\?#\]\|\$\)"\) \{\s*WriteLog\([^)]*\)\s*return'
+foreach ($page in "index.html", "notes-window.html") {
+    $html = Get-Content (Join-Path $root "frontend\$page") -Raw -Encoding utf8
+    $policy = [regex]::Match($html, '<meta http-equiv="Content-Security-Policy" content="([^"]*)">')
+    $directives = @{}
+    foreach ($part in $policy.Groups[1].Value -split ';') {
+        $words = @($part.Trim() -split '\s+' | Where-Object { $_ })
+        if ($words.Count) { $directives[$words[0]] = ($words | Select-Object -Skip 1) -join " " }
+    }
+    $firstScript = $html.IndexOf("<script", [StringComparison]::Ordinal)
+    $checks["$page sets its policy before any script"] = $policy.Success -and ($firstScript -lt 0 -or $policy.Index -lt $firstScript)
+    $checks["$page runs only its own script files"] = $directives["script-src"] -eq "'self'" -and $directives["default-src"] -eq "'self'"
+    $checks["$page connects nowhere, frames nothing, embeds nothing, posts no forms"] =
+        @("connect-src", "frame-src", "object-src", "base-uri", "form-action" | Where-Object { $directives[$_] -ne "'none'" }).Count -eq 0
+}
+$bad = @($checks.Keys | Where-Object { -not $checks[$_] })
+$report = @("PASS $($checks.Count - $bad.Count) FAIL $($bad.Count)") + @($bad | ForEach-Object { "FAIL: $_" })
+if (-not (Show-Result "webview" ($report -join "`n"))) { $failed = $true }
 
 # --- Frontend tests in headless Edge
 $edge = @(

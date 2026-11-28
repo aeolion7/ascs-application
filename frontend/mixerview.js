@@ -27,11 +27,15 @@ function showTrayApps(show = $("trayApps").hidden) {
     if (!show) return;
     renderTrayApps();
     send("GetAppVolumes");
+    pollStarted("appVolumes");
     mixer.timer = setInterval(() => {
-        if ($("trayApps").hidden || document.visibilityState !== "visible") return;
-        send("GetAppVolumes");
+        if (!$("trayApps").hidden) pollIfSeen("appVolumes", askAppVolumes);
     }, 3000);
 }
+
+const askAppVolumes = () => {
+    if (!$("trayApps").hidden) send("GetAppVolumes");
+};
 
 function trayAppRow(app) {
     const row = element("div", "tray-app");
@@ -62,6 +66,7 @@ function trayAppRow(app) {
     slider.addEventListener("input", () => {
         value.textContent = slider.value;
         app.level = Number(slider.value);
+        trayAppsDrawn = "";     // the next reading is drawn, even if it's the last one again
         const wait = 50 - (performance.now() - (mixer.sent.get(app.id) ?? 0));
         if (wait <= 0) sendLevel();
         else if (!mixer.waiting.has(app.id)) mixer.waiting.set(app.id, setTimeout(sendLevel, wait));
@@ -72,9 +77,15 @@ function trayAppRow(app) {
     return row;
 }
 
+// What the list shows, so the same reading isn't drawn again every 3 s (2.14.1).
+let trayAppsDrawn = "";
+
 function renderTrayApps() {
     const list = $("trayAppList");
     if ($("trayApps").hidden) return;
+    const shown = JSON.stringify([mixer.known, mixer.error, mixer.apps.map(app => [app.id, app.label, app.level, app.muted === true])]);
+    if (shown === trayAppsDrawn) return;
+    trayAppsDrawn = shown;
     if (!mixer.known) {
         list.replaceChildren(placeholder("rows", 3));
         return;
@@ -93,7 +104,10 @@ function renderTrayApps() {
         return;
     }
     const sorted = mixer.apps.slice().sort((a, b) => a.label.localeCompare(b.label));
+    const kept = sorted.some(app => active?.dataset.app === app.id && active.isConnected);
     list.replaceChildren(...sorted.map(app => active?.dataset.app === app.id && active.isConnected ? active : trayAppRow(app)));
+    // A kept slider doesn't show this reading, so the next one is drawn.
+    if (kept) trayAppsDrawn = "";
     if (muteFocus) list.querySelector(`[data-app="${CSS.escape(muteFocus)}"] .icon-action`)?.focus();
 }
 

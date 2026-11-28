@@ -175,6 +175,13 @@ ValidateNoteLink(url) {
     return url
 }
 
+; Maestro's own page: https://ascs.localhost, where its windows map frontend\,
+; and nothing else: no other scheme, host or port, nor that address inside
+; another. ASCS.ahk trusts navigation and messages only from here.
+IsTrustedWebViewUrl(url) {
+    return RegExMatch(url, "i)^https://ascs\.localhost(?::443)?(?:[/?#]|$)") > 0
+}
+
 ; ------------------------------------------
 ; Quick actions (1.7.0)
 ; ------------------------------------------
@@ -2092,6 +2099,24 @@ ValidateLeveledGain(text) {
 ; CalDAV request to the local Radicale server, from validated ids only, so the
 ; page can't reach any other path or method (and never sees the password).
 
+; 2.14.1: the password goes only to Maestro's own server. A process is that
+; server when its command line names Maestro's config as StartCalendarServer
+; passes it, quoted: a longer path that begins the same way doesn't count, nor
+; does a process Windows won't describe (another account's reads as "").
+IsOwnCalendarServer(commandLine, config) {
+    return config != "" && InStr(commandLine, '--config "' config '"') > 0
+}
+
+; Whether the calendar's port is held by Maestro's own server alone. `listeners`
+; are the processes listening on it, `known` the one already found to be
+; Maestro's (0 for none), and `commandLine` gives a process's command line; it's
+; asked only about a listener not already known, since that lookup is slow.
+CalendarListenerIsOwn(listeners, known, commandLine, config) {
+    if (listeners.Length != 1)
+        return false
+    return (known && listeners[1] = known) || IsOwnCalendarServer(commandLine(listeners[1]), config)
+}
+
 ValidateCalendarId(id) {
     if !RegExMatch(id, "^[a-z0-9][a-z0-9-]{0,47}$")
         throw Error("That calendar id isn't valid.")
@@ -2231,6 +2256,18 @@ ParseReminderList(text, now) {
             "start", start, "location", fields.Length >= 5 ? clean(fields[5]) : ""))
     }
     return reminders
+}
+
+; When to look at the reminders next, in ms (2.14.1): when the soonest is due,
+; but at least every 5 minutes, so a change to the PC's clock can't make one
+; late, and at least a second away. 0 when none are pending.
+NextReminderDelay(reminders, now) {
+    if !reminders.Length
+        return 0
+    soonest := reminders[1]["at"]
+    for reminder in reminders
+        soonest := Min(soonest, reminder["at"])
+    return Max(1000, Min(300000, (soonest - now) * 1000))
 }
 
 ; Note text from the palette, ready to paste (1.8.0). The page fills the

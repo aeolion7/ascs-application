@@ -791,6 +791,11 @@ Remove-Item Env:\ASCS_ISOLATE_ROOT
 # ---- preview (2.2.0)
 $run = Invoke-CliHere @('preview', '--list')
 Add-Check 'preview --list: lists the scenes' ($run.code -eq 0 -and $run.text -match '(?m)^home$' -and $run.text -match '(?m)^games$') $run.text
+# 2.14.1: scenes made in a loop, with a digit in their names, are scenes too; start-screen.ps1 asks for them.
+Add-Check 'preview --list: lists the scenes made in a loop' ($run.text -match '(?m)^start-screen-arm-0$' -and $run.text -match '(?m)^start-screen-arm-40$') $run.text
+$armShot = "$scratch\preview-arm\start-screen-arm-0-1600.png"
+$armRun = (& pwsh -NoProfile -File "$checkout\tests\preview\preview.ps1" -OutDir "$scratch\preview-arm" -Scenes 'start-screen-arm-0' -Sizes '1600x800' 2>&1) -join "`n"
+Add-Check 'preview: draws a start screen frame asked for by name' ((Test-Path $armShot) -and (Get-Item $armShot).Length -gt 5000) $armRun
 $run = Invoke-CliHere @('preview')
 Add-Check 'preview: needs a scene' ($run.code -ne 0 -and $run.text -match 'Name a scene') $run.text
 $run = Invoke-CliHere @('preview', 'home', '--size', '2540')

@@ -356,11 +356,6 @@ body.is-arrange-dragging * {
   cursor: grabbing !important;
 }
 
-body.is-arrange-resizing,
-body.is-arrange-resizing * {
-  cursor: ew-resize !important;
-}
-
 /* The dock takes the sidebar's place while arranging (2.0.0 manual pass): one
    fixed shape, whatever is hidden, and it covers no module. The hidden list
    scrolls inside it. */

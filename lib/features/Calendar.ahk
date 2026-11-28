@@ -25,20 +25,39 @@ CalendarCredentials() {
     return Map("user", user, "password", password)
 }
 
-; The process (if any) listening on 127.0.0.1:5232, and its command line.
-CalendarPortOwner() {
+; The processes listening on port 5232 (IPv4, any address; Maestro connects to
+; 127.0.0.1), each once: none, or Maestro's server alone, unless another
+; program has the port. An unreadable table reads as none.
+CalendarListeners() {
+    listeners := [], seen := Map()
     size := 0
     DllCall("Iphlpapi\GetExtendedTcpTable", "Ptr", 0, "UInt*", &size, "Int", false, "UInt", 2, "UInt", 3, "UInt", 0)  ; TCP_TABLE_OWNER_PID_LISTENER
     table := Buffer(size + 64, 0)
     if DllCall("Iphlpapi\GetExtendedTcpTable", "Ptr", table, "UInt*", &size, "Int", false, "UInt", 2, "UInt", 3, "UInt", 0)
-        return 0
+        return listeners
     Loop NumGet(table, 0, "UInt") {
         row := 4 + (A_Index - 1) * 24             ; MIB_TCPROW_OWNER_PID: state, local addr, local port, remote addr, remote port, pid
         port := ((NumGet(table, row + 8, "UInt") & 0xFF) << 8) | ((NumGet(table, row + 8, "UInt") >> 8) & 0xFF)
-        if (port = 5232)
-            return NumGet(table, row + 20, "UInt")
+        pid := NumGet(table, row + 20, "UInt")
+        if (port = 5232 && !seen.Has(pid)) {
+            seen[pid] := true
+            listeners.Push(pid)
+        }
     }
-    return 0
+    return listeners
+}
+
+; 2.14.1: whether port 5232 is held by Maestro's own server alone; the server's
+; process is remembered when it is, and forgotten when it isn't. Asked before
+; the password goes out, so that it goes to nothing else: not a program that
+; took the port first, nor one that took it after the server stopped. A
+; command line is looked up (WMI) only for a listener not already known.
+CalendarServerIsOwn() {
+    global ASCS_CalendarListener
+    listeners := CalendarListeners()
+    own := CalendarListenerIsOwn(listeners, ASCS_CalendarListener, ProcessCommandLine, CalendarPaths()["config"])
+    ASCS_CalendarListener := own ? listeners[1] : 0
+    return own
 }
 
 ProcessCommandLine(pid) {
@@ -50,20 +69,20 @@ ProcessCommandLine(pid) {
 }
 
 StartCalendarServer() {
-    global ASCS_CalendarState, ASCS_CalendarPid
+    global ASCS_CalendarState, ASCS_CalendarPid, ASCS_CalendarListener
     paths := CalendarPaths()
     if !FileExist(paths["pythonw"]) || !FileExist(paths["config"]) || !FileExist(paths["users"]) || !CalendarCredentials() {
         SetCalendarState("notInstalled", "The calendar server isn't installed. Run tools\Install-Radicale.ps1, then reload Maestro.")
         return
     }
-    if (owner := CalendarPortOwner()) {
-        if InStr(ProcessCommandLine(owner), paths["config"]) {
-            ASCS_CalendarPid := owner
+    if (listeners := CalendarListeners()).Length {
+        if CalendarServerIsOwn() {
+            ASCS_CalendarPid := ASCS_CalendarListener
             SetCalendarState("running", "")
-            WriteLog("Calendar: adopted the running server (pid " owner ").")
+            WriteLog("Calendar: adopted the running server (pid " ASCS_CalendarPid ").")
         } else {
             SetCalendarState("failed", "Port 5232 is in use by another program, so the calendar server can't start.")
-            WriteLog("Calendar: port 5232 is taken by pid " owner "; not starting.")
+            WriteLog("Calendar: port 5232 is taken by pid " listeners[1] "; not starting.")
         }
         return
     }
@@ -77,12 +96,19 @@ StartCalendarServer() {
     }
 }
 
+; Something listening is the server only if it's Maestro's own: a program
+; that took the port first would otherwise be sent the password.
 CheckCalendarServer() {
     static tries := 0
-    if CalendarPortOwner() {
+    if (listeners := CalendarListeners()).Length {
         tries := 0
-        SetCalendarState("running", "")
-        WriteLog("Calendar: server started.")
+        if CalendarServerIsOwn() {
+            SetCalendarState("running", "")
+            WriteLog("Calendar: server started.")
+        } else {
+            SetCalendarState("failed", "Port 5232 is in use by another program, so the calendar server can't start.")
+            WriteLog("Calendar: port 5232 was taken by pid " listeners[1] " before the server listened; not using it.")
+        }
         return
     }
     if (++tries < 8) {
@@ -105,10 +131,10 @@ StopCalendarServer(reason, *) {
     pids := []
     if ASCS_CalendarPid
         pids.Push(ASCS_CalendarPid)
-    if (owner := CalendarPortOwner())
-        pids.Push(owner)
+    for pid in CalendarListeners()
+        pids.Push(pid)
     for pid in pids
-        if ProcessExist(pid) && InStr(ProcessCommandLine(pid), config)
+        if ProcessExist(pid) && IsOwnCalendarServer(ProcessCommandLine(pid), config)
             try ProcessClose(pid)
 }
 
@@ -139,6 +165,14 @@ CalendarRequest(content) {
             throw Error(ASCS_CalendarState["message"] != "" ? ASCS_CalendarState["message"] : "The calendar server isn't running yet.")
         if (ASCS_CalendarRequests.Count >= 8)
             throw Error("Too many calendar requests at once.")
+        if !CalendarServerIsOwn() {
+            stopped := !CalendarListeners().Length
+            SetCalendarState("failed", stopped
+                ? "The calendar server stopped. Reload Maestro to start it again."
+                : "Another program is now using port 5232, so the calendar stopped. Close that program, then reload Maestro.")
+            WriteLog(stopped ? "Calendar: the server stopped." : "Calendar: port 5232 is now held by another program; nothing was sent.")
+            throw Error(ASCS_CalendarState["message"])
+        }
         credentials := CalendarCredentials()
         spec := CalDavRequest(credentials["user"], fields[2], fields[3], fields[4], fields[5], body)
         request := ComObject("WinHttp.WinHttpRequest.5.1")
@@ -261,11 +295,19 @@ SetCalendarReminders(content) {
     global ASCS_CalendarReminders
     now := DateDiff(A_NowUTC, "19700101000000", "Seconds")
     ASCS_CalendarReminders := ParseReminderList(content, now)
-    SetTimer(FireCalendarReminders, ASCS_CalendarReminders.Length ? 15000 : 0)
+    ScheduleCalendarReminders(now)
 }
 
-; Every 15 s while any are pending: reminders that are due fire once; any
-; more than 15 minutes late (the PC was asleep) are dropped quietly.
+; One look when the soonest reminder is due (NextReminderDelay, in Core), not
+; one every 15 s for as long as any is pending (2.14.1); none when none are.
+ScheduleCalendarReminders(now) {
+    global ASCS_CalendarReminders
+    delay := NextReminderDelay(ASCS_CalendarReminders, now)
+    SetTimer(FireCalendarReminders, delay ? -delay : 0)
+}
+
+; Reminders that are due fire once; any more than 15 minutes late (the PC was
+; asleep) are dropped quietly.
 FireCalendarReminders() {
     global ASCS_CalendarReminders, ASCS_CalendarFired, ASCS_ReminderBalloonAt
     now := DateDiff(A_NowUTC, "19700101000000", "Seconds")
@@ -291,8 +333,7 @@ FireCalendarReminders() {
     for key, at in ASCS_CalendarFired.Clone()
         if (now - at > 86400)
             ASCS_CalendarFired.Delete(key)
-    if !keep.Length
-        SetTimer(FireCalendarReminders, 0)
+    ScheduleCalendarReminders(now)
 }
 
 ; A click on a reminder pop-up (NIN_BALLOONUSERCLICK) within a minute of it
