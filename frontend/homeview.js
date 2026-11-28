@@ -13,6 +13,7 @@ function startHomePolling() {
     send("GetWorkspaces");
     send("GetGamesLive");
     globalThis.startHomeExtras?.();
+    globalThis.freshenHomeToday?.();
     homeTimer = setInterval(() => {
         if (!$("home").classList.contains("active")) stopHomePolling();
         else if (!windowIsHidden) send("GetGamesLive");

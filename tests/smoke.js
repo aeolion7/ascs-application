@@ -2474,6 +2474,29 @@
                 checks.push(["a number counts to its new value", midway !== "60%" && cpu.textContent === "60%" ? [] : [`${midway} then ${cpu.textContent}`]]);
                 countTo(cpu, undefined, formatMetric);
                 checks.push(["and a missing one is written at once", cpu.textContent === "--%" ? [] : [cpu.textContent]]);
+                // 2.14.0: a change too small to show is written at once, with no frames.
+                countTo(cpu, 40, formatMetric);
+                await wait(500);
+                // A count that runs asks for frames and sets a timer to land on its value;
+                // this headless page draws few frames, so both are counted.
+                const realFrame = window.requestAnimationFrame;
+                const realTimeout = window.setTimeout;
+                let countAsked = 0;
+                window.requestAnimationFrame = callback => { countAsked++; return realFrame(callback); };
+                window.setTimeout = (...parts) => { countAsked++; return realTimeout(...parts); };
+                countTo(cpu, 40.3, formatMetric);
+                window.requestAnimationFrame = realFrame;
+                window.setTimeout = realTimeout;
+                checks.push(["and one whose text wouldn't change draws no frames", cpu.textContent === "40%" && countAsked === 0 && cpu.dataset.countValue === "40.3" ? [] : [`${cpu.textContent}, ${countAsked} frame(s) or timer(s), value ${cpu.dataset.countValue}`]]);
+                // 2.14.0: Today's minute tick waits while it can't be seen, and Home seen again draws it at once.
+                const shownBefore = windowIsHidden;
+                windowIsHidden = false;
+                navigate("dashboard");
+                checks.push(["Today isn't seen with Home closed", !homeTodaySeen() ? [] : ["seen"]]);
+                homeTodayStale = true;
+                navigate("home");
+                checks.push(["and a Today that missed its minute is drawn when Home opens", !homeTodayStale ? [] : ["still stale"]]);
+                windowIsHidden = shownBefore;
             }
 
             // 1.9.1: rules and rendering the unit tests can't see.

@@ -365,7 +365,11 @@ SelectAudioDevice(name) {
             label := device.label
     if (label = "")
         return
-    if SwitchAudioTo(name) {
+    SwitchAudioTo(name, ok => AudioDeviceSelected(label, ok))
+}
+
+AudioDeviceSelected(label, ok) {
+    if ok {
         RecordActivity("system", "Audio output: " SubStr(label, 1, 60))
         SendOutputVolume()
     } else {

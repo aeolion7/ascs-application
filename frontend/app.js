@@ -1745,6 +1745,7 @@ $("notesSpellcheck").addEventListener("change", () => {
 
 document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flushPendingNotes();
+    else globalThis.freshenHomeToday?.();
     globalThis.syncSystemView?.();
     globalThis.syncMetronomeView?.();
 });
@@ -1843,6 +1844,7 @@ function handleWebMessage(event) {
             break;
         case "windowShown":
             windowIsHidden = false;
+            globalThis.freshenHomeToday?.();
             // 2.2.0: AutoHotkey's start screen swings the logo itself, so the sidebar's doesn't,
             // whatever Logo swing says; the sheen waits until it dissolves (startScreenDone),
             // so it's seen; three seconds at most.

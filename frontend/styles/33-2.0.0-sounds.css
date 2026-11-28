@@ -335,7 +335,7 @@
   overflow: hidden;
   color: var(--text-strong);
   font-family: var(--font-display);
-  font-size: var(--t-subhead);
+  font-size: var(--t-tab);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -355,7 +355,7 @@
   margin: 0 0 10px;
   color: var(--text-strong);
   font-family: var(--font-display);
-  font-size: var(--t-subhead);
+  font-size: var(--t-tab);
   font-weight: 600;
 }
 
@@ -686,7 +686,7 @@
   margin: 0;
   color: var(--text-strong);
   font-family: var(--font-display);
-  font-size: var(--t-subhead);
+  font-size: var(--t-tab);
   font-weight: 600;
 }
 

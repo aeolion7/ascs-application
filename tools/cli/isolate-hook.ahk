@@ -218,6 +218,24 @@ Isolate_FileOpen(fileName, flags, encoding?) {
     return IsSet(encoding) ? FileOpen(fileName, flags, encoding) : FileOpen(fileName, flags)
 }
 
+; Brings forward only the copy's own windows, and the taskbar, which maestro
+; drive's hook puts in front to take focus from its test window (2.14.0). The
+; user's windows (a running Vivaldi, a game, Explorer) are logged instead. A
+; window that can't be found still throws, as the real call does.
+Isolate_WinActivate(params*) {
+    hwnd := WinExist(params*)
+    if !hwnd
+        return WinActivate(params*)
+    allowed := false, owner := "a window that closed"
+    try {
+        allowed := WinGetPID("ahk_id " hwnd) = ProcessExist() || WinGetClass("ahk_id " hwnd) = "Shell_TrayWnd"
+        owner := WinGetProcessName("ahk_id " hwnd)
+    }
+    if allowed
+        return WinActivate("ahk_id " hwnd)
+    Isolate_Note("blocked", "WinActivate " owner)
+}
+
 ; ---- replaced outright: nothing in the copy may do these
 
 RegWrite(args*) => Isolate_Stub("RegWrite", args*)

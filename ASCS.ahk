@@ -15,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.13.1
+; Version 2.14.0
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -25,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.13.1"
+global ASCS_Version := "2.14.0"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"
@@ -100,6 +100,10 @@ global ASCS_RetroAchievementsFetched := Map()  ; 2.2.0: when each reply was fetc
 global ASCS_RaExtraCache := Map()      ; 1.9.0: one game's achievements, recent unlocks
 global ASCS_HttpRequests := Map()
 global ASCS_PsoSession := 0
+global ASCS_PsoStarting := false       ; 2.14.0: Super + M4 is switching to the headphones
+; 2.14.0: audio switches run in timer steps, one at a time in the order asked.
+global ASCS_AudioSwitch := 0           ; the switch under way
+global ASCS_AudioSwitches := []        ; the ones waiting
 global ASCS_CoverQueue := []
 ; RetroAchievements images (1.7.0): queue and cache folder.
 global ASCS_RaImageQueue := []

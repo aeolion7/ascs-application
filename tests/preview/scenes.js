@@ -1050,7 +1050,10 @@ const PreviewScenes = (() => {
     };
 })();
 
-window.addEventListener("load", () => setTimeout(() => {
+// 2.14.0: every font is loaded before the scene is drawn, so what scripts
+// measure (a staff's width, a fitted box) is the same in every run.
+window.addEventListener("load", () => setTimeout(async () => {
+    await Promise.all([...document.fonts].map(face => face.load().catch(() => null)));
     const quiet = document.createElement("style");
     quiet.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } .view { opacity: 1 !important; }";
     document.head.append(quiet);

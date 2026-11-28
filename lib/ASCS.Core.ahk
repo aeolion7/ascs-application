@@ -1587,6 +1587,23 @@ DeviceNameMatches(actual, wanted) {
     return wanted != "" && NormalizeDeviceName(actual) = wanted
 }
 
+; One step of switching the default playback device through SoundSwitch,
+; which moves to the next device on each press of its hotkey. Asked before the
+; first press (presses 0) and after each one, with the device Windows reports
+; now and the one it reported first: "done" once the wanted device is the
+; default, "fail" when nothing is wanted, after 8 presses, or when a press
+; brings the first device back (a full cycle, or nothing changing), else
+; "press" for another press.
+AudioSwitchStep(presses, first, current, wanted) {
+    if (wanted = "")
+        return "fail"
+    if DeviceNameMatches(current, wanted)
+        return "done"
+    if (presses >= 8 || presses >= 2 && current = first)
+        return "fail"
+    return "press"
+}
+
 ; A playback device as Maestro names it: what it is, then which one. Windows
 ; calls them "<endpoint> (<adapter>)", so the useful name is on a different side
 ; for each kind: "Headphones (2- SteelSeries Arctis Nova 5)" and "LG ULTRAGEAR

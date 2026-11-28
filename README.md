@@ -310,7 +310,7 @@ Every request names the client `Maestro/<version> (Aeolionware)` with no contact
 - **Each app's volume** is set through Windows' audio sessions (COM), probed with guard bytes in a separate process before use; Maestro reads them only while the tray's Apps panel is open or a routine step runs, and names apps by program name, never by a path from the page.
 - **Workspaces and launch rules** never take an app's path from the page; paths are captured by AutoHotkey from real windows and checked again at restore.
 - **Backups** hold `secrets.ini`; the folder must be on a fixed drive of this PC, outside Maestro's folder, and is checked before every backup. A test build never backs up.
-- **Upkeep commands** (`maestro doctor`, `preview`, `isolate`, `try`) use no network, listener or elevation; `isolate` copies no `data\` and runs a copy only after a scan finds nothing in it that could act outside. `drive` runs such a copy with a test hook that can run script in its page and read the results, read and write files only inside the copy's own `data\`, and switch the real virtual desktops, moving the active window between them (the plans first make it a test window of the copy's own); the hook lives only in `tools\cli`, `maestro check` fails if the app's own files ever name it, and the copy of `data\` it can take leaves out `secrets.ini`.
+- **Upkeep commands** (`maestro doctor`, `preview`, `isolate`, `try`) use no network, listener or elevation; `isolate` copies no `data\` and runs a copy only after a scan finds nothing in it that could act outside. `drive` runs such a copy with a test hook that can run script in its page and read the results, read and write files only inside the copy's own `data\`, and switch the real virtual desktops, moving the active window between them (only while that's a test window of the copy's own; it refuses any other), while the copy brings forward no other program's window; the hook lives only in `tools\cli`, `maestro check` fails if the app's own files ever name it, and the copy of `data\` it can take leaves out `secrets.ini`.
 - Maestro exits or reloads on its own window messages, which any program running as the same user can send.
 - **Keys:** the Super key and the reload keys need AutoHotkey's keyboard hook, which sees every key typed; Maestro keeps only the last two key events, which a tap of Super reads, and its launcher keeps none.
 
@@ -362,7 +362,7 @@ pwsh -File C:\Maestro\tests\run-tests.ps1
 - **smoke:** `tests\smoke.js` runs the real page with a stand-in for WebView2: every view opens without a script error, every message is in the allowlist, every text is one of the seven sizes, every control is in the house style, and each feature's main paths work.
 - **cli:** `tests\cli.tests.ps1` covers the `maestro` command against throwaway repositories.
 
-`tests\preview\preview.ps1` screenshots the real page in any state, at any window and text size, and `-Audit` measures each scene (text sizes, contrast, overflow, focus rings). The tests never touch the running Maestro or `data\`.
+`tests\preview\preview.ps1` screenshots the real page in any state, at any window and text size, and `-Audit` measures each scene (text sizes, contrast, overflow, focus rings). Its browsers run at idle priority, so a long run gives way to everything else. The tests never touch the running Maestro or `data\`.
 
 Hotkeys, WebView behavior and window management need the real desktop, so releases are also checked by hand. Each pass's results are in the CHANGELOG.
 
@@ -399,7 +399,7 @@ The current version, and each release's contents, checks and manual results, are
 
 ## 14. Development Roadmap
 
-**Next:** an audit of the whole codebase for what can be removed or consolidated, and the consolidation it finds, in stages that each prove nothing changed; then the large manual pass, which covers both the features still to be checked by hand and the consolidated code.
+**Next:** the consolidation the codebase audit found, removing and merging code in stages that each prove nothing changed; then the large manual pass, which covers both the features still to be checked by hand and the consolidated code.
 
 **Planned, in order:**
 

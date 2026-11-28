@@ -859,7 +859,6 @@ small.stat-value {
   margin: auto 0 0;
   color: var(--text-strong);
   font-family: var(--font-display);
-  font-size: calc(72px * var(--text-scale));
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1;

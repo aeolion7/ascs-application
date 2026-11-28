@@ -13,6 +13,8 @@
         intervals: new Map(),
         timeouts: 0,
         frames: 0,
+        frameCallers: {},     // 2.14.0: who asks for frames, by where
+        frameStarts: 0,       // 2.14.0: frames asked for outside a frame: animations started
         sent: {},
         received: {},
         requests: [],
@@ -47,9 +49,23 @@
         drive.timeouts++;
         return realSetTimeout(handler, ms, ...rest);
     };
+    // Frames drawn depend on the screen's refresh rate, so an animation asks
+    // for two to four times as many on a fast one; the animations started
+    // (asked for from outside a frame) don't.
+    let inFrame = false;
     window.requestAnimationFrame = callback => {
         drive.frames++;
-        return realFrame(callback);
+        if (!inFrame) drive.frameStarts++;
+        const at = caller();
+        drive.frameCallers[at] = (drive.frameCallers[at] ?? 0) + 1;
+        return realFrame(time => {
+            inFrame = true;
+            try {
+                callback(time);
+            } finally {
+                inFrame = false;
+            }
+        });
     };
 
     const note = (kind, parts) => drive.errors.push({ kind, at: Math.round(performance.now()), text: trim(parts.map(part => part?.stack ?? (typeof part === "object" ? JSON.stringify(part) : String(part))).join(" ")) });

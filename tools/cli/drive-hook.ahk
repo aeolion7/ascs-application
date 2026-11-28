@@ -181,10 +181,17 @@ Drive_Host(detail) {
         case "switch":
             SwitchVirtualDesktop(Integer(rest))
             return CurrentDesktop() + 1
+        ; Both act on the window in front, so only while that's the copy's own
+        ; test window (2.14.0): a click elsewhere during a pass would otherwise
+        ; send one of the user's windows to another desktop.
         case "move":
+            if !Drive_TestWindowActive()
+                return "refused"
             MoveActiveWindowToDesktop(Integer(rest))
             return CurrentDesktop() + 1
         case "carry":
+            if !Drive_TestWindowActive()
+                return "refused"
             CarryWindowToAdjacentDesktop(Integer(rest))
             return CurrentDesktop() + 1
         ; A window of the copy's own to move around, never one of the user's.
@@ -211,6 +218,11 @@ Drive_Host(detail) {
 }
 
 global Drive_Window := 0
+
+Drive_TestWindowActive() {
+    global Drive_Window
+    return Drive_Window && WinActive("ahk_id " Drive_Window.Hwnd) ? true : false
+}
 
 Drive_TestWindow(what) {
     global Drive_Window

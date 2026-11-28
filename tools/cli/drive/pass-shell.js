@@ -68,6 +68,15 @@ async function passDesktops(d, count, start) {
     // Super + Shift + number: the active window goes there, followed, in front.
     await d.host("window", "open");
     await d.wait(300);
+    // 2.14.0: with anything but the test window in front, the hook won't move it.
+    await d.host("window", "focusother");
+    await d.wait(200);
+    const refusedMove = String(await d.host("move", String(other)));
+    const refusedCarry = String(await d.host("carry", "1"));
+    const [, stayed] = String(await d.host("desktops")).split(",").map(Number);
+    d.check(90, "the pass moves no window but its own test window", refusedMove === "refused" && refusedCarry === "refused" && stayed === start, `move ${refusedMove}, carry ${refusedCarry}, on ${stayed}`);
+    await d.host("window", "open");
+    await d.wait(300);
     const moved = Number(await d.host("move", String(other)));
     await d.wait(400);
     const after = await passState(d);

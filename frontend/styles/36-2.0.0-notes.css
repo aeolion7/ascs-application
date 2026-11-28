@@ -153,7 +153,7 @@
 
 :root .note-list-item strong {
   font-family: var(--font-display);
-  font-size: var(--t-subhead);
+  font-size: var(--t-tab);
   font-weight: 600;
 }
 
@@ -187,7 +187,7 @@
 
 :root .note-group-name {
   font-family: var(--font-display);
-  font-size: var(--t-subhead);
+  font-size: var(--t-tab);
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none;
@@ -369,7 +369,7 @@
 
 :root .note-preview h3 {
   font-family: var(--font-display);
-  font-size: var(--t-subhead);
+  font-size: var(--t-tab);
 }
 
 :root .note-preview-empty {

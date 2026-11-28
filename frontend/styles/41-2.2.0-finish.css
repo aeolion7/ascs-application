@@ -845,17 +845,11 @@ select:not([multiple]):not([size]) {
      names           34  --t-name: a game's name, the title bar's time (36)
      titles, figures 40  --t-number: readings, the page's title (43)
      large figures   58  --t-number-large: Play Time, the timer (72)
-   The sidebar's brand keeps its own measured sizes. The old names stay, so
-   nothing that uses them changes; they now point at their step. */
-:root {
-  --t-subhead: var(--t-tab);
-  --t-nav: var(--t-tab);
-  --t-time: var(--t-name);
-  --t-title: var(--t-number);
-}
-
+   The sidebar's brand keeps its own measured sizes. The old names (subhead,
+   nav, time, title) pointed at their step until 2.14.0, when their uses took
+   the step's own name. */
 :root .attention-text strong {
-  font-size: var(--t-subhead);
+  font-size: var(--t-tab);
 }
 
 :root .timer-display {

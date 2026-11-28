@@ -308,32 +308,70 @@ ReminderBalloonClicked(wParam, lParam, *) {
 
 ; ---- audio: headphones through SoundSwitch
 ; SoundSwitch cycles the default device on its hotkey. ASCS presses it until
-; the wanted device is the default (read back from Windows after each press),
-; stopping after a full cycle or if nothing changes.
+; the wanted device is the default (read back from Windows 450 ms after each
+; press), stopping after a full cycle or if nothing changes (AudioSwitchStep).
+; Since 2.14.0 the presses are timer steps, so hotkeys and the page aren't held
+; for up to 3.6 s; switches asked for meanwhile wait their turn. done, if
+; given, gets true once the device is on, or false, in a thread of its own.
 
-SwitchAudioTo(wanted) {
-    global ASCS_SoundSwitchKey
-    if (wanted = "")
-        return false
-    try current := SoundGetName()
-    catch
-        return false
-    if DeviceNameMatches(current, wanted)
-        return true
-    if (ASCS_SoundSwitchKey["send"] = "")
-        return false
-    first := current
-    Loop 8 {
-        Send(ASCS_SoundSwitchKey["send"])
-        Sleep(450)
-        try current := SoundGetName()
-        if DeviceNameMatches(current, wanted)
-            return true
-        if (A_Index >= 2 && current = first)
-            break
+SwitchAudioTo(wanted, done := "") {
+    global ASCS_AudioSwitch, ASCS_AudioSwitches
+    ASCS_AudioSwitches.Push(Map("wanted", wanted, "done", done))
+    if (!IsObject(ASCS_AudioSwitch) && ASCS_AudioSwitches.Length = 1)
+        StartNextAudioSwitch()
+}
+
+StartNextAudioSwitch() {
+    global ASCS_AudioSwitch, ASCS_AudioSwitches
+    if (IsObject(ASCS_AudioSwitch) || !ASCS_AudioSwitches.Length)
+        return
+    job := ASCS_AudioSwitch := ASCS_AudioSwitches.RemoveAt(1)
+    try job["first"] := job["current"] := SoundGetName()
+    catch {
+        FinishAudioSwitch(false)
+        return
     }
-    WriteLog("Audio: could not switch to " wanted " (default is " current ").")
-    return false
+    job["presses"] := 0
+    AdvanceAudioSwitch()
+}
+
+AudioSwitchPressed() {
+    global ASCS_AudioSwitch
+    if !IsObject(ASCS_AudioSwitch)
+        return
+    try ASCS_AudioSwitch["current"] := SoundGetName()
+    AdvanceAudioSwitch()
+}
+
+AdvanceAudioSwitch() {
+    global ASCS_AudioSwitch, ASCS_SoundSwitchKey
+    job := ASCS_AudioSwitch
+    try {
+        step := AudioSwitchStep(job["presses"], job["first"], job["current"], job["wanted"])
+        if (step = "press" && ASCS_SoundSwitchKey["send"] != "") {
+            job["presses"] += 1
+            Send(ASCS_SoundSwitchKey["send"])
+            SetTimer(AudioSwitchPressed, -450)
+            return
+        }
+        if (step = "fail" && job["presses"])
+            WriteLog("Audio: could not switch to " job["wanted"] " (default is " job["current"] ").")
+        FinishAudioSwitch(step = "done")
+    } catch as err {
+        ; A stuck switch would hold every later one (and Super + M4) until a
+        ; reload, so an error ends this one.
+        WriteLog("Audio: the switch to " job["wanted"] " stopped: " err.Message)
+        FinishAudioSwitch(false)
+    }
+}
+
+FinishAudioSwitch(ok) {
+    global ASCS_AudioSwitch
+    done := ASCS_AudioSwitch["done"]
+    ASCS_AudioSwitch := 0
+    if IsObject(done)
+        SetTimer(() => done(ok), -1)
+    StartNextAudioSwitch()
 }
 
 ; ---- Super + M4: the PSO session
@@ -343,9 +381,11 @@ SwitchAudioTo(wanted) {
 ; held process handle (no polling of the process list once the game is up).
 
 StartPsoSession(*) {
-    global ASCS_PsoSession, ASCS_GamePaths, ASCS_Headphones
+    global ASCS_PsoSession, ASCS_PsoStarting, ASCS_GamePaths, ASCS_Headphones
     if GetKeyState("Shift", "P")
         return                          ; Super + Shift + M4 is vacant
+    if ASCS_PsoStarting
+        return                          ; already switching to the headphones
     if (pid := ProcessExist("PsoBB.exe")) {
         try WinActivate("ahk_pid " pid)
         return
@@ -361,7 +401,17 @@ StartPsoSession(*) {
     }
     previous := ""
     try previous := SoundGetName()
-    switched := !DeviceNameMatches(previous, ASCS_Headphones) && SwitchAudioTo(ASCS_Headphones)
+    ASCS_PsoStarting := true
+    if DeviceNameMatches(previous, ASCS_Headphones)
+        ContinuePsoSession(launcher, previous, false)
+    else
+        SwitchAudioTo(ASCS_Headphones, ok => ContinuePsoSession(launcher, previous, ok))
+}
+
+; The rest of Super + M4, once the headphones are on (or couldn't be).
+ContinuePsoSession(launcher, previous, switched) {
+    global ASCS_PsoSession, ASCS_PsoStarting, ASCS_GamePaths
+    ASCS_PsoStarting := false
     discord := ASCS_GamePaths["discord"]
     discordWasRunning := ProcessExist("Discord.exe")
     if (discord != "" && !discordWasRunning) {

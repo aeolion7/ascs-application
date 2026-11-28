@@ -4,10 +4,11 @@
     invisible in every scene.
       pwsh -File tests\preview\compare-styles.ps1 -Before <folder> -After <folder>
     styledump.js settles what moves on its own before reading (fonts, the
-    keymap's fitted labels, the clock, focus, the tab marker); the calendar's
-    line for now still moves with the clock, so it is left out. A tab strip whose
-    marker was placed a moment later in one run can still differ: run that scene
-    again, or compare the same stylesheets twice to see it.
+    keymap's fitted labels, the clock, focus, the tab marker, the placeholders'
+    shimmer, animations), and -Styles gives the page a fixed clock and frames
+    that always come (steady.js, 2.14.0); the calendar's line for now is still left
+    out. Two runs of the same stylesheets should then differ in no scene: if
+    they do, compare them twice to see what moves before trusting a result.
 #>
 [CmdletBinding()]
 param(

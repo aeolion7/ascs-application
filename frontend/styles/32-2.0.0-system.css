@@ -191,7 +191,7 @@
 .chart-tip strong {
   color: var(--text-strong);
   font-family: var(--font-display);
-  font-size: var(--t-subhead);
+  font-size: var(--t-tab);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
@@ -310,7 +310,7 @@
 .hardware-group {
   margin: 20px 0 0;
   color: var(--text-strong);
-  font-size: var(--t-subhead);
+  font-size: var(--t-tab);
   font-weight: 600;
 }
 
@@ -372,7 +372,7 @@
   margin: 0;
   color: var(--text-strong);
   font-family: var(--font-display);
-  font-size: var(--t-subhead);
+  font-size: var(--t-tab);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -554,7 +554,7 @@
   flex: none;
   color: var(--text-strong);
   font-family: var(--font-display);
-  font-size: var(--t-subhead);
+  font-size: var(--t-tab);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }

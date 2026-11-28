@@ -1350,8 +1350,10 @@ $IsolateFiles = @('ASCS.ahk', 'ASCS.DriveProbe.ahk', 'ASCS.HardwareProbe.ahk')
 $IsolateFolders = @('lib', 'webview', 'frontend')
 # Built-ins that can act outside the copy. Calls are rewritten to the hook's
 # Isolate_ versions, which act only inside it (tools\cli\isolate-hook.ahk).
-# DirCreate since 2.9.0, for the console hub's album import.
-$IsolateGuarded = 'Run|RunWait|ProcessClose|FileDelete|FileRecycle|FileMove|FileCopy|DirDelete|DirMove|DirCopy|DirCreate|FileAppend|FileOpen|IniWrite|IniDelete'
+# DirCreate since 2.9.0, for the console hub's album import. WinActivate since
+# 2.14.0: a routine's launch step would otherwise bring the user's own Vivaldi
+# (or a game, or Explorer) to the front.
+$IsolateGuarded = 'Run|RunWait|ProcessClose|FileDelete|FileRecycle|FileMove|FileCopy|DirDelete|DirMove|DirCopy|DirCreate|FileAppend|FileOpen|IniWrite|IniDelete|WinActivate'
 # DLL calls that lock, sleep or shut down Windows.
 $IsolatePowerCalls = 'LockWorkStation|PowrProf\\SetSuspendState|ExitWindowsEx|InitiateSystemShutdown\w*|InitiateShutdown\w*'
 # A message that turns the display off (2.11.0): WM_SYSCOMMAND with SC_MONITORPOWER.
@@ -1496,7 +1498,7 @@ function Invoke-Isolate([string[]]$options) {
     Write-Host "Isolated copy of $source"
     Write-Host "  $copy"
     Write-Host "Super is Pause there, Ctrl+Alt+Shift+A is left to your Maestro, and the calendar would use port $IsolatePort."
-    Write-Host 'Launches, registry writes, power, mute and audio switches, and file changes outside the copy are written to isolate-log.txt instead.'
+    Write-Host 'Launches, registry writes, power, mute and audio switches, other programs'' windows brought forward, and file changes outside the copy are written to isolate-log.txt instead.'
     Write-Host "It exits by itself $seconds s after it starts."
     if (-not $run) {
         Write-Host "To run it: `"$AhkExe`" /ErrorStdOut=UTF-8 `"$script`""
@@ -1664,8 +1666,12 @@ function Get-DriveMetrics([object[]]$runs) {
             & $add "Opening a page at $size, slowest" 'ms' 10 ($warm | ForEach-Object { ($_.sizes[$size] | ForEach-Object { $_.painted } | Measure-Object -Maximum).Maximum })
             & $add "Long tasks opening every page at $size" 'ms' 25 ($warm | ForEach-Object { ($_.sizes[$size] | ForEach-Object { $_.longTaskMs } | Measure-Object -Sum).Sum })
         }
-        & $add 'Timers left running after leaving pages' '' 0 ($warm | ForEach-Object { ($_.leftBehind | ForEach-Object { $_.intervals } | Measure-Object -Sum).Sum })
+        # 2.14.0: the Podium's own timers, and those pages leave running beyond
+        # them. Results from before have neither, so they show as "-".
+        & $add 'Timers the Podium runs' '' 0 ($warm | ForEach-Object { if ($_.ContainsKey('podiumIntervals')) { @($_.podiumIntervals).Count } })
+        & $add 'Timers left running by pages left' '' 0 ($warm | ForEach-Object { if ($_.ContainsKey('podiumIntervals')) { ($_.leftBehind | ForEach-Object { @($_.leftRunning).Count } | Measure-Object -Sum).Sum } })
         & $add 'Frames drawn, 10 s idle on the Podium' '' 30 ($warm | ForEach-Object { $_.idleHome.frames })
+        & $add 'Animations started, 10 s idle on the Podium' '' 1 ($warm | ForEach-Object { $_.idleHome.frameStarts })
         & $add 'Timeouts, 10 s idle on the Podium' '' 5 ($warm | ForEach-Object { $_.idleHome.timeouts })
     } elseif ($plan -eq 'idle') {
         foreach ($part in 'podium', 'conservatory', 'hidden', 'shownAgain') {

@@ -72,13 +72,9 @@
   --t-body: calc(19px * var(--text-scale));
   --t-button: calc(20px * var(--text-scale));
   --t-tab: calc(22px * var(--text-scale));
-  --t-subhead: calc(23px * var(--text-scale));
-  --t-nav: calc(24px * var(--text-scale));
   --t-module: calc(26px * var(--text-scale));
   --t-name: calc(34px * var(--text-scale));
-  --t-time: calc(36px * var(--text-scale));
   --t-number: calc(40px * var(--text-scale));
-  --t-title: calc(43px * var(--text-scale));
   --t-number-large: calc(58px * var(--text-scale));
 
   /* Surfaces and lines. */

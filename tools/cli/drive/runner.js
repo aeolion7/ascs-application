@@ -71,6 +71,8 @@
                 errors: drive.errors.length,
                 timeouts: drive.timeouts,
                 frames: drive.frames,
+                frameCallers: { ...drive.frameCallers },
+                frameStarts: drive.frameStarts,
                 sent: { ...drive.sent },
                 received: { ...drive.received }
             };
@@ -87,6 +89,8 @@
                 errors: drive.errors.slice(start.errors),
                 timeouts: drive.timeouts - start.timeouts,
                 frames: drive.frames - start.frames,
+                frameCallers: diff(drive.frameCallers, start.frameCallers),
+                frameStarts: drive.frameStarts - start.frameStarts,
                 sent: diff(drive.sent, start.sent),
                 received: diff(drive.received, start.received)
             };

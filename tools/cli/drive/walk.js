@@ -41,13 +41,28 @@ async function drivePlan(d) {
     }
 
     // Each page open, then left for the Podium: what keeps running behind it.
+    // 2.14.0: what the Podium runs itself is taken first, and each page's
+    // count is only the timers beyond it, with where each was started; before,
+    // the Podium's own eight were counted again after every page (72).
     await d.resize(2540, 1224);
     const home = views[0];
+    const own = (await d.openView(home, 2000)).intervals;
+    report.podiumIntervals = own;
+    const key = item => `${item.ms} ${item.at}`;
+    const beyond = intervals => {
+        const left = own.map(key);
+        return intervals.filter(item => {
+            const at = left.indexOf(key(item));
+            if (at < 0) return true;
+            left.splice(at, 1);
+            return false;
+        });
+    };
     report.leftBehind = [];
     for (const view of views.slice(1)) {
         await d.openView(view, 800);
         const after = await d.openView(home, 2000);
-        report.leftBehind.push({ view, intervals: after.intervals.length, frames: after.frames, timeouts: after.timeouts, sent: after.sent });
+        report.leftBehind.push({ view, intervals: after.intervals.length, leftRunning: beyond(after.intervals), frames: after.frames, timeouts: after.timeouts, sent: after.sent });
     }
     // Idle on the Podium, and idle with the window hidden.
     const idle = d.counters();

@@ -6,7 +6,8 @@
     Writes <scene>-<width>.png, and with -Audit <scene>-<width>.json. -Styles writes
     only <scene>-<width>.styles.txt, every element's computed style, for
     compare-styles.ps1 (2.2.0). -List prints the scenes, one a line (2.2.0).
-    `maestro preview` runs this.
+    Its Edge browsers run at idle priority (2.14.0), so a run gives way to
+    whatever else the computer is doing. `maestro preview` runs this.
 #>
 [CmdletBinding()]
 param(
@@ -45,6 +46,11 @@ $text = [IO.File]::ReadAllText($page)
 $text = $text -replace '(?is)<meta[^>]*Content-Security-Policy[^>]*>', ''
 $text = $text.Replace('<head>', '<head><script>window.chrome={webview:{postMessage(){return true},addEventListener(){},removeEventListener(){}}};</script>')
 $text = $text.Replace('</body>', '<script src="scenes.js"></script><script src="audit.js"></script></body>')
+# -Styles (2.14.0): a fixed clock and frames that always come, before the page's own scripts.
+if ($Styles) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'steady.js') -Destination $copy
+    $text = $text.Replace('<head>', '<head><script src="steady.js"></script>')
+}
 [IO.File]::WriteAllText($page, $text, $utf8)
 
 $jobs = [Collections.Generic.List[object]]::new()
@@ -58,6 +64,19 @@ foreach ($size in $Sizes) {
 }
 
 $running = [Collections.Generic.List[object]]::new()
+# 2.14.0: Edge runs at idle priority, so a run gives way to whatever else the computer is doing.
+# Edge sets the priority of each process it starts, so the run's are lowered every two seconds.
+$nextLowering = [datetime]::MinValue
+function Set-IdlePriority {
+    if ((Get-Date) -lt $script:nextLowering) { return }
+    $script:nextLowering = (Get-Date).AddSeconds(2)
+    foreach ($edgeProcess in Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -Property ProcessId, CommandLine) {
+        if (-not "$($edgeProcess.CommandLine)".Contains("$copy-edge")) { continue }
+        $found = Get-Process -Id $edgeProcess.ProcessId -ErrorAction SilentlyContinue
+        # It may have ended since it was listed.
+        if ($found -and $found.PriorityClass -ne 'Idle') { try { $found.PriorityClass = 'Idle' } catch { } }
+    }
+}
 function Complete-Job($job) {
     if ($job.kind -eq 'dump') {
         # Edge can still hold the file for a moment after it exits.
@@ -78,6 +97,7 @@ foreach ($job in $jobs) {
             if ($item.process.HasExited) { Complete-Job $item.job; [void]$running.Remove($item) }
             elseif (((Get-Date) - $item.started).TotalSeconds -gt 90) { $item.process.Kill(); [void]$running.Remove($item); "timed out: $($item.job.scene)" }
         }
+        Set-IdlePriority
         Start-Sleep -Milliseconds 100
     }
     # A new profile for each scene: one still in use would take the new Edge's page and drop it,
@@ -96,7 +116,8 @@ foreach ($job in $jobs) {
     $running.Add(@{ process = $process; job = $job; started = Get-Date })
 }
 foreach ($item in @($running)) {
-    if (-not $item.process.WaitForExit(90000)) { $item.process.Kill(); "timed out: $($item.job.scene)" } else { Complete-Job $item.job }
+    while (-not $item.process.HasExited -and ((Get-Date) - $item.started).TotalSeconds -le 90) { Set-IdlePriority; Start-Sleep -Milliseconds 100 }
+    if ($item.process.HasExited) { Complete-Job $item.job } else { $item.process.Kill(); "timed out: $($item.job.scene)" }
 }
 Start-Sleep -Milliseconds 500
 Get-ChildItem -LiteralPath $OutDir -Filter '*.err' | ForEach-Object { [IO.File]::Delete($_.FullName) }

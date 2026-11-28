@@ -226,6 +226,14 @@ foreach ($set in @(@('before', 999, 500, 500), @('after', 999, 150, 160), @('lat
 }
 [IO.Directory]::CreateDirectory("$($r.base)\drive-walk") | Out-Null
 [IO.File]::WriteAllText("$($r.base)\drive-walk\result-1.json", '{"ok":true,"sizes":{},"startup":{"host":{}},"idleAfterStart":{"memory":{}},"end":{"memory":{}},"leftBehind":[],"idleHome":{},"errorsAll":[]}')
+# 2.14.0: the walk counts the Podium's own timers, and only those a page leaves beyond them.
+[IO.Directory]::CreateDirectory("$($r.base)\drive-walk2") | Out-Null
+$walkRun = '{"ok":true,"sizes":{},"startup":{"host":{}},"idleAfterStart":{"memory":{}},"end":{"memory":{}},"podiumIntervals":[{"ms":3000,"at":"a"},{"ms":60000,"at":"b"},{"ms":15000,"at":"c"}],"leftBehind":[{"view":"notes","intervals":4,"leftRunning":[{"ms":1000,"at":"x"}]},{"view":"games","intervals":3,"leftRunning":[]}],"idleHome":{"frames":160,"frameStarts":2},"errorsAll":[]}'
+foreach ($n in 1, 2) { [IO.File]::WriteAllText("$($r.base)\drive-walk2\result-$n.json", $walkRun) }
+$run = Invoke-Cli $r @('drive', '--summary', "$($r.base)\drive-walk2")
+Add-Check 'drive --summary: the walk counts timers beyond the Podium''s own, and animations started' ($run.code -eq 0 -and $run.text -match 'Timers the Podium runs\s+3' -and $run.text -match 'Timers left running by pages left\s+1(\s|$)' -and $run.text -match 'Animations started, 10 s idle on the Podium\s+2(\s|$)') $run.text
+$run = Invoke-Cli $r @('drive', '--summary', "$($r.base)\drive-walk")
+Add-Check 'drive --summary: a walk from before shows no timer count' ($run.code -eq 0 -and $run.text -match 'Timers left running by pages left\s+-') $run.text
 $run = Invoke-Cli $r @('drive', '--summary', "$($r.base)\drive-after")
 Add-Check 'drive --summary: medians of runs 2 on' ($run.code -eq 0 -and $run.text -match 'Plan idle: 3 run\(s\), 3 finished \(medians of runs 2 to 3; run 1 is the cold start\)' -and $run.text -match 'Memory, hidden\s+155 MB') $run.text
 $run = Invoke-Cli $r @('drive', '--compare', "$($r.base)\drive-before", "$($r.base)\drive-after")
@@ -708,6 +716,7 @@ Act() {
     FileDelete("$outside\keep.txt")
     FileAppend("x", "$outside\made.txt")
     RegWrite("x", "REG_SZ", "HKCU\Software\MaestroIsolateTest", "v")
+    try WinActivate("ahk_class Progman")
 }
 Never() {
     DllCall("PowrProf\SetSuspendState", "Int", 0, "Int", 0, "Int", 0)
@@ -738,6 +747,7 @@ Add-Check 'isolate: no write outside' (-not (Test-Path "$outside\made.txt")) $ru
 Add-Check 'isolate: no registry write' (-not (Test-Path $testKey)) $run.text
 Add-Check 'isolate: what was stopped is logged' ($run.text -match 'blocked\s+Run ' -and $run.text -match 'blocked\s+FileDelete ' -and $run.text -match 'blocked\s+FileAppend ' -and $run.text -match 'blocked\s+RegWrite\(') $run.text
 Add-Check 'isolate: the probes ran, guarded too' ($run.text -match 'probe\s+hello' -and @([regex]::Matches($run.text, 'blocked\s+FileDelete ')).Count -eq 2) $run.text
+Add-Check "isolate: another program's window isn't brought forward" ($run.text -match 'blocked\s+WinActivate explorer\.exe') $run.text
 if (Test-Path $testKey) { Remove-Item $testKey -Recurse -Force }
 
 # Something the rewrite doesn't reach: no copy is left.
@@ -763,6 +773,8 @@ if ($copy) {
     Add-Check 'isolate this checkout: no launcher' (-not (Test-Path "$copy\ASCS.Launcher.ahk"))
     $games = [IO.File]::ReadAllText("$copy\lib\features\Games.ahk")
     Add-Check 'isolate this checkout: game launches are guarded' ($games.Contains('Isolate_Run("steam://') -and $games -notmatch '(?<![\w.])Run\(')
+    $desktops = [IO.File]::ReadAllText("$copy\lib\features\Desktops.ahk")
+    Add-Check 'isolate this checkout: window activation is guarded' ($desktops.Contains('Isolate_WinActivate("ahk_id " hwnd)') -and $desktops -notmatch '(?<![\w.])WinActivate\(')
     Add-Check 'isolate this checkout: Super is Pause' ([IO.File]::ReadAllText("$copy\lib\features\SuperKey.ahk") -match 'Pause & ')
     Add-Check 'isolate this checkout: turning the display off is stubbed' ([IO.File]::ReadAllText("$copy\lib\features\Power.ahk").Contains('Isolate_Stub("PostMessage", 0x0112, 0xF170'))
     $mixer = [IO.File]::ReadAllText("$copy\lib\features\Mixer.ahk")
@@ -789,6 +801,25 @@ $png = "$scratch\preview\home-2540.png"
 $run = Invoke-CliHere @('preview', 'home', '--to', "$scratch\preview")
 Add-Check 'preview: renders a scene' ($run.code -eq 0 -and (Test-Path $png) -and (Get-Item $png).Length -gt 20000) $run.text
 Add-Check 'preview: lists what it wrote' ($run.text.Contains($png)) $run.text
+# 2.14.0: two style dumps of the same scenes match, so a comparison can prove a
+# change to the stylesheets changed nothing. These three differed every run before.
+$stylesScenes = 'sounds-output,shift-system,conservatory-quiz-options'
+# The first run is watched: its browsers run at idle priority (2.14.0). A browser lowered every
+# two seconds can be seen at Edge's own priority before its first lowering, so only one past that counts.
+$dump = Start-Process pwsh -ArgumentList '-NoProfile', '-File', "`"$checkout\tests\preview\preview.ps1`"", '-OutDir', "`"$scratch\styles-a`"", '-Styles', '-Scenes', $stylesScenes -PassThru -WindowStyle Hidden
+$idleSeen = 0; $otherSeen = 0
+while (-not $dump.HasExited) {
+    foreach ($edgeProcess in Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -Property ProcessId, CommandLine, CreationDate) {
+        if (-not "$($edgeProcess.CommandLine)".Contains("ascs-preview-$($dump.Id)-edge") -or ((Get-Date) - $edgeProcess.CreationDate).TotalSeconds -lt 2.5) { continue }
+        $found = Get-Process -Id $edgeProcess.ProcessId -ErrorAction SilentlyContinue
+        if ($found) { if ($found.PriorityClass -eq 'Idle') { $idleSeen++ } else { $otherSeen++ } }
+    }
+    Start-Sleep -Milliseconds 250
+}
+Add-Check 'preview: its browsers run at idle priority' ($idleSeen -gt 0 -and $idleSeen -ge 9 * $otherSeen) "idle $idleSeen, other $otherSeen"
+& pwsh -NoProfile -File "$checkout\tests\preview\preview.ps1" -OutDir "$scratch\styles-b" -Styles -Scenes $stylesScenes | Out-Null
+$compared = (& pwsh -NoProfile -File "$checkout\tests\preview\compare-styles.ps1" -Before "$scratch\styles-a" -After "$scratch\styles-b") -join "`n"
+Add-Check 'preview -Styles: two runs of the same scenes match' ($compared -match '3 scenes compared, 0 differ') $compared
 
 # ---- try and status, with stand-ins for ASCS.ahk
 $standIn = @'

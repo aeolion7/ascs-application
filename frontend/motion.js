@@ -80,7 +80,9 @@ globalThis.MaestroMotion = (() => {
     }
 
     // Numbers count to a new value over the 350 ms the bars take to get there.
-    // A number with nothing before it ("--%") or out of sight is just written.
+    // A number with nothing before it ("--%") or out of sight is just written,
+    // and so is one whose text wouldn't change (2.14.0): a reading going from
+    // 12.3 to 12.4 shows "12%" throughout, and drew 20 or more frames for it.
     const COUNT_MS = 350;
     const counting = new Map();
     let frame = 0;
@@ -101,7 +103,7 @@ globalThis.MaestroMotion = (() => {
         const running = counting.get(node);
         const from = running ? valueAt(running, performance.now()) : Number.parseFloat(node.dataset.countValue);
         node.dataset.countValue = String(target);
-        if (!Number.isFinite(target) || !Number.isFinite(from) || from === target || reduced() || document.hidden || !node.offsetParent) {
+        if (!Number.isFinite(target) || !Number.isFinite(from) || from === target || format(from) === format(value) || reduced() || document.hidden || !node.offsetParent) {
             counting.delete(node);
             node.textContent = format(value);
             return;

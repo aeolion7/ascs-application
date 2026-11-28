@@ -20,6 +20,7 @@ const CAL_DEFAULTS = [["personal", "Personal", "#8B6FF5"], ["gaming", "Gaming", 
 // renderHours sets the height from the room there is.
 const MIN_HOUR_HEIGHT = 36;
 let hourHeight = 60;
+let homeTodayStale = false;   // Today missed a minute's redraw unseen (2.14.0)
 
 const calState = {
     server: { state: "starting", message: "" },
@@ -1768,6 +1769,7 @@ function nextUpWhen(occ, now, today) {
 }
 
 function renderHomeToday() {
+    homeTodayStale = false;
     const list = $("todayList");
     if (!list) return;
     if (!calState.loaded && ["starting", "running"].includes(calState.server.state)) {
@@ -1808,7 +1810,19 @@ function renderHomeToday() {
     }));
 }
 $("todayOpen").addEventListener("click", () => { calState.cursor = startOfDay(Date.now()); navigate("calendar"); });
-setInterval(renderHomeToday, 60000);
+// The minute tick (its times say "in 15 min") redraws Today only while it can
+// be seen (2.14.0): before, it worked through the coming events every minute
+// with Home closed or the window hidden too. A tick missed that way leaves it
+// stale, and it's drawn at once when Home is seen again (startHomePolling, and
+// a window brought back from the taskbar).
+const homeTodaySeen = () => $("home").classList.contains("active") && !windowIsHidden && !document.hidden;
+setInterval(() => {
+    if (homeTodaySeen()) renderHomeToday();
+    else homeTodayStale = true;
+}, 60000);
+function freshenHomeToday() {
+    if (homeTodayStale && homeTodaySeen()) renderHomeToday();
+}
 
 // ---- quick add from the palette: "+Dentist tue 3pm #work"
 
