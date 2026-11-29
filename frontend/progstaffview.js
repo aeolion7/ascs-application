@@ -130,13 +130,13 @@ function drawProgTab(svg, drawn, strings) {
     const lineY = (system, string) => system.bottom + (PROG_TAB_DROP + (strings - 1 - string) * PROG_TAB_GAP) * space;
     drawn.systems.forEach((system, at) => {
         const top = lineY(system, strings - 1), bottom = lineY(system, 0);
-        const group = svgNode("g", { class: "prog-tab" });
-        for (let string = 0; string < strings; string++) group.append(svgNode("line", { class: "staff-line", x1: system.left, x2: system.right, y1: lineY(system, string), y2: lineY(system, string) }));
-        group.append(svgNode("line", { class: "bar-line", x1: system.left, x2: system.left, y1: top, y2: bottom }));
-        drawn.barSpans.filter(span => span.system === at).forEach(span => group.append(svgNode("line", { class: "bar-line", x1: span.x2, x2: span.x2, y1: top, y2: bottom })));
+        const group = svgElement("g", { class: "prog-tab" });
+        for (let string = 0; string < strings; string++) group.append(svgElement("line", { class: "staff-line", x1: system.left, x2: system.right, y1: lineY(system, string), y2: lineY(system, string) }));
+        group.append(svgElement("line", { class: "bar-line", x1: system.left, x2: system.left, y1: top, y2: bottom }));
+        drawn.barSpans.filter(span => span.system === at).forEach(span => group.append(svgElement("line", { class: "bar-line", x1: span.x2, x2: span.x2, y1: top, y2: bottom })));
         // TAB, its letters stacked down the lines.
         ["T", "A", "B"].forEach((letter, row) => {
-            const node = svgNode("text", { class: "prog-tab-clef", x: system.left + 1.6 * space, y: top + (bottom - top) * (row + 0.5) / 3, "font-size": Math.min(1.6 * space, (bottom - top) / 3.4) });
+            const node = svgElement("text", { class: "prog-tab-clef", x: system.left + 1.6 * space, y: top + (bottom - top) * (row + 0.5) / 3, "font-size": Math.min(1.6 * space, (bottom - top) / 3.4) });
             node.textContent = letter;
             group.append(node);
         });
@@ -149,9 +149,9 @@ function drawProgTab(svg, drawn, strings) {
         const frets = progTabFrets({ ...entry, index: chord.index });
         const x = place.column.x + 0.6 * space;
         if (!frets) {
-            const node = svgNode("text", { class: "prog-tab-fret is-unplayable", x, y: lineY(place.system, Math.floor((strings - 1) / 2)), "font-size": PROG_TAB_FRET * space });
+            const node = svgElement("text", { class: "prog-tab-fret is-unplayable", x, y: lineY(place.system, Math.floor((strings - 1) / 2)), "font-size": PROG_TAB_FRET * space });
             node.textContent = "?";
-            const title = svgNode("title", {});
+            const title = svgElement("title", {});
             title.textContent = "This voicing can't be played on these strings";
             node.append(title);
             svg.append(node);
@@ -159,7 +159,7 @@ function drawProgTab(svg, drawn, strings) {
         }
         frets.forEach((fret, string) => {
             if (fret === null) return;
-            const node = svgNode("text", { class: "prog-tab-fret", x, y: lineY(place.system, string), "font-size": PROG_TAB_FRET * space });
+            const node = svgElement("text", { class: "prog-tab-fret", x, y: lineY(place.system, string), "font-size": PROG_TAB_FRET * space });
             node.textContent = String(fret);
             svg.append(node);
         });
@@ -169,7 +169,7 @@ function drawProgTab(svg, drawn, strings) {
         const span = drawn.barSpans.find(each => each.bar === index);
         if (!span) return;
         const system = drawn.systems[span.system];
-        const sign = svgNode("text", { class: "staff-glyph", x: (span.x1 + span.x2) / 2 - 1.3 * space, y: (lineY(system, 0) + lineY(system, strings - 1)) / 2 + MaestroNotation.LIFT });
+        const sign = svgElement("text", { class: "staff-glyph", x: (span.x1 + span.x2) / 2 - 1.3 * space, y: (lineY(system, 0) + lineY(system, strings - 1)) / 2 + MaestroNotation.LIFT });
         sign.textContent = PROG_STAFF_REPEAT_SIGN;
         svg.append(sign);
     });
@@ -204,16 +204,16 @@ function drawProgStaff() {
     }
     const { chords, bars, sections } = progStaff.made;
     const space = drawn.space;
-    const svg = svgNode("svg", {
+    const svg = svgElement("svg", {
         class: "cp-score prog-staff-svg", viewBox: `0 0 ${drawn.width} ${drawn.height}`,
         width: Math.round(drawn.width * progStaff.scale), height: Math.round(drawn.height * progStaff.scale),
         role: "img", "aria-label": `${progSketch().title} on ${progStaffClefs().length > 1 ? "a grand staff" : "a staff"}${progTabStrings() ? ", with tablature" : ""}: ${chords.length} ${chords.length === 1 ? "chord" : "chords"}`
     });
-    svg.append(svgNode("g", { class: "prog-staff-marks" }));
+    svg.append(svgElement("g", { class: "prog-staff-marks" }));
     drawScoreItems(svg, drawn);
     if (progTabStrings()) drawProgTab(svg, drawn, progTabStrings());
     const text = (content, x, y, kind) => {
-        const node = svgNode("text", { x, y, class: kind, "font-size": PROG_STAFF_LABEL });
+        const node = svgElement("text", { x, y, class: kind, "font-size": PROG_STAFF_LABEL });
         node.textContent = content;
         svg.append(node);
         return node;
@@ -221,14 +221,14 @@ function drawProgStaff() {
     const spanOf = bar => drawn.barSpans.find(each => each.bar === bar);
     const staves = system => [system.staffY[0] - 4 * space, system.staffY.at(-1)];
     // Repeat signs, and a double bar line between sections.
-    const dots = (x, system) => system.staffY.forEach(y => [1.5, 2.5].forEach(at => svg.append(svgNode("circle", { class: "prog-staff-dot", cx: x, cy: y - at * space, r: 0.25 * space }))));
+    const dots = (x, system) => system.staffY.forEach(y => [1.5, 2.5].forEach(at => svg.append(svgElement("circle", { class: "prog-staff-dot", cx: x, cy: y - at * space, r: 0.25 * space }))));
     const thick = (x, system) => {
         const [top, bottom] = staves(system);
-        svg.append(svgNode("rect", { class: "prog-staff-thick", x, y: top, width: 0.5 * space, height: bottom - top }));
+        svg.append(svgElement("rect", { class: "prog-staff-thick", x, y: top, width: 0.5 * space, height: bottom - top }));
     };
     const thin = (x, system) => {
         const [top, bottom] = staves(system);
-        svg.append(svgNode("line", { class: "bar-line", x1: x, x2: x, y1: top, y2: bottom }));
+        svg.append(svgElement("line", { class: "bar-line", x1: x, x2: x, y1: top, y2: bottom }));
     };
     sections.forEach((section, at) => {
         const first = spanOf(section.first);
@@ -256,7 +256,7 @@ function drawProgStaff() {
             const y = system.top + 1.7 * space;
             const letter = text(progLetter(at), first.x1 + 0.6 * space, y, "prog-staff-letter");
             letter.setAttribute("text-anchor", "middle");
-            svg.append(svgNode("rect", { class: "prog-staff-box", x: first.x1 - 0.5 * space, y: y - 1.7 * space, width: 2.2 * space, height: 2.3 * space, rx: 0.3 * space }));
+            svg.append(svgElement("rect", { class: "prog-staff-box", x: first.x1 - 0.5 * space, y: y - 1.7 * space, width: 2.2 * space, height: 2.3 * space, rx: 0.3 * space }));
             const words = [section.name, section.repeat > 1 ? `×${section.repeat}` : ""].filter(Boolean).join("  ");
             if (words) text(words, first.x1 + 2.3 * space, y, "prog-staff-section");
         }
@@ -268,7 +268,7 @@ function drawProgStaff() {
         if (!span) return;
         const system = drawn.systems[span.system];
         system.staffY.forEach(y => {
-            const sign = svgNode("text", { class: "staff-glyph", x: (span.x1 + span.x2) / 2 - 1.3 * space, y: y - 2 * space + MaestroNotation.LIFT });
+            const sign = svgElement("text", { class: "staff-glyph", x: (span.x1 + span.x2) / 2 - 1.3 * space, y: y - 2 * space + MaestroNotation.LIFT });
             sign.textContent = PROG_STAFF_REPEAT_SIGN;
             svg.append(sign);
         });
@@ -280,8 +280,8 @@ function drawProgStaff() {
         const y = place.system.top + (PROG_STAFF_HEADROOM - 0.7) * space;
         const label = text(progStaffLabel(chord.name), place.column.x, y, `prog-staff-chord${chord.written ? " is-written" : ""}`);
         if (chord.written) {
-            const mark = svgNode("circle", { class: "prog-staff-written", cx: place.column.x - 0.8 * space, cy: y - 0.55 * space, r: 0.35 * space });
-            const title = svgNode("title", {});
+            const mark = svgElement("circle", { class: "prog-staff-written", cx: place.column.x - 0.8 * space, cy: y - 0.55 * space, r: 0.35 * space });
+            const title = svgElement("title", {});
             title.textContent = "Its voicing is written in the song";
             mark.append(title);
             svg.append(mark);
@@ -303,7 +303,7 @@ function markProgStaff() {
     const space = drawn.space;
     const column = (place, kind) => {
         const [top, bottom] = [place.system.top + (PROG_STAFF_HEADROOM - 2.4) * space, place.system.bottom];
-        const box = svgNode("rect", { class: `prog-staff-pick ${kind}`, x: place.column.x - 1.4 * space, y: top, width: 4 * space, height: bottom - top, rx: 0.6 * space });
+        const box = svgElement("rect", { class: `prog-staff-pick ${kind}`, x: place.column.x - 1.4 * space, y: top, width: 4 * space, height: bottom - top, rx: 0.6 * space });
         marks.append(box);
         return box;
     };
@@ -317,7 +317,7 @@ function markProgStaff() {
         shown = pickedPlace.system;
         if (!pickedPlace.heads.some(head => head.midi === progStaff.note)) progStaff.note = pickedPlace.heads.reduce((top, head) => (top === null || head.midi > top ? head.midi : top), null);
         const head = pickedPlace.heads.find(each => each.midi === progStaff.note);
-        if (head) marks.append(svgNode("ellipse", { class: "cp-ring is-selected", cx: head.x + 0.6 * space, cy: head.y, rx: 1.25 * space, ry: 0.95 * space }));
+        if (head) marks.append(svgElement("ellipse", { class: "cp-ring is-selected", cx: head.x + 0.6 * space, cy: head.y, rx: 1.25 * space, ry: 0.95 * space }));
     }
     // The loop's chord; a % bar plays the bar before's, so the bar itself is lit.
     const playing = metro.running && prog.settings.loop ? prog.playing : null;
@@ -328,7 +328,7 @@ function markProgStaff() {
         if (bar?.repeat && span) {
             const system = drawn.systems[span.system];
             const top = system.top + (PROG_STAFF_HEADROOM - 2.4) * space;
-            marks.append(svgNode("rect", { class: "prog-staff-pick is-playing", x: span.x1, y: top, width: span.x2 - span.x1, height: system.bottom - top, rx: 0.6 * space }));
+            marks.append(svgElement("rect", { class: "prog-staff-pick is-playing", x: span.x1, y: top, width: span.x2 - span.x1, height: system.bottom - top, rx: 0.6 * space }));
             shown = system;
         } else {
             const chord = chords.find(each => each.section === playing.section && each.bar === playing.written && each.slot === playing.slot);

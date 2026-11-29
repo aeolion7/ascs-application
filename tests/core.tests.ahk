@@ -1792,6 +1792,15 @@ Equal("forecast: kept", WeatherChecked('{"current":{"temperature_2m":41.2}}'), "
 Throws("forecast: without its current conditions refused", () => WeatherChecked('{"hourly":{}}'), "not a forecast")
 Throws("forecast: a page refused", () => WeatherChecked('<html>"current"</html>'), "not a forecast")
 
+; Super chords (2.14.3): one fires only while Windows has Super down too, and
+; within 30 s of the press Maestro saw begin.
+Equal("super chord: a press held a moment", SuperChordRefusal(100000, 100250, true), "")
+Equal("super chord: a press not noted yet, as Windows has it down", SuperChordRefusal(0, 100250, true), "")
+Equal("super chord: refused while Windows has Super up", SuperChordRefusal(100000, 100250, false), "Windows has Super up")
+Equal("super chord: refused while Windows has it up, with no press noted", SuperChordRefusal(0, 100250, false), "Windows has Super up")
+Equal("super chord: held 30 s, still a chord", SuperChordRefusal(100000, 130000, true), "")
+Equal("super chord: refused past 30 s", SuperChordRefusal(100000, 130001, true), "Super has been down for over 30 s")
+
 report := "PASS " Passed " FAIL " Failures.Length "`n"
 for failure in Failures
     report .= "FAIL: " failure "`n"

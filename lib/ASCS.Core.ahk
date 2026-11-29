@@ -3834,3 +3834,19 @@ Base64Text(text) {
     StrPut(text, bytes, "UTF-8")
     return BytesToBase64(bytes, size)
 }
+
+; ---- Super chords (2.14.3) ----
+; AutoHotkey fires a chord whenever its keyboard hook believes Super is held,
+; and the hook can believe that long after Super came up: when a release never
+; reached it (Super let go while the sign-in or lock screen had the keyboard, or
+; a key-down from the keyboard with no release), every letter acted as a chord.
+; Why a chord mustn't fire, or "" when it may. pressStart is when Maestro saw
+; this press of Super begin (0 when it hasn't yet, or the press is over);
+; windowsDown is whether Windows has Super down.
+SuperChordRefusal(pressStart, now, windowsDown) {
+    if !windowsDown
+        return "Windows has Super up"
+    if (pressStart && now - pressStart > 30000)
+        return "Super has been down for over 30 s"
+    return ""
+}

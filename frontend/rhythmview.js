@@ -504,20 +504,20 @@ const RH_SCALE = 1.4;
 function rhStaffSvg(width, scale = RH_SCALE) {
     const drawn = MaestroRhythm.engraveRhythm(rhShownRows(), rh.rhythm.meter, rh.rhythm.steps, { maxWidth: Math.max(360, width - 24) / scale });
     const svg = rhythmSvg(drawn, scale, `${rh.rhythm.title}, written out: ${rhFacts(rh.rhythm)}`);
-    svg.prepend(svgNode("rect", { class: "rh-now", x: 0, y: 0, width: 26, height: 10, rx: 4, visibility: "hidden" }));
+    svg.prepend(svgElement("rect", { class: "rh-now", x: 0, y: 0, width: 26, height: 10, rx: 4, visibility: "hidden" }));
     return { svg, drawn };
 }
 
 // A rhythm engraved by rhythm.js, as SVG; the Quiz draws its bars with it too.
 function rhythmSvg(drawn, scale, label) {
-    const svg = svgNode("svg", { class: "cp-score rh-score", viewBox: `0 0 ${drawn.width} ${drawn.height}`, width: Math.round(drawn.width * scale), height: Math.round(drawn.height * scale), role: "img", "aria-label": label });
+    const svg = svgElement("svg", { class: "cp-score rh-score", viewBox: `0 0 ${drawn.width} ${drawn.height}`, width: Math.round(drawn.width * scale), height: Math.round(drawn.height * scale), role: "img", "aria-label": label });
     for (const item of drawn.items) {
         let node;
-        if (item.kind === "line") node = svgNode("line", { x1: item.x1, y1: item.y1, x2: item.x2, y2: item.y2 });
+        if (item.kind === "line") node = svgElement("line", { x1: item.x1, y1: item.y1, x2: item.x2, y2: item.y2 });
         else if (item.kind === "glyph" || item.kind === "text") {
-            node = svgNode("text", { x: item.x, y: item.y });
+            node = svgElement("text", { x: item.x, y: item.y });
             node.textContent = item.text;
-        } else node = svgNode("polygon", { points: `${item.x1},${item.y1} ${item.x2},${item.y2} ${item.x2},${item.y2 + item.thickness} ${item.x1},${item.y1 + item.thickness}` });
+        } else node = svgElement("polygon", { points: `${item.x1},${item.y1} ${item.x2},${item.y2} ${item.x2},${item.y2 + item.thickness} ${item.x1},${item.y1 + item.thickness}` });
         node.setAttribute("class", item.class);
         svg.append(node);
     }
@@ -879,15 +879,15 @@ function drawRhythmCircle() {
     const t = rh.settings.trainer;
     const cycle = MaestroRhythm.trainerCycle(t);
     const size = 220, middle = size / 2;
-    const svg = svgNode("svg", { class: "rh-circle", viewBox: `0 0 ${size} ${size}`, width: size, height: size, role: "img", "aria-label": `${t.a} against ${t.b}, on a circle` });
-    svg.append(svgNode("circle", { class: "rh-ring", cx: middle, cy: middle, r: 92 }), svgNode("circle", { class: "rh-ring", cx: middle, cy: middle, r: 62 }));
+    const svg = svgElement("svg", { class: "rh-circle", viewBox: `0 0 ${size} ${size}`, width: size, height: size, role: "img", "aria-label": `${t.a} against ${t.b}, on a circle` });
+    svg.append(svgElement("circle", { class: "rh-ring", cx: middle, cy: middle, r: 92 }), svgElement("circle", { class: "rh-ring", cx: middle, cy: middle, r: 62 }));
     cycle.events.forEach(event => {
         if (event.layer < 0) return;
         const angle = (event.at / cycle.beats) * 2 * Math.PI - Math.PI / 2;
         const radius = event.layer === 0 ? 92 : 62;
-        svg.append(svgNode("circle", { class: `rh-dot is-layer-${event.layer}${event.first ? " is-first" : ""}`, cx: middle + radius * Math.cos(angle), cy: middle + radius * Math.sin(angle), r: event.first ? 9 : 7 }));
+        svg.append(svgElement("circle", { class: `rh-dot is-layer-${event.layer}${event.first ? " is-first" : ""}`, cx: middle + radius * Math.cos(angle), cy: middle + radius * Math.sin(angle), r: event.first ? 9 : 7 }));
     });
-    svg.append(svgNode("line", { class: "rh-hand", x1: middle, y1: middle, x2: middle, y2: middle - 104, visibility: "hidden" }));
+    svg.append(svgElement("line", { class: "rh-hand", x1: middle, y1: middle, x2: middle, y2: middle - 104, visibility: "hidden" }));
     $("rhCircle").replaceChildren(svg);
 }
 
@@ -1017,6 +1017,7 @@ wireConsPopover("rhMenu", $("rhTitleButton"), $("rhMenu"));
 // Spread evenly opens from whichever row's button was clicked, so it's
 // registered with the popovers without a button of its own to wire.
 consPopovers.rhEven = { button: $("rhRows"), panel: $("rhEvenPanel"), onOpen: () => $("rhEvenHits") };
+closeConsOnOutside("rhEven");
 $("rhEvenPanel").addEventListener("keydown", event => {
     if (event.key !== "Escape") return;
     event.stopPropagation();

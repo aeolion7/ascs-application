@@ -4884,6 +4884,71 @@
                 $("toast").textContent = "";
                 navigate("settings");
             }
+            // 2.14.3: a group's menu and the placeholder menu share their keys
+            // (menuKeys): the arrows go round the items, and Escape closes.
+            {
+                const notesBefore = serializeNotes();
+                const at = "2026-11-01T00:00:00.000Z";
+                const grouped = (id, title) => ({ id, title, type: "note", content: "x", pinned: false, created: at, updated: at, group: "Work" });
+                navigate("notes");
+                handleWebMessage({ data: { type: "notes", recovered: false, data: JSON.stringify({ version: 2, activeId: "m1", notes: [grouped("m1", "One"), grouped("m2", "Two")] }) } });
+                const press = (menu, key) => (menu.contains(document.activeElement) ? document.activeElement : menu)
+                    .dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+                const label = () => document.activeElement?.textContent.trim() ?? "";
+                document.querySelector(".note-group-more").click();
+                const menu = $("noteGroupMenu");
+                const place = () => [...menu.querySelectorAll("button")].indexOf(document.activeElement);
+                const seen = [place()];
+                ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "a"].forEach(key => { press(menu, key); seen.push(place()); });
+                checks.push(["a group's menu: the arrows go round its three items, other keys do nothing", seen.join() === "0,1,2,0,2,2" ? [] : [seen.join()]]);
+                press(menu, "Escape");
+                checks.push(["and Escape closes it", menu.hidden ? [] : ["still open"]]);
+                $("noteFillButton").click();
+                const fill = $("placeholderMenu");
+                const items = [...fill.querySelectorAll(".placeholder-item, #noteFillToggle")];
+                press(fill, "ArrowUp");
+                const last = document.activeElement === items.at(-1);
+                press(fill, "ArrowDown");
+                checks.push(["the placeholder menu: up from the first item is the last, down from the last the first", last && document.activeElement === items[0] ? [] : [label()]]);
+                press(fill, "Escape");
+                checks.push(["and Escape closes it, back to its button", fill.hidden && document.activeElement === $("noteFillButton") ? [] : ["still open"]]);
+                handleWebMessage({ data: { type: "notes", recovered: false, data: notesBefore } });
+                flushPendingNotes();
+                navigate("settings");
+            }
+            // 2.14.3: what a press outside closes is listed once (closeOnOutside).
+            // Each panel stays open for a press inside it or on its button, and
+            // closes for one outside; one listed that fails doesn't stop the rest.
+            {
+                const press = (target, types = ["pointerdown", "click"]) => types.forEach(type =>
+                    target.dispatchEvent(new (type === "click" ? MouseEvent : PointerEvent)(type, { bubbles: true, cancelable: true })));
+                navigate("home");
+                const outside = $("home");
+                const kept = [];
+                const closed = [];
+                [["powerTrayButton", "powerTray"], ["attentionButton", "attentionPanel"], ["homeLayoutChip", "homeLayoutMenu"], ["homeAudioButton", "homeAudioMenu"]].forEach(([button, panel]) => {
+                    $(button).click();
+                    press($(panel));
+                    press($(button), ["pointerdown"]);
+                    if ($(panel).hidden) kept.push(panel);
+                    press(outside);
+                    if (!$(panel).hidden) closed.push(panel);
+                });
+                checks.push(["a press inside a panel or on its button keeps it open", kept.length ? kept : []]);
+                checks.push(["and one outside closes it", closed.length ? closed : []]);
+                $("powerTrayButton").click();
+                toggleAttention(true);
+                press(outside);
+                checks.push(["one press outside closes two open at once", $("powerTray").hidden && $("attentionPanel").hidden ? [] : ["one stayed open"]]);
+                const order = [];
+                closeOnOutside({ open: () => { order.push("fails"); throw new Error("a stand-in that fails"); }, inside: () => false, close: () => {} });
+                closeOnOutside({ open: () => true, inside: target => target !== outside, close: () => order.push("closed") });
+                press(outside, ["pointerdown"]);
+                const logged = errors.splice(0);
+                outsideClosers.pointerdown.splice(-2);
+                checks.push(["one that fails is logged, and the next is still closed", order.join() === "fails,closed" && logged.length === 1 && logged[0].includes("a stand-in that fails") ? [] : [order.join(), ...logged]]);
+                navigate("settings");
+            }
             checks.push(["no errors from Preferences", errors.splice(0)]);
 
             // 2.0.0: Ctrl + F's filter marks its words in the open note.

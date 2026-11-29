@@ -91,31 +91,31 @@ function drawChordNeck(spelling) {
     const flip = x => lefty ? width - x : x;
     const middle = column => flip(left + fretWidth * (column + 0.5));
     const stringY = index => top + gap * (strings - 1 - index);
-    const svg = svgNode("svg", { class: "cons-neck cons-chord-neck", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `${chordInstrument().label} neck, frets ${chords.start} to ${chords.start + CHORD_FRETS - 1}` });
-    svg.append(svgNode("rect", { class: "cons-board", x: lefty ? right : left, y: top - 18, width: width - left - right, height: bottom - top + 36, rx: 6 }));
+    const svg = svgElement("svg", { class: "cons-neck cons-chord-neck", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `${chordInstrument().label} neck, frets ${chords.start} to ${chords.start + CHORD_FRETS - 1}` });
+    svg.append(svgElement("rect", { class: "cons-board", x: lefty ? right : left, y: top - 18, width: width - left - right, height: bottom - top + 36, rx: 6 }));
     for (let column = 0; column < CHORD_FRETS; column++) {
         const fret = chords.start + column;
-        if ([3, 5, 7, 9, 15, 17, 19, 21].includes(fret)) svg.append(svgNode("circle", { class: "cons-inlay", cx: middle(column), cy: (top + bottom) / 2, r: 11 }));
-        if (fret === 12) [-1, 1].forEach(side => svg.append(svgNode("circle", { class: "cons-inlay", cx: middle(column), cy: (top + bottom) / 2 + side * gap, r: 11 })));
-        const number = svgNode("text", { class: "cons-fret-number", x: middle(column), y: height - 8 });
+        if ([3, 5, 7, 9, 15, 17, 19, 21].includes(fret)) svg.append(svgElement("circle", { class: "cons-inlay", cx: middle(column), cy: (top + bottom) / 2, r: 11 }));
+        if (fret === 12) [-1, 1].forEach(side => svg.append(svgElement("circle", { class: "cons-inlay", cx: middle(column), cy: (top + bottom) / 2 + side * gap, r: 11 })));
+        const number = svgElement("text", { class: "cons-fret-number", x: middle(column), y: height - 8 });
         number.textContent = String(fret);
         svg.append(number);
     }
     for (let line = 0; line <= CHORD_FRETS; line++) {
         const x = flip(left + fretWidth * line);
-        svg.append(svgNode("line", { class: line === 0 && chords.start === 1 ? "cons-nut" : "cons-fret", x1: x, y1: top - 18, x2: x, y2: bottom + 18 }));
+        svg.append(svgElement("line", { class: line === 0 && chords.start === 1 ? "cons-nut" : "cons-fret", x1: x, y1: top - 18, x2: x, y2: bottom + 18 }));
     }
     tuning.pitches.forEach((_, index) => {
-        svg.append(svgNode("line", { class: "cons-string", x1: flip(left - 70), y1: stringY(index), x2: flip(width - right), y2: stringY(index), "stroke-width": (1.4 + (strings - 1 - index) * 0.6).toFixed(1) }));
+        svg.append(svgElement("line", { class: "cons-string", x1: flip(left - 70), y1: stringY(index), x2: flip(width - right), y2: stringY(index), "stroke-width": (1.4 + (strings - 1 - index) * 0.6).toFixed(1) }));
     });
     const radius = 21;
     const dot = (kind, x, y, midi, index, fret, label, title) => {
-        const group = svgNode("g", { class: `cons-dot is-${kind}`, "data-midi": midi, "data-string": index, "data-fret": fret });
-        const tip = svgNode("title", {});
+        const group = svgElement("g", { class: `cons-dot is-${kind}`, "data-midi": midi, "data-string": index, "data-fret": fret });
+        const tip = svgElement("title", {});
         tip.textContent = title;
-        group.append(tip, svgNode("circle", { cx: x, cy: y, r: radius }));
+        group.append(tip, svgElement("circle", { cx: x, cy: y, r: radius }));
         if (label) {
-            const text = svgNode("text", { x, y: y + 7 });
+            const text = svgElement("text", { x, y: y + 7 });
             text.textContent = label;
             group.append(text);
         }
@@ -128,12 +128,12 @@ function drawChordNeck(spelling) {
         const kindOf = midi => midi % 12 === spelling.root ? "root" : "note";
         // At the nut: muted, or open with its name.
         if (fret === null) {
-            const mute = svgNode("g", { class: "cons-dot is-muted", "data-midi": open, "data-string": index, "data-fret": 0 });
-            const tip = svgNode("title", {});
+            const mute = svgElement("g", { class: "cons-dot is-muted", "data-midi": open, "data-string": index, "data-fret": 0 });
+            const tip = svgElement("title", {});
             tip.textContent = `String ${number}, not played. Click to play it open.`;
-            const mark = svgNode("text", { x: flip(left - 40), y: y + 11 });
+            const mark = svgElement("text", { x: flip(left - 40), y: y + 11 });
             mark.textContent = "\u00D7";
-            mute.append(tip, svgNode("circle", { cx: flip(left - 40), cy: y, r: radius }), mark);
+            mute.append(tip, svgElement("circle", { cx: flip(left - 40), cy: y, r: radius }), mark);
             svg.append(mute);
         } else if (fret === 0) {
             dot(kindOf(open), flip(left - 40), y, open, index, 0, spelling.nameOf(open), `${MaestroMusic.spelledPitch(open, spelling.nameOf(open))}, string ${number}, open. Click to leave it out.`);
@@ -152,12 +152,12 @@ function drawChordNeck(spelling) {
         if (fret > 0 && (fret < chords.start || fret >= chords.start + CHORD_FRETS)) {
             const below = fret < chords.start;
             const x = flip(below ? left + 30 : width - right - 30);
-            const off = svgNode("g", { class: "cons-off", "data-chord-jump": fret });
-            const tip = svgNode("title", {});
+            const off = svgElement("g", { class: "cons-off", "data-chord-jump": fret });
+            const tip = svgElement("title", {});
             tip.textContent = `String ${number} is at fret ${fret}. Click to show it.`;
-            const text = svgNode("text", { x, y: y + 6 });
+            const text = svgElement("text", { x, y: y + 6 });
             text.textContent = below === !lefty ? `\u2039 ${fret}` : `${fret} \u203A`;
-            off.append(tip, svgNode("rect", { x: x - 30, y: y - 16, width: 60, height: 32, rx: 16 }), text);
+            off.append(tip, svgElement("rect", { x: x - 30, y: y - 16, width: 60, height: 32, rx: 16 }), text);
             svg.append(off);
         }
     });
@@ -171,16 +171,16 @@ function drawChordMap() {
     const fretWidth = (width - 20) / frets;
     const lefty = cons.settings.lefty;
     const x = fret => lefty ? width - (left + fretWidth * fret) : left + fretWidth * fret;
-    const svg = svgNode("svg", { class: "cons-map", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Frets ${chords.start} to ${chords.start + CHORD_FRETS - 1} of ${frets}. Click to move there.` });
-    svg.append(svgNode("rect", { class: "cons-map-board", x: left, y: 8, width: width - 20, height: 18, rx: 4 }));
+    const svg = svgElement("svg", { class: "cons-map", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Frets ${chords.start} to ${chords.start + CHORD_FRETS - 1} of ${frets}. Click to move there.` });
+    svg.append(svgElement("rect", { class: "cons-map-board", x: left, y: 8, width: width - 20, height: 18, rx: 4 }));
     const from = x(chords.start - 1), to = x(chords.start - 1 + CHORD_FRETS);
-    svg.append(svgNode("rect", { class: "cons-map-window", x: Math.min(from, to), y: 3, width: Math.abs(to - from), height: 28, rx: 6 }));
-    for (let fret = 1; fret < frets; fret++) svg.append(svgNode("line", { class: "cons-map-fret", x1: x(fret), x2: x(fret), y1: 10, y2: 24 }));
-    [3, 5, 7, 9, 15, 17, 19, 21].filter(fret => fret <= frets).forEach(fret => svg.append(svgNode("circle", { class: "cons-map-inlay", cx: x(fret - 0.5), cy: 17, r: 2.5 })));
-    if (frets >= 12) [-1, 1].forEach(side => svg.append(svgNode("circle", { class: "cons-map-inlay", cx: x(11.5), cy: 17 + side * 4, r: 2.5 })));
+    svg.append(svgElement("rect", { class: "cons-map-window", x: Math.min(from, to), y: 3, width: Math.abs(to - from), height: 28, rx: 6 }));
+    for (let fret = 1; fret < frets; fret++) svg.append(svgElement("line", { class: "cons-map-fret", x1: x(fret), x2: x(fret), y1: 10, y2: 24 }));
+    [3, 5, 7, 9, 15, 17, 19, 21].filter(fret => fret <= frets).forEach(fret => svg.append(svgElement("circle", { class: "cons-map-inlay", cx: x(fret - 0.5), cy: 17, r: 2.5 })));
+    if (frets >= 12) [-1, 1].forEach(side => svg.append(svgElement("circle", { class: "cons-map-inlay", cx: x(11.5), cy: 17 + side * 4, r: 2.5 })));
     // The shape's notes, as dots on the map.
     chords.shape.forEach(fret => {
-        if (fret > 0) svg.append(svgNode("circle", { class: "cons-map-note", cx: x(fret - 0.5), cy: 17, r: 3.5 }));
+        if (fret > 0) svg.append(svgElement("circle", { class: "cons-map-note", cx: x(fret - 0.5), cy: 17, r: 3.5 }));
     });
     return svg;
 }
@@ -203,13 +203,13 @@ function drawStaffChord(svg, notes, staff, y, headX) {
     const headWidth = 0.338 * STAFF_SIZE;
     const centerY = position => y - position * STAFF_HALF;
     const glyph = (character, x, position) => {
-        const text = svgNode("text", { class: "staff-glyph", x, y: centerY(position) + 0.4 * STAFF_SIZE });
+        const text = svgElement("text", { class: "staff-glyph", x, y: centerY(position) + 0.4 * STAFF_SIZE });
         text.textContent = character;
         svg.append(text);
     };
     const wide = heads.some(head => head.right);
     for (const position of ledgers) {
-        svg.append(svgNode("line", { class: "staff-ledger", x1: headX - 7, x2: headX + headWidth + 7 + (wide ? headWidth : 0), y1: centerY(position), y2: centerY(position) }));
+        svg.append(svgElement("line", { class: "staff-ledger", x1: headX - 7, x2: headX + headWidth + 7 + (wide ? headWidth : 0), y1: centerY(position), y2: centerY(position) }));
     }
     for (const head of heads) {
         if (head.column >= 0) glyph(ACCIDENTAL_GLYPH[String(head.alter)] ?? STAFF_GLYPHS.natural, headX - 24 - head.column * 20, head.position);
@@ -219,7 +219,7 @@ function drawStaffChord(svg, notes, staff, y, headX) {
 }
 
 function staffLines(svg, y, x1, x2) {
-    for (let line = 0; line < 5; line++) svg.append(svgNode("line", { class: "staff-line", x1, x2, y1: y - line * STAFF_SPACE, y2: y - line * STAFF_SPACE }));
+    for (let line = 0; line < 5; line++) svg.append(svgElement("line", { class: "staff-line", x1, x2, y1: y - line * STAFF_SPACE, y2: y - line * STAFF_SPACE }));
 }
 
 function drawChordStaff(notes, nameOf) {
@@ -242,10 +242,10 @@ function drawChordStaff(notes, nameOf) {
         bottom = Math.max(bottom, part.y + 0.92 * STAFF_SIZE, ...heads.map(head => part.y - head.position * STAFF_HALF + STAFF_SPACE));
     }
     const height = bottom - top;
-    const svg = svgNode("svg", { class: "cons-staff", viewBox: `0 ${top} ${width} ${height}`, width: Math.round(width * STAFF_SCALE), height: Math.round(height * STAFF_SCALE), role: "img" });
+    const svg = svgElement("svg", { class: "cons-staff", viewBox: `0 ${top} ${width} ${height}`, width: Math.round(width * STAFF_SCALE), height: Math.round(height * STAFF_SCALE), role: "img" });
     for (const part of parts) {
         staffLines(svg, part.y, keyboard ? 26 : 4, width - 6);
-        const clef = svgNode("text", { class: "staff-glyph", x: clefX, y: part.y });
+        const clef = svgElement("text", { class: "staff-glyph", x: clefX, y: part.y });
         clef.textContent = STAFF_GLYPHS[part.clef];
         svg.append(clef);
         drawStaffChord(svg, part.notes, part.staff, part.y, headX);
@@ -253,8 +253,8 @@ function drawChordStaff(notes, nameOf) {
     if (keyboard) {
         // The brace and the line that join the two staves.
         const from = -4 * STAFF_SPACE, to = parts[1].y;
-        svg.append(svgNode("line", { class: "staff-system", x1: 26, x2: 26, y1: from, y2: to }));
-        const brace = svgNode("text", { class: "staff-glyph", x: 0, y: 0, transform: `translate(4 ${to}) scale(${((to - from) / (0.8 * STAFF_SIZE)).toFixed(3)})` });
+        svg.append(svgElement("line", { class: "staff-system", x1: 26, x2: 26, y1: from, y2: to }));
+        const brace = svgElement("text", { class: "staff-glyph", x: 0, y: 0, transform: `translate(4 ${to}) scale(${((to - from) / (0.8 * STAFF_SIZE)).toFixed(3)})` });
         brace.textContent = STAFF_GLYPHS.brace;
         svg.append(brace);
     }
@@ -435,23 +435,23 @@ function drawMiniShape(chord) {
     const fretWidth = (width - left - 6) / span;
     const lefty = cons.settings.lefty;
     const flip = x => lefty ? width - x : x;
-    const svg = svgNode("svg", { class: "cons-mini", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": chord.shape.map(fret => fret === null ? "x" : fret).join(" ") });
-    for (let line = 0; line <= span; line++) svg.append(svgNode("line", { class: line === 0 && start === 1 ? "cons-mini-nut" : "cons-mini-fret", x1: flip(left + fretWidth * line), x2: flip(left + fretWidth * line), y1: top - 4, y2: top + gap * (strings - 1) + 4 }));
-    for (let index = 0; index < strings; index++) svg.append(svgNode("line", { class: "cons-mini-string", x1: flip(left), x2: flip(width - 6), y1: top + gap * (strings - 1 - index), y2: top + gap * (strings - 1 - index) }));
+    const svg = svgElement("svg", { class: "cons-mini", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": chord.shape.map(fret => fret === null ? "x" : fret).join(" ") });
+    for (let line = 0; line <= span; line++) svg.append(svgElement("line", { class: line === 0 && start === 1 ? "cons-mini-nut" : "cons-mini-fret", x1: flip(left + fretWidth * line), x2: flip(left + fretWidth * line), y1: top - 4, y2: top + gap * (strings - 1) + 4 }));
+    for (let index = 0; index < strings; index++) svg.append(svgElement("line", { class: "cons-mini-string", x1: flip(left), x2: flip(width - 6), y1: top + gap * (strings - 1 - index), y2: top + gap * (strings - 1 - index) }));
     chord.shape.forEach((fret, index) => {
         const y = top + gap * (strings - 1 - index);
         if (fret === null) {
             // A string left out: a small cross, drawn.
             const x = flip(left - 13);
-            svg.append(svgNode("path", { class: "cons-mini-mute", d: `M${x - 4} ${y - 4}l8 8m0 -8l-8 8` }));
+            svg.append(svgElement("path", { class: "cons-mini-mute", d: `M${x - 4} ${y - 4}l8 8m0 -8l-8 8` }));
         } else if (fret === 0) {
-            svg.append(svgNode("circle", { class: "cons-mini-open", cx: flip(left - 13), cy: y, r: 4.5 }));
+            svg.append(svgElement("circle", { class: "cons-mini-open", cx: flip(left - 13), cy: y, r: 4.5 }));
         } else {
-            svg.append(svgNode("circle", { class: "cons-mini-dot", cx: flip(left + fretWidth * (fret - start + 0.5)), cy: y, r: 5.5 }));
+            svg.append(svgElement("circle", { class: "cons-mini-dot", cx: flip(left + fretWidth * (fret - start + 0.5)), cy: y, r: 5.5 }));
         }
     });
     if (start > 1) {
-        const label = svgNode("text", { class: "cons-mini-start", x: flip(left + fretWidth * 0.5), y: height - 2 });
+        const label = svgElement("text", { class: "cons-mini-start", x: flip(left + fretWidth * 0.5), y: height - 2 });
         label.textContent = `Fret ${start}`;
         svg.append(label);
     }

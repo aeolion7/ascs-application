@@ -1,7 +1,7 @@
 /* ==========================================================================
    2.0.0: Quick Notes. The list on 4 columns and the open note on 8; the page
    fits the window, and the list and the note scroll inside their modules. A
-   note opens in Read, formatted, or in Edit, its plain text (app.js).
+   note opens in Read, formatted, or in Edit, its plain text (notesview.js).
    ========================================================================== */
 
 /* ---- The page ---- */
@@ -121,8 +121,6 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin: 0 calc(-1 * var(--space-module)) 0 0;
-  padding-right: 10px;
   scrollbar-gutter: stable;
 }
 
@@ -321,7 +319,6 @@
   margin-top: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
-  background-color: var(--surface-field);
   font-size: var(--t-body);
   line-height: 1.6;
 }

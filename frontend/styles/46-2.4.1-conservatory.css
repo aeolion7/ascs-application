@@ -107,10 +107,6 @@
 }
 
 /* Saved reads as a word; with changes it's a button. */
-:root .prog-save {
-  margin-left: auto;
-}
-
 :root .prog-save.is-saved {
   padding: 0;
   border-color: transparent;
@@ -429,11 +425,6 @@
 :root .prog-bass-panel {
   top: auto;
   bottom: calc(100% + 26px);
-}
-
-/* Room for Loop and Bass on the metronome's one line. */
-:root .metro-bar:has(> .prog-transport:not([hidden])) {
-  column-gap: 18px;
 }
 
 /* Off, Roots or Walking in one width, so a choice moves nothing after it. */

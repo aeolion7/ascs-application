@@ -31,13 +31,6 @@
   display: none;
 }
 
-/* A heading row is as tall as the button some of them hold, so headings side by
-   side line up. */
-:root .module-head,
-:root .game-notes-head {
-  min-height: var(--height-control-small);
-}
-
 /* ---- Covers ---- */
 
 .game-cover {
@@ -69,7 +62,6 @@
 }
 
 .game-cover b {
-  color: var(--text-strong);
   font-family: var(--font-display);
   font-size: var(--t-module);
   font-weight: 600;
@@ -608,7 +600,6 @@
   align-items: center;
   gap: 8px 12px;
   padding-top: 10px;
-  font-size: var(--t-floor);
 }
 
 .note-game-link > span {
@@ -903,7 +894,6 @@
 }
 
 .ra-bar {
-  display: block;
   height: 8px;
   margin-top: 2px;
   overflow: hidden;
@@ -914,7 +904,6 @@
 .ra-bar b {
   display: block;
   height: 100%;
-  border-radius: 4px;
   background: linear-gradient(90deg, var(--brand-indigo-hover), var(--brand-tint));
 }
 

@@ -230,6 +230,4 @@ $("promptMenu").addEventListener("keydown", event => {
     event.stopPropagation();
     closePromptMenu(true);
 });
-document.addEventListener("pointerdown", event => {
-    if (promptState.menuFor && !event.target.closest("#promptMenu, #promptBrief [data-part]")) closePromptMenu();
-});
+closeOnOutside({ open: () => promptState.menuFor, inside: target => target.closest("#promptMenu, #promptBrief [data-part]"), close: closePromptMenu });

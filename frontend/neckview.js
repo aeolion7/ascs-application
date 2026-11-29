@@ -564,49 +564,49 @@ function drawConsNeck(tuning, frets, mark, nameOf, { capo = 0, lefty = false, li
     const fretX = fret => flip(left + reach * (1 - 2 ** (-fret / 12)));
     const middle = fret => fret === 0 ? flip(left - 38) : (fretX(fret - 1) + fretX(fret)) / 2;
     const stringY = index => top + gap * (strings - 1 - index);
-    const svg = svgNode("svg", { class: "cons-neck", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `${MaestroMusic.INSTRUMENTS[cons.settings.instrument].label} neck, ${tuning.label}` });
-    svg.append(svgNode("rect", { class: "cons-board", x: lefty ? right : left, y: top - 18, width: span, height: bottom - top + 36, rx: 6 }));
+    const svg = svgElement("svg", { class: "cons-neck", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `${MaestroMusic.INSTRUMENTS[cons.settings.instrument].label} neck, ${tuning.label}` });
+    svg.append(svgElement("rect", { class: "cons-board", x: lefty ? right : left, y: top - 18, width: span, height: bottom - top + 36, rx: 6 }));
     for (const fret of [3, 5, 7, 9, 15, 17, 19, 21]) {
-        if (fret <= frets) svg.append(svgNode("circle", { class: "cons-inlay", cx: middle(fret), cy: (top + bottom) / 2, r: 9 }));
+        if (fret <= frets) svg.append(svgElement("circle", { class: "cons-inlay", cx: middle(fret), cy: (top + bottom) / 2, r: 9 }));
     }
     if (frets >= 12) {
-        svg.append(svgNode("circle", { class: "cons-inlay", cx: middle(12), cy: (top + bottom) / 2 - gap, r: 9 }),
-            svgNode("circle", { class: "cons-inlay", cx: middle(12), cy: (top + bottom) / 2 + gap, r: 9 }));
+        svg.append(svgElement("circle", { class: "cons-inlay", cx: middle(12), cy: (top + bottom) / 2 - gap, r: 9 }),
+            svgElement("circle", { class: "cons-inlay", cx: middle(12), cy: (top + bottom) / 2 + gap, r: 9 }));
     }
     for (let fret = 0; fret <= frets; fret++) {
-        svg.append(svgNode("line", { class: fret === 0 ? "cons-nut" : "cons-fret", x1: fretX(fret), y1: top - 18, x2: fretX(fret), y2: bottom + 18 }));
+        svg.append(svgElement("line", { class: fret === 0 ? "cons-nut" : "cons-fret", x1: fretX(fret), y1: top - 18, x2: fretX(fret), y2: bottom + 18 }));
         if (fret > 0) {
-            const number = svgNode("text", { class: "cons-fret-number", x: middle(fret), y: height - 6 });
+            const number = svgElement("text", { class: "cons-fret-number", x: middle(fret), y: height - 6 });
             number.textContent = String(fret);
             svg.append(number);
         }
     }
     tuning.pitches.forEach((_, index) => {
-        svg.append(svgNode("line", { class: "cons-string", x1: flip(left - 64), y1: stringY(index), x2: flip(width - right), y2: stringY(index), "stroke-width": (1.4 + (strings - 1 - index) * 0.6).toFixed(1) }));
+        svg.append(svgElement("line", { class: "cons-string", x1: flip(left - 64), y1: stringY(index), x2: flip(width - right), y2: stringY(index), "stroke-width": (1.4 + (strings - 1 - index) * 0.6).toFixed(1) }));
     });
     const radius = Math.min(gap * 0.42, 22);
     // A position is lit behind its frets.
     if (lit) {
         const from = lit[0] === 0 ? flip(left - 64) : fretX(lit[0] - 1);
         const to = fretX(lit[1]);
-        svg.insertBefore(svgNode("rect", { class: "cons-window", x: Math.min(from, to), y: top - 22, width: Math.abs(to - from), height: bottom - top + 44, rx: 8 }), svg.querySelector(".cons-inlay, .cons-fret, .cons-nut"));
+        svg.insertBefore(svgElement("rect", { class: "cons-window", x: Math.min(from, to), y: top - 22, width: Math.abs(to - from), height: bottom - top + 44, rx: 8 }), svg.querySelector(".cons-inlay, .cons-fret, .cons-nut"));
     }
     // A capo just behind its fret; nothing below it is marked.
     if (capo > 0) {
         const at = fretX(capo) + (fretX(capo - 1) - fretX(capo)) * 0.22;
-        svg.append(svgNode("rect", { class: "cons-capo", x: at - 7, y: top - 24, width: 14, height: bottom - top + 48, rx: 7 }));
+        svg.append(svgElement("rect", { class: "cons-capo", x: at - 7, y: top - 24, width: 14, height: bottom - top + 48, rx: 7 }));
     }
     tuning.pitches.forEach((open, index) => {
         for (let fret = capo; fret <= frets; fret++) {
             const shown = mark(open + fret, index, fret);
             if (!shown) continue;
-            const dot = svgNode("g", { class: `cons-dot is-${shown.kind}`, "data-midi": open + fret, "data-string": index, "data-fret": fret });
-            const title = svgNode("title", {});
+            const dot = svgElement("g", { class: `cons-dot is-${shown.kind}`, "data-midi": open + fret, "data-string": index, "data-fret": fret });
+            const title = svgElement("title", {});
             // A name of "?" (a quiz's question) stays a question.
             const named = nameOf(open + fret);
             title.textContent = `${named === "?" ? "?" : MaestroMusic.spelledPitch(open + fret, named)}, string ${strings - index}, ${fret ? `fret ${fret}` : "open"}`;
-            dot.append(title, svgNode("circle", { cx: middle(fret), cy: stringY(index), r: radius }));
-            const text = svgNode("text", { x: middle(fret), y: stringY(index) + 7 });
+            dot.append(title, svgElement("circle", { cx: middle(fret), cy: stringY(index), r: radius }));
+            const text = svgElement("text", { x: middle(fret), y: stringY(index) + 7 });
             text.textContent = shown.label;
             dot.append(text);
             svg.append(dot);
@@ -623,21 +623,21 @@ function drawConsKeys(low, high, mark, label, nameOf) {
         if ([1, 3, 6, 8, 10].includes(midi % 12)) blacks.push({ midi, x: at * whiteWidth - blackWidth / 2 });
         else whites.push({ midi, x: at++ * whiteWidth });
     }
-    const svg = svgNode("svg", { class: "cons-keys", viewBox: `0 0 ${at * whiteWidth} ${height}`, role: "img", "aria-label": label });
+    const svg = svgElement("svg", { class: "cons-keys", viewBox: `0 0 ${at * whiteWidth} ${height}`, role: "img", "aria-label": label });
     const key = (spot, black) => {
-        const group = svgNode("g", { class: `cons-key${black ? " is-black" : ""}`, "data-midi": spot.midi });
-        const title = svgNode("title", {});
+        const group = svgElement("g", { class: `cons-key${black ? " is-black" : ""}`, "data-midi": spot.midi });
+        const title = svgElement("title", {});
         const named = nameOf(spot.midi);
         title.textContent = named === "?" ? "?" : MaestroMusic.spelledPitch(spot.midi, named);
-        group.append(title, svgNode("rect", black
+        group.append(title, svgElement("rect", black
             ? { x: spot.x, y: 0, width: blackWidth, height: blackHeight, rx: 5 }
             : { x: spot.x + 1, y: 0, width: whiteWidth - 2, height, rx: 6 }));
         const shown = mark(spot.midi);
         if (shown) {
             const cx = spot.x + (black ? blackWidth / 2 : whiteWidth / 2);
             const cy = black ? blackHeight - 26 : height - 34;
-            group.append(svgNode("circle", { class: `cons-key-dot is-${shown.kind}`, cx, cy, r: black ? 17 : 21 }));
-            const text = svgNode("text", { class: `cons-key-label is-${shown.kind}`, x: cx, y: cy + 6 });
+            group.append(svgElement("circle", { class: `cons-key-dot is-${shown.kind}`, cx, cy, r: black ? 17 : 21 }));
+            const text = svgElement("text", { class: `cons-key-label is-${shown.kind}`, x: cx, y: cy + 6 });
             text.textContent = shown.label;
             group.append(text);
         }
@@ -773,6 +773,7 @@ const consPopovers = {};
 
 function wireConsPopover(name, button, panel, { onOpen = null } = {}) {
     consPopovers[name] = { button, panel, onOpen };
+    closeConsOnOutside(name);
     button.addEventListener("click", () => toggleConsPopover(name));
     panel.addEventListener("keydown", event => {
         if (event.key !== "Escape") return;
@@ -801,6 +802,13 @@ function placeConsPopover(panel) {
     panel.classList.remove("is-end");
     const edge = (panel.closest(".module") ?? document.body).getBoundingClientRect().right;
     if (panel.getBoundingClientRect().right > edge) panel.classList.add("is-end");
+}
+
+// A press outside a popover and its button closes it. The button is read at
+// the press: Spread evenly's is whichever row's button opened it.
+function closeConsOnOutside(name) {
+    const pop = consPopovers[name];
+    closeOnOutside({ open: () => !pop.panel.hidden, inside: target => pop.panel.contains(target) || pop.button.contains(target), close: () => toggleConsPopover(name, false) });
 }
 
 function closeConsPopovers(except = null) {
@@ -1107,11 +1115,6 @@ $("consNeckToggle").addEventListener("click", () => {
 wireConsPopover("instrument", $("consInstButton"), $("consInstPanel"));
 wireConsPopover("key", $("consKeyButton"), $("consKeyPanel"), { onOpen: () => $("consRoot") });
 $("consMakeTuning").addEventListener("click", makeConsTuning);
-document.addEventListener("pointerdown", event => {
-    Object.entries(consPopovers).forEach(([name, pop]) => {
-        if (!pop.panel.hidden && !pop.panel.contains(event.target) && !pop.button.contains(event.target)) toggleConsPopover(name, false);
-    });
-});
 document.querySelectorAll("#consChordSize [data-sevenths]").forEach(button => button.addEventListener("click", () => {
     cons.chord = -1;
     setConsScale({ sevenths: button.dataset.sevenths === "true" });

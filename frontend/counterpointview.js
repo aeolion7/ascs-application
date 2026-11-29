@@ -489,14 +489,14 @@ function drawCpBarStrips(svg, drawn) {
         const top = drawn.systems[span.system].top;
         if (span.bar < count) {
             const selected = cp.bars && span.bar >= cp.bars.from && span.bar <= cp.bars.to;
-            const strip = svgNode("rect", { class: `cp-bar-strip${selected ? " is-selected" : ""}`, x: span.x1 + 0.2 * space, y: top + 0.1 * space, width: Math.max(space, span.x2 - span.x1 - 0.4 * space), height: 0.9 * space, rx: 3 });
+            const strip = svgElement("rect", { class: `cp-bar-strip${selected ? " is-selected" : ""}`, x: span.x1 + 0.2 * space, y: top + 0.1 * space, width: Math.max(space, span.x2 - span.x1 - 0.4 * space), height: 0.9 * space, rx: 3 });
             strip.dataset.bar = String(span.bar);
-            const title = svgNode("title", {});
+            const title = svgElement("title", {});
             title.textContent = `Bar ${span.bar + 1}: click to select it, with Shift the bars to it`;
             strip.append(title);
             svg.append(strip);
         }
-        const number = svgNode("text", { class: "cp-bar-number", x: span.x1 + 0.6 * space, y: top + 0.8 * space });
+        const number = svgElement("text", { class: "cp-bar-number", x: span.x1 + 0.6 * space, y: top + 0.8 * space });
         number.textContent = String(span.bar + 1);
         svg.append(number);
     }
@@ -636,7 +636,7 @@ function drawCpStaff() {
     cp.drawnWidth = holder.clientWidth;
     const drawn = cpEngrave(cp.scale);
     cp.drawn = drawn;
-    const svg = svgNode("svg", { class: "cp-score", viewBox: `0 0 ${drawn.width} ${drawn.height}`, width: Math.round(drawn.width * cp.scale), height: Math.round(drawn.height * cp.scale), role: "img", "aria-label": cpStaffLabel() });
+    const svg = svgElement("svg", { class: "cp-score", viewBox: `0 0 ${drawn.width} ${drawn.height}`, width: Math.round(drawn.width * cp.scale), height: Math.round(drawn.height * cp.scale), role: "img", "aria-label": cpStaffLabel() });
     const voices = cpVoices();
     const timed = voices.map(voice => MaestroNotation.timed(voice.notes));
     const problems = cpProblems(exercise);
@@ -652,7 +652,7 @@ function drawCpStaff() {
         const system = drawn.systems[column.system];
         const staff = voices[cp.at.voice].staff;
         const y = system.staffY[staff];
-        svg.append(svgNode("rect", { class: "cp-column", x: column.x - 0.6 * drawn.space, y: y - 6 * drawn.space, width: 3 * drawn.space, height: 8 * drawn.space, rx: 3 }));
+        svg.append(svgElement("rect", { class: "cp-column", x: column.x - 0.6 * drawn.space, y: y - 6 * drawn.space, width: 3 * drawn.space, height: 8 * drawn.space, rx: 3 }));
     }
     // Rings under the heads: problems, the note selected, and what's playing.
     drawn.heads.forEach(head => {
@@ -662,12 +662,12 @@ function drawCpStaff() {
         else if (levels.includes("warning")) classes.push("is-warning");
         if (head.voice === cp.at.voice && cpStandsFor(head).includes(cp.at.index)) classes.push("is-selected");
         if (head.voice === exercise.given) classes.push("is-given");
-        svg.append(svgNode("ellipse", { class: classes.join(" "), cx: head.x + 0.75 * drawn.space, cy: head.y, rx: 1.35 * drawn.space, ry: 1.05 * drawn.space, "data-ring": `${head.voice}:${head.index}`, "data-through": cpStandsFor(head).at(-1) }));
+        svg.append(svgElement("ellipse", { class: classes.join(" "), cx: head.x + 0.75 * drawn.space, cy: head.y, rx: 1.35 * drawn.space, ry: 1.05 * drawn.space, "data-ring": `${head.voice}:${head.index}`, "data-through": cpStandsFor(head).at(-1) }));
     });
     // A note still to write has no head: its rest is ringed when selected, so
     // the voice chosen shows where two share a staff (2.6.0).
     const rest = drawn.rests?.find(each => each.voice === cp.at.voice && each.index === cp.at.index);
-    if (rest) svg.append(svgNode("ellipse", { class: "cp-ring is-selected is-rest", cx: rest.x + 0.6 * drawn.space, cy: rest.y, rx: 1.25 * drawn.space, ry: 1.7 * drawn.space, "data-ring": `${rest.voice}:${rest.index}` }));
+    if (rest) svg.append(svgElement("ellipse", { class: "cp-ring is-selected is-rest", cx: rest.x + 0.6 * drawn.space, cy: rest.y, rx: 1.25 * drawn.space, ry: 1.7 * drawn.space, "data-ring": `${rest.voice}:${rest.index}` }));
     drawScoreItems(svg, drawn);
     drawCpBeneath(svg, drawn, timed);
     drawCpNctLabels(svg, drawn);
@@ -688,7 +688,7 @@ function drawCpBeneath(svg, drawn, timed) {
     const lineY = (system, row) => drawn.systems[system].bottom + below + space * (1.6 + row * 1.9);
     // What each row under the staff is, named once at the first line's start.
     const name = (y, text) => {
-        const node = svgNode("text", { class: "cp-beneath cp-row-label", x: drawn.systems[0].left, y });
+        const node = svgElement("text", { class: "cp-beneath cp-row-label", x: drawn.systems[0].left, y });
         node.textContent = text;
         svg.append(node);
     };
@@ -696,7 +696,7 @@ function drawCpBeneath(svg, drawn, timed) {
     const write = (onset, text, row, cls) => {
         const column = xAt(onset);
         if (!column || !text) return;
-        const node = svgNode("text", { class: cls, x: column.x + 0.8 * space, y: lineY(column.system, row) + space });
+        const node = svgElement("text", { class: cls, x: column.x + 0.8 * space, y: lineY(column.system, row) + space });
         node.textContent = text;
         svg.append(node);
     };
@@ -704,17 +704,17 @@ function drawCpBeneath(svg, drawn, timed) {
         const column = xAt(onset);
         if (!column || !parts) return;
         const x = column.x + 0.8 * space, y = lineY(column.system, row) + space;
-        const node = svgNode("text", { class: cls, x, y });
+        const node = svgElement("text", { class: cls, x, y });
         node.textContent = parts.numeral;
         svg.append(node);
         const after = x + parts.numeral.length * 0.62 * space + 0.6 * space;
         parts.figures.forEach((figure, at) => {
-            const small = svgNode("text", { class: `${cls} cp-figure-small`, x: after, y: y - 1.1 * space + at * 1.05 * space });
+            const small = svgElement("text", { class: `${cls} cp-figure-small`, x: after, y: y - 1.1 * space + at * 1.05 * space });
             small.textContent = figure;
             svg.append(small);
         });
         if (parts.target) {
-            const target = svgNode("text", { class: cls, x: after + (parts.figures.length ? 0.9 * space : 0), y });
+            const target = svgElement("text", { class: cls, x: after + (parts.figures.length ? 0.9 * space : 0), y });
             target.textContent = parts.target;
             svg.append(target);
         }
@@ -728,7 +728,7 @@ function drawCpBeneath(svg, drawn, timed) {
             cpMelodyChords().filter(chord => !chord.silent).forEach(chord => {
                 const column = drawn.columns.filter(each => each.time <= chord.at).at(-1);
                 if (!column) return;
-                const node = svgNode("text", { class: "cp-beneath cp-chord", x: column.x + 0.8 * space, y: lineY(column.system, 1) + space });
+                const node = svgElement("text", { class: "cp-beneath cp-chord", x: column.x + 0.8 * space, y: lineY(column.system, 1) + space });
                 node.textContent = chord.name;
                 svg.append(node);
             });
@@ -747,7 +747,7 @@ function drawCpBeneath(svg, drawn, timed) {
         MaestroCounterpoint.figuredBass(exercise).forEach((figures, k) => figures.forEach((figure, at) => {
             const column = xAt(onsets[k]);
             if (!column) return;
-            const node = svgNode("text", { class: "cp-beneath cp-figure", x: column.x + 0.8 * space, y: drawn.systems[column.system].bottom + below + space * (1.2 + at * 1.6) + space });
+            const node = svgElement("text", { class: "cp-beneath cp-figure", x: column.x + 0.8 * space, y: drawn.systems[column.system].bottom + below + space * (1.2 + at * 1.6) + space });
             node.textContent = figure;
             svg.append(node);
         }));
@@ -768,9 +768,9 @@ function drawCpNctLabels(svg, drawn) {
         const system = head && drawn.systems[head.system];
         if (!system?.inner) return;
         const y = [system.top + 0.62 * CP_NCT_ROOM.headroom, system.inner.from + 1.25 * space, system.inner.to - 0.45 * space, system.bottom + 1.45 * space][tone.voice];
-        const node = svgNode("text", { class: "cp-nct-label", x: head.x + 0.75 * space, y, "text-anchor": "middle" });
+        const node = svgElement("text", { class: "cp-nct-label", x: head.x + 0.75 * space, y, "text-anchor": "middle" });
         node.textContent = tone.label;
-        const title = svgNode("title", {});
+        const title = svgElement("title", {});
         title.textContent = cpNctTitle(tone);
         node.append(title);
         svg.append(node);
@@ -924,8 +924,8 @@ function drawCpClefSpots(svg, drawn) {
     const space = drawn.space;
     const staves = cp.exercise.score.staves.length;
     drawn.systems.forEach(system => system.staffY.forEach((staffY, staff) => {
-        const spot = svgNode("rect", { class: "cp-clef-spot", x: system.left + 0.5 * space, y: staffY - 6 * space, width: 3.5 * space, height: 8 * space, rx: 0.6 * space, "data-staff": String(staff) });
-        const title = svgNode("title", {});
+        const spot = svgElement("rect", { class: "cp-clef-spot", x: system.left + 0.5 * space, y: staffY - 6 * space, width: 3.5 * space, height: 8 * space, rx: 0.6 * space, "data-staff": String(staff) });
+        const title = svgElement("title", {});
         title.textContent = `${CP_CLEF_WORDS[cp.exercise.score.staves[staff].clef] ?? "The"} clef${staves > 1 ? ` of the ${staff === 0 ? "upper" : "lower"} staff` : ""}: click to choose another`;
         spot.append(title);
         svg.append(spot);
@@ -1846,9 +1846,7 @@ $("cpClefMenu").addEventListener("keydown", event => {
     event.stopPropagation();
     closeCpClefMenu(true);
 });
-document.addEventListener("pointerdown", event => {
-    if (!$("cpClefMenu").hidden && !$("cpClefMenu").contains(event.target) && !event.target.closest?.(".cp-clef-spot")) closeCpClefMenu();
-});
+closeOnOutside({ open: () => !$("cpClefMenu").hidden, inside: target => $("cpClefMenu").contains(target) || target.closest?.(".cp-clef-spot"), close: closeCpClefMenu });
 addEventListener("resize", () => requestAnimationFrame(placeCpClefMenu));
 $("cpStaff").addEventListener("contextmenu", cpStaffErase);
 $("cpStaff").addEventListener("pointermove", cpStaffHover);

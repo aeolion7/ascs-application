@@ -42,7 +42,7 @@ globalThis.PreviewAudit = async () => {
     const clock = document.getElementById("topClock");
     if (clock) clock.textContent = "Wed, Nov 11 12:00 PM";
     // 2.14.0: a placeholder's shimmer starts from the clock when it's made
-    // (placeholder() in app.js), and every element inside it inherits that
+    // (placeholder() in dom.js), and every element inside it inherits that
     // phase, so it alone differed in about 300 elements of every scene.
     document.querySelectorAll("[style*='--skel-phase']").forEach(node => node.style.setProperty("--skel-phase", "0ms"));
     // Again, for what the first settling started (the marker's slide), then

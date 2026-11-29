@@ -1,7 +1,7 @@
 "use strict";
 
 // Pure Quick Notes logic: #tags, filter queries, and a small Markdown parser.
-// No DOM access. The parser returns a plain tree that app.js turns into
+// No DOM access. The parser returns a plain tree that notesview.js turns into
 // elements with textContent only, so note text can never become HTML.
 (function (global) {
     // #tag: a letter or digit after #, then letters, digits, _ or -, up to
@@ -172,7 +172,7 @@
     // ~~strikethrough~~, ==highlight==, `code`, [links](url), <https://…> and bare
     // web addresses, ![images](url) (shown as their alt text, never loaded),
     // backslash escapes, and #tags.
-    // The result is plain data; app.js builds it with elements and textContent
+    // The result is plain data; notesview.js builds it with elements and textContent
     // only, so nothing in a note is ever read as HTML. Depth and size are capped.
 
     const MAX_DEPTH = 8;            // quotes and lists inside each other

@@ -19,10 +19,6 @@
   min-width: 0;
 }
 
-:root .rh-click {
-  margin-left: auto;
-}
-
 /* ---- The rows: the sound and its switches, then its steps a bar a line. */
 
 .rh-rows {
@@ -147,9 +143,7 @@
 /* ---- The trainer */
 
 .rh-train-fields {
-  display: grid;
   grid-template-columns: max-content max-content max-content;
-  align-items: end;
   gap: 12px 14px;
 }
 
@@ -159,7 +153,6 @@
 }
 
 .rh-against {
-  padding-bottom: 12px;
   color: var(--text-soft);
 }
 
@@ -293,12 +286,8 @@
 
 /* ---- Drums behind Progressions: under Bass in the Backing popover. */
 
-/* Backing names the bass and the drums, so the metronome's one line gives
-   a little of its gaps to it; a long name is cut, and said in full on hover. */
-:root .metro-bar:has(> .prog-transport:not([hidden])) {
-  column-gap: 12px;
-}
-
+/* Backing names the bass and the drums; a long name is cut, and said in full
+   on hover. */
 #progBassNow {
   max-width: 7.5em;
   overflow: hidden;

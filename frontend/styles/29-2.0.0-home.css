@@ -20,7 +20,6 @@
 .face {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  grid-auto-flow: dense;
   grid-auto-rows: minmax(max-content, auto);
   gap: var(--space-between);
   /* Spare height goes to the modules, not to an empty band below them. */
@@ -35,7 +34,6 @@
   padding: var(--space-module);
   border: 1px solid var(--line);
   border-radius: var(--radius-module);
-  background: var(--surface-module);
 }
 
 .module[hidden],
@@ -97,7 +95,6 @@
 .face-stack {
   display: flex;
   flex-direction: column;
-  gap: var(--space-between);
   min-width: 0;
 }
 
@@ -112,7 +109,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 40px;
 }
 
 :root .module-head h2 {
@@ -622,7 +618,6 @@
 .home-continue {
   display: grid;
   flex: 1 1 auto;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 16px;
   min-height: 0;
 }
@@ -650,12 +645,6 @@
   aspect-ratio: auto;
   overflow: hidden;
   border-radius: var(--radius-control);
-}
-
-:root .home-continue .game-cover-tile img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 
 :root .home-continue .game-tile strong {
@@ -705,7 +694,6 @@
 
 :root #arrangeButton {
   flex: none;
-  min-height: var(--height-control-small);
 }
 
 :root #arrangeButton[hidden] {
@@ -716,7 +704,6 @@
 
 :root body:not(.sidebar-collapsed) .brand-copy > span {
   color: var(--text-soft);
-  letter-spacing: .14em;
   text-transform: uppercase;
 }
 
@@ -725,6 +712,5 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  letter-spacing: .05em;
   text-transform: uppercase;
 }

@@ -46,10 +46,6 @@
    three rows share the window evenly, so a module's room doesn't depend on what
    it holds or when that arrives. Modules keep the order you set: one too wide
    for what's left of a row starts the next. */
-:root .face {
-  grid-auto-flow: row;
-}
-
 :root .face > [data-module] {
   container-type: inline-size;
 }
@@ -325,15 +321,8 @@
 
 .arrange-resize {
   position: absolute;
-  top: 50%;
-  right: -7px;
-  width: 14px;
-  height: 72px;
   border: 2px solid var(--surface-page);
-  border-radius: 7px;
   background: var(--brand-tint);
-  transform: translateY(-50%);
-  cursor: ew-resize;
 }
 
 :root .face > [data-module].is-dragging {
@@ -668,7 +657,6 @@ body.is-arranging-home .sidebar > * {
 
 .weather-day {
   display: grid;
-  grid-template-columns: 70px minmax(0, 1fr) auto 80px;
   align-items: baseline;
   gap: 12px;
   min-height: 40px;
@@ -1041,7 +1029,6 @@ small.stat-value {
 /* Windows and Power share a column, so Backups has one and the page still fits
    the window. */
 .pref-stack {
-  display: grid;
   align-content: start;
   gap: var(--space-between);
   min-width: 0;

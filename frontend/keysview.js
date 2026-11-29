@@ -42,12 +42,12 @@ function keysSector(index, outer, inner) {
 }
 
 function buildKeysCircle() {
-    const svg = svgNode("svg", { viewBox: `0 0 ${KEYS_SIZE} ${KEYS_SIZE}`, "aria-hidden": "true" });
+    const svg = svgElement("svg", { viewBox: `0 0 ${KEYS_SIZE} ${KEYS_SIZE}`, "aria-hidden": "true" });
     const buttons = [];
     MaestroHarmony.CIRCLE.forEach((each, index) => {
         for (const ring of ["major", "minor"]) {
             const [outer, inner, middle] = KEYS_RINGS[ring];
-            svg.append(svgNode("path", { class: `prog-circle-cell is-${ring}`, "data-cell": `${index}-${ring}`, d: keysSector(index, outer, inner) }));
+            svg.append(svgElement("path", { class: `prog-circle-cell is-${ring}`, "data-cell": `${index}-${ring}`, d: keysSector(index, outer, inner) }));
             const button = element("button", `prog-circle-key is-${ring}`);
             button.type = "button";
             button.dataset.cell = `${index}-${ring}`;

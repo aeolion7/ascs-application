@@ -6,8 +6,8 @@
 // and kept for the session; they are decoded and played with Web Audio, so
 // several can overlap and a gain can be previewed. MIDI and WMA are played by
 // Windows. Levels are measured here (ASCSSounds), and a leveled copy is made
-// here and handed to ASCS to save. Uses $, element, send and showNotice from
-// app.js.
+// here and handed to ASCS to save. Uses $ and element from dom.js, and send
+// and showNotice from app.js.
 
 const Sounds = globalThis.ASCSSounds;
 // Library, In Use and Startup (2.0.0): tabs for the page. In Use and Startup are

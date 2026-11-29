@@ -1,6 +1,6 @@
 // Commands (2.0.0): every way of telling Maestro what to do. The key map, with a
 // panel for the key you clicked; custom commands; the palette's settings; and
-// quick actions. The keyboard itself is drawn by renderKeymap in app.js.
+// quick actions. The keyboard itself is drawn by renderKeymap in keymapview.js.
 
 const commandsSections = MaestroSections.create($("commandsTabs"), {
     onChange(section) {

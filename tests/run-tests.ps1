@@ -158,6 +158,19 @@ $keys = Get-Content (Join-Path $root "lib\features\SuperKey.ahk") -Raw -Encoding
 $launcher = Get-Content (Join-Path $root "ASCS.Launcher.ahk") -Raw -Encoding utf8
 $keyHistory = [regex]::Match($main, '(?m)^KeyHistory\((\d+)\)').Groups[1].Value
 $readsPriorKey = ($main -match 'A_PriorKey') -or @(Get-ChildItem -LiteralPath (Join-Path $root "lib") -Filter *.ahk -Recurse | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw -Encoding utf8) -match 'A_PriorKey' }).Count -gt 0
+# 2.14.3: every Super chord, written or registered as Maestro runs, waits on
+# SuperChordAllowed, so a hook that still believes Super is held can't turn letters into chords.
+$hotIf = ''; $unguardedChords = @(); $guardedReload = $false
+foreach ($line in ($keys -split "`r?`n")) {
+    if ($line -match '^#HotIf\b\s*(.*)$') { $hotIf = $Matches[1].Trim() }
+    elseif ($line -match '^F24 & .*::' -and $hotIf -ne 'SuperChordAllowed()') { $unguardedChords += $line }
+    elseif ($line -match '^\$\^!\+a::' -and $hotIf -ne '') { $guardedReload = $true }
+}
+$registering = @([regex]::Matches($keys, '(?ms)^\w+\([^\r\n]*\) \{\r?\n.*?^\}') | Where-Object { $_.Value.Contains('"F24 & "') } | ForEach-Object { $_.Value })
+$unguardedRegistering = @($registering | Where-Object {
+    $guard = $_.IndexOf('HotIf(SuperChordAllowed)')
+    $guard -lt 0 -or $guard -gt $_.IndexOf('"F24 & "') -or $_.LastIndexOf('HotIf()') -lt $_.LastIndexOf('"F24 & "')
+})
 $checks = [ordered]@{
     "hotkeys are suspended before the window is made" = ($main.IndexOf("Suspend(true)") -ge 0 -and $main.IndexOf("Suspend(true)") -lt $main.IndexOf("ASCS_App := WebViewGui("))
     "and come back once it exists" = ($main.IndexOf("Suspend(false)") -gt $main.IndexOf("ASCS_App := WebViewGui("))
@@ -179,6 +192,11 @@ $checks = [ordered]@{
     "Maestro keeps at most two key events" = ($keyHistory -match '^\d+$' -and [int]$keyHistory -le 2)
     "but the two a Super tap needs" = (-not $readsPriorKey -or ($keyHistory -match '^\d+$' -and [int]$keyHistory -ge 2))
     "the launcher keeps none" = ($launcher -match '(?m)^KeyHistory\(0\)' -and $launcher -notmatch 'A_PriorKey')
+    "every Super chord written out waits on SuperChordAllowed" = ([regex]::Matches($keys, '(?m)^F24 & ').Count -gt 0 -and $unguardedChords.Count -eq 0)
+    "and so does every one registered as Maestro runs" = ($registering.Count -ge 2 -and $unguardedRegistering.Count -eq 0)
+    "but the reload keys don't" = (-not $guardedReload)
+    "which asks Windows whether Super is down" = ($keys -match '(?s)SuperChordAllowed\(\*\) \{.*?GetKeyState\("F24"\).*?SuperChordRefusal\(')
+    "Super notes when each press begins and ends" = ($keys -match '~F24:: \{\s*SuperPress\(\)\.start := A_TickCount\s*KeyWait\("F24"\)\s*SuperPress\(\)\.start := 0')
 }
 $bad = @($checks.Keys | Where-Object { -not $checks[$_] })
 $report = @("PASS $($checks.Count - $bad.Count) FAIL $($bad.Count)") + @($bad | ForEach-Object { "FAIL: $_" })

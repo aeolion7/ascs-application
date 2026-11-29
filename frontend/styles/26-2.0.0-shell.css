@@ -96,24 +96,14 @@ body.sidebar-collapsed .brand-mark svg {
   }
 }
 
-body:not(.sidebar-collapsed) .brand-copy {
-  align-items: flex-start;
-  gap: 3px;
-}
-
 body:not(.sidebar-collapsed) .brand-copy strong {
   padding: 0;
-  color: var(--text-strong);
   font: 600 32px/1.05 var(--font-display);
-  letter-spacing: 0;
 }
 
 body:not(.sidebar-collapsed) .brand-copy > span {
   padding: 0;
-  color: var(--text-soft);
   font: 400 var(--t-floor)/1.2 var(--font-body);
-  letter-spacing: 0;
-  text-transform: none;
 }
 
 .primary-nav,
@@ -169,8 +159,6 @@ body:not(.sidebar-collapsed) .brand-copy > span {
 }
 
 .nav.active {
-  border-color: var(--brand-tint);
-  background: var(--brand-indigo);
   color: #fff;
   font-weight: 600;
 }
@@ -197,8 +185,6 @@ body:not(.sidebar-collapsed) .brand-copy > span {
   padding: 0 8px;
   border: 1px solid var(--line-control);
   border-radius: var(--radius-key);
-  background: var(--surface-field);
-  color: var(--text-soft);
   font: 500 var(--t-sub)/1 var(--font-display);
   opacity: 1;
   box-shadow: none;
@@ -206,12 +192,6 @@ body:not(.sidebar-collapsed) .brand-copy > span {
 
 .nav .nav-key {
   margin-left: auto;
-}
-
-.nav.active .nav-key {
-  border-color: var(--brand-tint);
-  background: #1c0a52;
-  color: #fff;
 }
 
 /* Collapsed: an icon rail. Icons don't move between the two states. */
@@ -223,11 +203,6 @@ body.sidebar-collapsed .sidebar {
 
 body.sidebar-collapsed .main {
   width: calc(100% - 84px);
-}
-
-body.sidebar-collapsed .brand {
-  justify-content: center;
-  padding: 0;
 }
 
 body.sidebar-collapsed .nav {
@@ -264,7 +239,6 @@ body.sidebar-collapsed .nav .nav-key {
 .topbar::before {
   inset: 0 -260px;
   background: var(--surface-page);
-  backdrop-filter: none;
 }
 
 .titlebar-drag {
@@ -619,7 +593,6 @@ body.sidebar-collapsed .nav .nav-key {
 }
 
 .power-tray .system-group.is-guarded {
-  padding-top: 16px;
   border-top: 1px solid var(--line);
 }
 
@@ -751,21 +724,15 @@ body.sidebar-collapsed .nav .nav-key {
    in its own units: about 1.6 screen pixels each at the default window. */
 .km-label {
   fill: var(--text-muted);
-  font-size: 12px;
 }
 
 .km-caption,
 .km-key[data-cat="planned"] .km-caption {
-  font-size: 11px;
   letter-spacing: 0;
 }
 
 .countdown-row {
   grid-template-columns: 150px minmax(0, 1fr) auto;
-}
-
-.ws-rule {
-  grid-template-columns: 110px minmax(0, 1fr) auto auto;
 }
 
 .cal-fields {
@@ -821,10 +788,6 @@ textarea:focus-visible {
 }
 
 /* The keyboard map's keys are drawn, so the key's own edge shows focus. */
-.km-key:focus-visible {
-  outline: none !important;
-}
-
 .km-key:focus-visible .km-cap {
   stroke: var(--text-strong);
   stroke-width: 2.5;
@@ -838,7 +801,6 @@ textarea:focus-visible {
   min-height: var(--height-control);
   padding-inline: 18px;
   border-radius: var(--radius-control);
-  box-shadow: none;
   font-family: var(--font-display);
   font-size: var(--t-button);
   font-weight: 600;
@@ -848,26 +810,20 @@ textarea:focus-visible {
 
 :root .primary {
   border: 1px solid var(--brand-tint);
-  background: var(--brand-indigo-control);
   color: #ffffff;
 }
 
 :root .primary:hover:not(:disabled) {
-  background: var(--brand-indigo-hover);
-  box-shadow: none;
   transform: none;
 }
 
 :root .secondary {
   border: 1px solid var(--line-control);
-  background: var(--surface-raised);
   color: var(--text-strong);
 }
 
 :root .secondary:hover:not(:disabled) {
   border-color: var(--brand-tint-text);
-  background: var(--surface-hover);
-  box-shadow: none;
   transform: none;
 }
 
@@ -893,19 +849,12 @@ textarea:focus-visible {
   padding: 0 12px;
   border: 1px solid var(--line-control);
   border-radius: var(--radius-control);
-  background: transparent;
   color: var(--brand-tint-text);
   font-family: var(--font-display);
   font-size: var(--t-sub);
   font-weight: 600;
   letter-spacing: 0;
   text-decoration: none;
-}
-
-:root .link-button:hover:not(:disabled) {
-  border-color: var(--brand-tint-text);
-  background: var(--surface-raised);
-  color: var(--text-strong);
 }
 
 /* ---- Tabs ---- */
@@ -1015,14 +964,10 @@ textarea:focus-visible {
 /* The note editor is the page, not a field on it. It still has room around its
    text and below the controls above it, writing or previewing. */
 :root #noteText {
-  margin-top: 16px;
   padding: 20px 24px;
-  border-color: transparent;
-  background-color: transparent;
 }
 
 :root #notePreview {
-  margin-top: 16px;
   padding: 20px 24px;
 }
 
@@ -1083,7 +1028,6 @@ kbd {
   padding: 0 8px;
   border: 1px solid var(--line-control);
   border-radius: var(--radius-key);
-  background: var(--surface-raised);
   box-shadow: none;
   color: var(--text-strong);
   font-family: var(--font-display);
@@ -1115,8 +1059,6 @@ i:has(+ kbd),
 :root .launcher-dialog {
   border: 1px solid var(--line-control);
   border-radius: var(--radius-module);
-  background: var(--surface-module);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, .5);
 }
 
 :root .launcher-dialog {

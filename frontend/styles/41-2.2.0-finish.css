@@ -181,12 +181,6 @@
 :root .has-chevron::after {
   content: "";
   flex: none;
-  width: .36em;
-  height: .36em;
-  margin-right: .12em;
-  border-top: .11em solid var(--brand-tint-text);
-  border-right: .11em solid var(--brand-tint-text);
-  transform: rotate(45deg);
   transition: transform var(--dur-standard) var(--ease-out);
 }
 
@@ -194,11 +188,6 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
-}
-
-:root .module-link:hover::after,
-:root .has-chevron:hover::after {
-  transform: translateX(3px) rotate(45deg);
 }
 
 /* ---- One segmented control: section tabs, the calendar's views, the
@@ -430,11 +419,6 @@
    AEOLIONWARE's capitals and below MAESTRO's baseline is taken out of its
    height, so the letters span the logo's height and center on it, and the
    brand stays as tall as the logo. */
-:root body:not(.sidebar-collapsed) .brand-copy {
-  container-type: inline-size;
-  flex: 1 1 0;
-}
-
 :root body:not(.sidebar-collapsed) .brand-copy > span {
   margin-top: -.172em;
   font-size: calc((100cqi - 10px) / 9.133);

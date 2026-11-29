@@ -292,7 +292,6 @@
   padding: 16px 20px;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
-  background: var(--surface-module);
   color: inherit;
   cursor: pointer;
   font: inherit;
@@ -744,7 +743,6 @@
 
 .sound-meter {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 84px;
   align-items: center;
   gap: 10px;
 }

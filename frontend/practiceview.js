@@ -104,13 +104,13 @@ function renderFinder() {
 function drawScoreItems(svg, drawn) {
     for (const item of drawn.items) {
         let node;
-        if (item.kind === "line") node = svgNode("line", { x1: item.x1, y1: item.y1, x2: item.x2, y2: item.y2 });
+        if (item.kind === "line") node = svgElement("line", { x1: item.x1, y1: item.y1, x2: item.x2, y2: item.y2 });
         else if (item.kind === "glyph") {
-            node = svgNode("text", { x: item.x, y: item.y });
+            node = svgElement("text", { x: item.x, y: item.y });
             if (item.scaleY) node.setAttribute("transform", `translate(${item.x} ${item.y}) scale(1 ${item.scaleY.toFixed(3)}) translate(${-item.x} ${-item.y})`);
             node.textContent = item.text;
-        } else if (item.kind === "path") node = svgNode("path", { d: item.d });
-        else node = svgNode("polygon", { points: `${item.x1},${item.y1} ${item.x2},${item.y2} ${item.x2},${item.y2 + item.thickness} ${item.x1},${item.y1 + item.thickness}` });
+        } else if (item.kind === "path") node = svgElement("path", { d: item.d });
+        else node = svgElement("polygon", { points: `${item.x1},${item.y1} ${item.x2},${item.y2} ${item.x2},${item.y2 + item.thickness} ${item.x1},${item.y1 + item.thickness}` });
         node.setAttribute("class", item.class);
         svg.append(node);
     }
@@ -124,11 +124,11 @@ function drawStaffGhost(svg, drawn, { x, staffY, clef, step, d }) {
     const space = drawn.space;
     const position = step - MaestroNotation.STAFF_BOTTOM[clef];
     const width = MaestroNotation.HEAD_WIDTH[d] ?? MaestroNotation.HEAD_WIDTH.q;
-    const ghost = svgNode("g", { class: "cp-ghost", "aria-hidden": "true" });
-    const ledger = at => ghost.append(svgNode("line", { class: "staff-ledger", x1: x - 0.4 * space, x2: x + width + 0.4 * space, y1: staffY - at * space / 2, y2: staffY - at * space / 2 }));
+    const ghost = svgElement("g", { class: "cp-ghost", "aria-hidden": "true" });
+    const ledger = at => ghost.append(svgElement("line", { class: "staff-ledger", x1: x - 0.4 * space, x2: x + width + 0.4 * space, y1: staffY - at * space / 2, y2: staffY - at * space / 2 }));
     for (let at = -2; at >= position; at -= 2) ledger(at);
     for (let at = 10; at <= position; at += 2) ledger(at);
-    const head = svgNode("text", { class: "staff-glyph", x, y: staffY - position * space / 2 + MaestroNotation.LIFT });
+    const head = svgElement("text", { class: "staff-glyph", x, y: staffY - position * space / 2 + MaestroNotation.LIFT });
     const glyphs = MaestroNotation.GLYPHS;
     head.textContent = d === "w" ? glyphs.whole : d === "h" ? glyphs.half : glyphs.black;
     ghost.append(head);
@@ -423,8 +423,8 @@ function drawQuizStaff(holder, cells, label, taps = null) {
             const place = drawn.steps.find(each => each.step === step);
             const error = taps.notes[at]?.error ?? null;
             if (!place) return;
-            const mark = svgNode("circle", { class: `cons-quiz-mark ${error === null ? "is-missed" : "is-hit"}`, cx: place.x + drawn.space * 0.59, cy: drawn.space * 8.6, r: drawn.space * 0.6 });
-            const title = svgNode("title", {});
+            const mark = svgElement("circle", { class: `cons-quiz-mark ${error === null ? "is-missed" : "is-hit"}`, cx: place.x + drawn.space * 0.59, cy: drawn.space * 8.6, r: drawn.space * 0.6 });
+            const title = svgElement("title", {});
             const ms = error === null ? 0 : Math.round(error * 1000);
             title.textContent = error === null ? "Missed" : Math.abs(ms) <= 10 ? "On time" : ms < 0 ? `${-ms} ms early` : `${ms} ms late`;
             mark.append(title);
@@ -494,14 +494,14 @@ function quizMelodyScore(notes) {
 // rings: a class for each note's ring ("" for none); selected: the rest or note ringed.
 function drawQuizMelody(holder, notes, { label, rings = [], selected = -1 }) {
     const drawn = MaestroNotation.engrave(quizMelodyScore(notes));
-    const svg = svgNode("svg", { class: "cp-score", viewBox: `0 0 ${drawn.width} ${drawn.height}`, width: Math.round(drawn.width * QUIZ_MELODY_SCALE), height: Math.round(drawn.height * QUIZ_MELODY_SCALE), role: "img", "aria-label": label });
+    const svg = svgElement("svg", { class: "cp-score", viewBox: `0 0 ${drawn.width} ${drawn.height}`, width: Math.round(drawn.width * QUIZ_MELODY_SCALE), height: Math.round(drawn.height * QUIZ_MELODY_SCALE), role: "img", "aria-label": label });
     const space = drawn.space;
     drawn.heads.forEach(head => {
         const kind = head.index === selected ? "is-selected" : rings[head.index];
-        if (kind) svg.append(svgNode("ellipse", { class: `cp-ring ${kind}`, cx: head.x + 0.75 * space, cy: head.y, rx: 1.35 * space, ry: 1.05 * space }));
+        if (kind) svg.append(svgElement("ellipse", { class: `cp-ring ${kind}`, cx: head.x + 0.75 * space, cy: head.y, rx: 1.35 * space, ry: 1.05 * space }));
     });
     const rest = drawn.rests?.find(each => each.index === selected);
-    if (rest) svg.append(svgNode("ellipse", { class: "cp-ring is-selected is-rest", cx: rest.x + 0.6 * space, cy: rest.y, rx: 1.25 * space, ry: 1.7 * space }));
+    if (rest) svg.append(svgElement("ellipse", { class: "cp-ring is-selected is-rest", cx: rest.x + 0.6 * space, cy: rest.y, rx: 1.25 * space, ry: 1.7 * space }));
     drawScoreItems(svg, drawn);
     holder.replaceChildren(svg);
     return drawn;
@@ -708,22 +708,22 @@ function drawQuizDict(holder, chords, { label, names, labels, rings = null, pick
     const { drawn } = made;
     const space = drawn.space;
     made.scale = typeof scale === "function" ? scale(drawn) : scale;
-    const svg = svgNode("svg", { class: "cp-score prog-staff-svg", viewBox: `0 0 ${drawn.width} ${drawn.height}`, width: Math.round(drawn.width * made.scale), height: Math.round(drawn.height * made.scale), role: "img", "aria-label": label });
+    const svg = svgElement("svg", { class: "cp-score prog-staff-svg", viewBox: `0 0 ${drawn.width} ${drawn.height}`, width: Math.round(drawn.width * made.scale), height: Math.round(drawn.height * made.scale), role: "img", "aria-label": label });
     const system = drawn.systems[0];
     chords.forEach((_, at) => {
         const place = quizDictPlace(made, at);
         if (!place) return;
         if (picked?.chord === at) {
             const top = system.top + (QUIZ_DICT_HEADROOM - 2.4) * space;
-            svg.append(svgNode("rect", { class: "prog-staff-pick", x: place.column.x - 1.4 * space, y: top, width: 4 * space, height: system.bottom - top, rx: 0.6 * space }));
+            svg.append(svgElement("rect", { class: "prog-staff-pick", x: place.column.x - 1.4 * space, y: top, width: 4 * space, height: system.bottom - top, rx: 0.6 * space }));
         }
         place.heads.forEach(head => {
             const kind = picked?.chord === at && head.midi === picked.note ? "is-selected" : rings?.[at]?.get(head.midi);
-            if (kind) svg.append(svgNode("ellipse", { class: `cp-ring ${kind}`, cx: head.x + 0.6 * space, cy: head.y, rx: 1.25 * space, ry: 0.95 * space }));
+            if (kind) svg.append(svgElement("ellipse", { class: `cp-ring ${kind}`, cx: head.x + 0.6 * space, cy: head.y, rx: 1.25 * space, ry: 0.95 * space }));
         });
         const words = labels[at];
         if (!words) return;
-        const node = svgNode("text", { x: place.column.x, y: system.top + (QUIZ_DICT_HEADROOM - 0.7) * space, class: `prog-staff-chord${words.kind ? ` ${words.kind}` : ""}`, "font-size": QUIZ_DICT_LABEL });
+        const node = svgElement("text", { x: place.column.x, y: system.top + (QUIZ_DICT_HEADROOM - 0.7) * space, class: `prog-staff-chord${words.kind ? ` ${words.kind}` : ""}`, "font-size": QUIZ_DICT_LABEL });
         node.textContent = words.text;
         svg.append(node);
     });

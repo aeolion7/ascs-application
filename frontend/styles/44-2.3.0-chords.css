@@ -181,19 +181,12 @@
 }
 
 /* A string left out, at the nut. */
-.cons-dot.is-muted circle {
-  fill: transparent;
-  stroke: transparent;
-}
-
 .cons-dot.is-muted:hover circle {
   fill: rgba(123, 92, 240, .2);
   stroke: var(--brand-tint);
 }
 
 .cons-dot.is-muted text {
-  fill: var(--text-muted);
-  font-size: 34px;
   font-weight: 400;
 }
 
@@ -276,7 +269,6 @@
 
 #consChordStyle button {
   display: inline-flex;
-  align-items: baseline;
 }
 
 /* The modules fill the panel, and the library scrolls inside its own; in a

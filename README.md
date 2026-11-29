@@ -74,6 +74,7 @@ C:\Maestro\
 ├── ASCS.Launcher.ahk         Resident Ctrl+Alt+Shift+A helper: starts or reloads Maestro
 ├── frontend\
 │   ├── index.html, app.js    The shell: navigation, messaging, shared components
+│   ├── dom.js                Loaded first: page errors, and the helpers that build elements
 │   ├── styles\               Stylesheets in cascade order, 01-foundation.css … 60-2.13.1-fixes.css
 │   ├── assets\               Icon, fonts (with licenses), start-screen pictures
 │   ├── *.js                  Pure logic (palette, notes, charts, almanac, games, sounds, calendar,
@@ -211,6 +212,8 @@ Only what belongs to the whole app: text size and the logo's swing, window snapp
 | Inside Maestro | Ctrl + 1–9 pages, **/** search, F6 next area, Alt + Left/Right back and forward, Ctrl + N new note, Ctrl + E new event, Ctrl + F find, F1 help |
 
 When C, D, F or P has no Super assignment, Super + that letter passes the Windows shortcut through.
+
+A Super chord fires only while Windows also has Super down, within 30 seconds of the press; otherwise the key types as itself, so a release Maestro missed (Super let go on the lock or sign-in screen) can't turn letters into chords.
 
 ## 7. Frontend and Backend Communication
 
@@ -395,6 +398,7 @@ The current version, and each release's contents, checks and manual results, are
   - **Library and timing:** saved chords ignore the capo, and the library holds 200. The metronome and tones play through Windows' default output.
   - **Quiz:** in a 1600 × 1000 window with the neck shown, the Quiz's taller kinds need the tab scrolled; hiding the neck gives them the room.
 - **Logs:** the diagnostic log rotates at 1 MiB; the activity feed keeps 50 entries.
+- **Super:** chords work for 30 seconds of one press; after a longer hold, press Super again.
 
 ## 14. Development Roadmap
 

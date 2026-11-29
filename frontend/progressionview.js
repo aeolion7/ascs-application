@@ -573,6 +573,7 @@ const progPopovers = {};
 
 function wireProgPopover(name, button, panel, { onOpen = null, returnTo = button } = {}) {
     progPopovers[name] = { button, panel, onOpen };
+    closeOnOutside({ open: () => !panel.hidden, inside: target => panel.contains(target) || button.contains(target), close: () => toggleProgPopover(name, false) });
     button.addEventListener("click", () => toggleProgPopover(name));
     panel.addEventListener("keydown", event => {
         if (event.key !== "Escape") return;
@@ -1486,11 +1487,6 @@ wireProgPopover("bass", $("progBassButton"), $("progBassPanel"), { onOpen: () =>
     renderProgDrums();
     requestAnimationFrame(() => $("progBass").querySelector('[aria-pressed="true"]')?.focus());
 } });
-document.addEventListener("pointerdown", event => {
-    Object.entries(progPopovers).forEach(([name, pop]) => {
-        if (!pop.panel.hidden && !pop.panel.contains(event.target) && !pop.button.contains(event.target)) toggleProgPopover(name, false);
-    });
-});
 
 $("progRoot").addEventListener("change", () => setProgRoot($("progRoot").value));
 $("progScale").addEventListener("change", () => setProgKey({ scale: $("progScale").value }));

@@ -170,7 +170,6 @@
 /* ---- Preferences ---- */
 
 .pref-grid {
-  display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(440px * var(--text-scale))), 1fr));
   align-items: start;
   gap: var(--space-between);

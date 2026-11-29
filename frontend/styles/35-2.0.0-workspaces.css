@@ -78,8 +78,6 @@
 
   /* Room before the scrollbar, as in the other lists. */
   .ws-inspector .ws-panel {
-    margin-right: calc(-1 * var(--space-module));
-    padding-right: 10px;
     overflow-y: auto;
     scrollbar-gutter: stable;
   }

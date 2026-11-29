@@ -275,23 +275,11 @@
 }
 
 .cp-new-fields {
-  display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 14px;
-}
-
-.cp-new-fields[hidden] {
-  display: none;
 }
 
 :root .cp-new-panel .cal-modes {
   margin-left: 0;
-}
-
-:root #cpNewCantus,
-:root #cpNewKey {
-  min-width: 300px;
 }
 
 /* A cantus firmus's four fields, two to a row: mode and final, clef and length. */

@@ -289,7 +289,6 @@
 .cons-toolbar {
   display: flex;
   flex: none;
-  flex-wrap: wrap;
   align-items: center;
   gap: 14px 22px;
 }
@@ -297,10 +296,6 @@
 :root .cons-instruments,
 :root .cons-labels {
   margin-left: 0;
-}
-
-:root .cons-tabs {
-  margin-left: auto;
 }
 
 .cons-neck-module {
@@ -1029,7 +1024,6 @@
 }
 
 .cons-quiz-result {
-  margin: 16px 0 0;
   color: var(--text-soft);
   font-size: var(--t-body);
 }

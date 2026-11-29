@@ -931,10 +931,7 @@ $("homeLayoutMenu").addEventListener("keydown", event => {
         closeHomeLayoutMenu(true);
     }
 });
-document.addEventListener("pointerdown", event => {
-    if ($("homeLayoutMenu").hidden || event.target.closest("#homeLayoutMenu, #homeLayoutChip, #confirmDialog")) return;
-    closeHomeLayoutMenu();
-});
+closeOnOutside({ open: () => !$("homeLayoutMenu").hidden, inside: target => target.closest("#homeLayoutMenu, #homeLayoutChip, #confirmDialog"), close: closeHomeLayoutMenu });
 addEventListener("resize", () => { if (!$("homeLayoutMenu").hidden) placeHomeLayoutMenu(); });
 
 // ---- Today's settings: the Wikipedia almanac and the location

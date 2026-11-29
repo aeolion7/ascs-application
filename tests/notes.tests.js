@@ -34,7 +34,7 @@
     equal("tag inside markdown", N.parseInline("todo #work")[1].type, "tag");
 
     // Hostile input stays text: the tree has only known node types, and the
-    // markup survives verbatim as text for app.js to set via textContent.
+    // markup survives verbatim as text for notesview.js to set via textContent.
     const evil = "<img src=x onerror=alert(1)> <script>alert(2)</script> [x](javascript:alert(3))";
     const tree = N.parseMarkdown(evil);
     const known = new Set(["text", "code", "strong", "em", "link", "tag", "br", "del", "mark", "image"]);

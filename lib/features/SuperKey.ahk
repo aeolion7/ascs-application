@@ -3,15 +3,44 @@
 ; ==========================================
 
 ; Exempt from the start-up Suspend in ASCS.ahk, so Super says Maestro is starting.
+; 2.14.3: the press is noted, for SuperChordAllowed.
 #SuspendExempt
 ~F24:: {
+    SuperPress().start := A_TickCount
     KeyWait("F24")
+    SuperPress().start := 0
 
     if (A_PriorKey = "F24")
         ToggleCommandCenter()
 }
 #SuspendExempt false
 
+; This press of Super: when it began (0 when none is going on), and when a
+; refused chord was last logged. Kept here rather than in a global, because
+; Super answers from the script's first moment.
+SuperPress() {
+    static state := { start: 0, logged: 0 }
+    return state
+}
+
+; Every Super chord waits on this (2.14.3; SuperChordRefusal in the core says
+; why). A chord it refuses doesn't fire, and its key goes through as itself.
+SuperChordAllowed(*) {
+    state := SuperPress()
+    windowsDown := GetKeyState("F24")
+    reason := SuperChordRefusal(state.start, A_TickCount, windowsDown)
+    if (reason = "")
+        return true
+    if !windowsDown
+        state.start := 0                    ; that press is over, whatever the hook says
+    if (!state.logged || A_TickCount - state.logged > 60000) {
+        state.logged := A_TickCount
+        SetTimer(() => WriteLog("Super: a chord was refused (" reason "); its key went through as itself."), -1)
+    }
+    return false
+}
+
+#HotIf SuperChordAllowed()
 F24 & Space::ShowCommandLauncher()
 
 F24 & l::DllCall("LockWorkStation")
@@ -39,6 +68,7 @@ F24 & s:: {
     else
         SaveWorkspace()
 }
+#HotIf
 
 ; Opens the Snipping Tool capture overlay (command palette only since 1.6.0).
 ; The screen-clip URI avoids synthesizing Win+Shift+S, which can open Start.
@@ -78,6 +108,7 @@ HandleExitMessage(wParam, lParam, msg, hwnd) {
     return 1
 }
 
+#HotIf SuperChordAllowed()
 F24 & r:: {
     if GetKeyState("Shift", "P")
         ShowCommandLauncher("workspaces")
@@ -89,6 +120,7 @@ F24 & Left::HandleHorizontalWindowShortcut(-1)
 F24 & Right::HandleHorizontalWindowShortcut(1)
 F24 & Up::HandleWindowDirection("up")
 F24 & Down::HandleWindowDirection("down")
+#HotIf
 
 RegisterDesktopHotkeys()
 RegisterConfiguredHotkeys()
@@ -100,6 +132,7 @@ RegisterDesktopHotkeys() {
         "NumpadHome", "NumpadUp", "NumpadPgUp"
     ]
 
+    HotIf(SuperChordAllowed)
     Loop 9 {
         number := A_Index
         Hotkey("F24 & " number, HandleDesktopShortcut.Bind(number))
@@ -109,6 +142,7 @@ RegisterDesktopHotkeys() {
             HandleDesktopShortcut.Bind(number)
         )
     }
+    HotIf()
 }
 
 ; Super + Shift layer for letters. These take precedence over whatever the
@@ -135,6 +169,7 @@ RegisterConfiguredHotkeys() {
     global ASCS_CustomCommands
     global ASCS_RegisteredKeys
 
+    HotIf(SuperChordAllowed)               ; 2.14.3: these are chords too, and are found under it
     for key in ASCS_RegisteredKeys {
         try Hotkey("F24 & " key, "Off")
     }
@@ -174,6 +209,7 @@ RegisterConfiguredHotkeys() {
         )
         ASCS_RegisteredKeys.Push(key)
     }
+    HotIf()
 }
 
 ; With Shift: the layer action. Without: the letter's own action, or, when the

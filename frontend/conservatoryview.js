@@ -509,9 +509,7 @@ $("metroTrainerPanel").addEventListener("keydown", event => {
     toggleMetroTrainer(false);
     $("metroTrainerButton").focus();
 });
-document.addEventListener("pointerdown", event => {
-    if (!$("metroTrainerPanel").hidden && !event.target.closest("#metroTrainerPanel, #metroTrainerButton")) toggleMetroTrainer(false);
-});
+closeOnOutside({ open: () => !$("metroTrainerPanel").hidden, inside: target => target.closest("#metroTrainerPanel, #metroTrainerButton"), close: () => toggleMetroTrainer(false) });
 
 $("metroMeter").replaceChildren(...MaestroMetronome.METER_GROUPS.map(([family, meters]) => {
     const group = element("optgroup");
