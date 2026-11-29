@@ -134,7 +134,7 @@ PowerRun(content) {
     if (parts.Length != 2 || !IsObject(ticket) || ticket["action"] != parts[1]
         || ticket["ticket"] != parts[2] || A_TickCount > ticket["expires"]) {
         WriteLog("Rejected a power request without a valid ticket.")
-        SendToFrontend('{"type":"notice","message":"That took too long; hold the button again."}')
+        SendNotice("That took too long; hold the button again.")
         return
     }
     action := parts[1]
@@ -143,7 +143,7 @@ PowerRun(content) {
         return
     }
     if IsObject(ASCS_PowerPending) {
-        SendToFrontend('{"type":"notice","message":"Another power action is already counting down."}')
+        SendNotice("Another power action is already counting down.")
         return
     }
     seconds := PowerDelayFor(action)
@@ -201,7 +201,7 @@ RunShutdown(arguments) {
     try Run('"' ShutdownExe() '" ' arguments, , "Hide")
     catch as err {
         WriteLog("Power: shutdown.exe failed: " err.Message)
-        SendToFrontend('{"type":"notice","message":' JsonQuote("Windows refused: " err.Message) '}')
+        SendNotice("Windows refused: " err.Message)
     }
 }
 
@@ -373,9 +373,9 @@ AudioDeviceSelected(label, ok) {
         RecordActivity("system", "Audio output: " SubStr(label, 1, 60))
         SendOutputVolume()
     } else {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(ProcessExist("SoundSwitch.exe")
+        SendNotice(ProcessExist("SoundSwitch.exe")
             ? "SoundSwitch didn't reach that device. Add it to SoundSwitch's playback list."
-            : "SoundSwitch isn't running; Maestro switches devices through it.") '}')
+            : "SoundSwitch isn't running; Maestro switches devices through it.")
     }
     SendAudioDevices()
 }

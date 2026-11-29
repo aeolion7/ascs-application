@@ -4,11 +4,14 @@
 #Warn All, StdOut
 #Warn LocalSameAsGlobal, Off   ; test-level variables are globals here
 
-; Unit tests for lib\ASCS.Core.ahk. Run through tests\run-tests.ps1, or:
+; Unit tests for lib\ASCS.Core.ahk and (2.14.2) lib\features\SavedItems.ahk,
+; which writes files: it runs on a folder of its own in %TEMP%, removed after,
+; with the page and the log caught here. Run through tests\run-tests.ps1, or:
 ;   AutoHotkey64.exe tests\core.tests.ahk <results-file>
 ; Writes "PASS n FAIL m" plus one line per failure; exit code 1 on failure.
 
 #Include %A_ScriptDir%\..\lib\ASCS.Core.ahk
+#Include %A_ScriptDir%\..\lib\features\SavedItems.ahk
 
 global Passed := 0
 global Failures := []
@@ -44,6 +47,20 @@ Throws(name, callback, fragment := "") {
     }
     Check(name " (did not throw)", false)
 }
+
+; Stand-ins for the page and the log, for SavedItems.ahk.
+global Sent := [], Logged := []
+SendToFrontend(json) {
+    global Sent
+    Sent.Push(json)
+    return true
+}
+WriteLog(message := "") {
+    global Logged
+    Logged.Push(message)
+}
+LastSent() => Sent.Length ? Sent[Sent.Length] : ""
+LastLogged() => Logged.Length ? Logged[Logged.Length] : ""
 
 ; ------------------------------------------------------------ shortcuts
 used := Map()
@@ -1684,6 +1701,96 @@ Equal("step: an app's volume", StepText(ValidateRoutineStep("appvolume", "Vivald
 Throws("step: an app's volume needs a level", () => ValidateRoutineStep("appvolume", "vivaldi.exe"), "level")
 Equal("routines: a wait waits its time", RoutineStepDelay(Map("kind", "wait", "arg", "3")), 3000)
 Equal("routines: other steps, a moment", RoutineStepDelay(Map("kind", "desktop", "arg", "2")), 250)
+
+; Base64 (2.14.2): the standard's own examples (RFC 4648), the calendar's UTF-8
+; sign-in, the alphabet's last two characters, and one line however long.
+for pair in [["", ""], ["f", "Zg=="], ["fo", "Zm8="], ["foo", "Zm9v"], ["foob", "Zm9vYg=="], ["fooba", "Zm9vYmE="], ["foobar", "Zm9vYmFy"]]
+    Equal("base64: [" pair[1] "]", Base64Text(pair[1]), pair[2])
+Equal("base64: UTF-8, as the calendar signs in", Base64Text("user:p" Chr(0xE4) "ssw" Chr(0xF6) "rd"), "dXNlcjpww6Rzc3fDtnJk")
+b64Bytes := Buffer(3)
+NumPut("UChar", 0x00, "UChar", 0xFF, "UChar", 0xFE, b64Bytes)
+Equal("base64: bytes, with + and /", BytesToBase64(b64Bytes, 3), "AP/+")
+Equal("base64: only the bytes asked for", BytesToBase64(b64Bytes, 1), "AA==")
+Equal("base64: no bytes", BytesToBase64(b64Bytes, 0), "")
+b64Long := Base64Text(StrReplace(Format("{:200}", ""), " ", "a"))
+Check("base64: a long one stays on one line", StrLen(b64Long) = 268 && !InStr(b64Long, "`n") && !InStr(b64Long, "`r"))
+
+; A window's visible frame in its work area (2.14.2: arrangements and launch
+; rules share it): the left half of a second monitor, then a maximized window
+; whose borders hang past the edges, then a work area with no width.
+framePlace := VisibleFrameFractions(Map("monitor", 2, "x", 2553, "y", 0, "width", 1294, "height", 1407,
+    "leftInset", 7, "topInset", 0, "rightInset", 7, "bottomInset", 7,
+    "workLeft", 2560, "workTop", 0, "workRight", 5120, "workBottom", 1400))
+Equal("visible frame: its monitor", framePlace["monitor"], 2)
+Equal("visible frame: from the work area's left", framePlace["x"], 0)
+Equal("visible frame: and top", framePlace["y"], 0)
+Equal("visible frame: without the borders, half as wide", framePlace["width"], 0.5)
+Equal("visible frame: and as tall", framePlace["height"], 1)
+Equal("visible frame: half doesn't fill", framePlace["fills"], false)
+framePlace := VisibleFrameFractions(Map("monitor", 1, "x", -8, "y", -8, "width", 2576, "height", 1416,
+    "leftInset", 8, "topInset", 8, "rightInset", 8, "bottomInset", 8,
+    "workLeft", 0, "workTop", 0, "workRight", 2560, "workBottom", 1400))
+Equal("visible frame: maximized fills", framePlace["fills"], true)
+framePlace := VisibleFrameFractions(Map("monitor", 1, "x", 10, "y", 0, "width", 0, "height", 0,
+    "leftInset", 0, "topInset", 0, "rightInset", 0, "bottomInset", 0,
+    "workLeft", 0, "workTop", 0, "workRight", 0, "workBottom", 0))
+Equal("visible frame: no work area doesn't divide by zero", framePlace["x"], 10)
+
+; Saved items (2.14.2): songs, exercises and rhythms share SavedItems.ahk. Here
+; it keeps songs in a folder of its own.
+savedDir := A_Temp "\maestro-core-tests-saved"
+try DirDelete(savedDir, true)
+savedKind := Map("dir", savedDir, "ext", "chart", "maxBytes", 65536, "a", "A chart", "shown", "songs",
+    "scope", "charts", "id", ValidateChartId, "text", ValidateChartText)
+savedOther := StrReplace(chartGood, "Autumn Study", "Winter Study")
+SendSavedItems(savedKind)
+Equal("saved: none yet, and no folder", LastSent(), '{"type":"charts","items":[]}')
+SaveSavedItem(savedKind, "abcdefgh`n" chartGood)
+Equal("saved: one saved", LastSent(), '{"type":"chartSaved","id":"abcdefgh"}')
+Equal("saved: as sent", FileRead(savedDir "\abcdefgh.chart", "UTF-8"), chartGood)
+SaveSavedItem(savedKind, "abcdefgh`r`n" savedOther)
+Equal("saved: saved again over itself, a CRLF after the id", FileRead(savedDir "\abcdefgh.chart", "UTF-8") "|" CountSavedItems(savedKind), savedOther "|1")
+FileAppend("stale", savedDir "\ijklmnop.chart.tmp", "UTF-8-RAW")
+SaveSavedItem(savedKind, "ijklmnop`n" chartGood)
+Equal("saved: a leftover temporary file doesn't stay", FileExist(savedDir "\ijklmnop.chart.tmp") "|" FileRead(savedDir "\ijklmnop.chart", "UTF-8"), "|" chartGood)
+SaveSavedItem(savedKind, "abcdefgh")
+Equal("saved: without its line refused", LastSent(), '{"type":"error","scope":"charts","message":"A chart is malformed."}')
+Equal("saved: and logged", LastLogged(), "Chart save failed: A chart is malformed.")
+SaveSavedItem(savedKind, "..\..\x`n" chartGood)
+Check("saved: an id that climbs refused", InStr(LastSent(), '"scope":"charts"') && !FileExist(A_Temp "\x.chart"))
+FileAppend(StrReplace(Format("{:70000}", ""), " ", "x"), savedDir "\toolarge1.chart", "UTF-8-RAW")
+FileAppend("garbage", savedDir "\invalid01.chart", "UTF-8-RAW")
+SendSavedItems(savedKind)
+Equal("saved: listed, files too large or not valid left out", LastSent(),
+    '{"type":"charts","items":[{"id":"abcdefgh","text":' JsonQuote(savedOther) '},{"id":"ijklmnop","text":' JsonQuote(chartGood) '}]}')
+Equal("saved: and each logged", Logged[Logged.Length - 1] " / " LastLogged(), "Skipped chart invalid01.chart: A chart is malformed. / Skipped chart toolarge1.chart: It's too large.")
+Equal("saved: the limit counts every file", CountSavedItems(savedKind), 4)
+loop 96
+    SaveSavedItem(savedKind, Format("fill{:04}", A_Index) "`n" chartGood)
+Equal("saved: up to 100", CountSavedItems(savedKind), 100)
+SaveSavedItem(savedKind, "fill0097`n" chartGood)
+Equal("saved: the 101st refused", LastSent(), '{"type":"error","scope":"charts","message":"Maestro keeps up to 100 songs. Delete one to save another."}')
+SaveSavedItem(savedKind, "abcdefgh`n" chartGood)
+Equal("saved: one already there still saves at the limit", LastSent(), '{"type":"chartSaved","id":"abcdefgh"}')
+DeleteSavedItem(savedKind, "abcdefgh")
+Equal("saved: deleted", LastSent() "|" FileExist(savedDir "\abcdefgh.chart") "|" CountSavedItems(savedKind), '{"type":"chartDeleted","id":"abcdefgh"}||99')
+DeleteSavedItem(savedKind, "abcdefgh")
+Equal("saved: deleting one that's gone says it's gone", LastSent(), '{"type":"chartDeleted","id":"abcdefgh"}')
+DeleteSavedItem(savedKind, "..\fill0001")
+Equal("saved: a delete that climbs refused, nothing deleted", InStr(LastSent(), '"type":"error"') "|" CountSavedItems(savedKind), "2|99")
+SaveSavedItem(savedKind, "fill0097`n" chartGood)
+Equal("saved: room again after a delete", LastSent(), '{"type":"chartSaved","id":"fill0097"}')
+try DirDelete(savedDir, true)
+
+; What HttpGetAsync takes for the almanac's feeds and the weather (2.14.2).
+Equal("feed: an object kept", AlmanacFeedChecked(' {"tfa":{}} ' "`n"), "")
+Throws("feed: an array refused", () => AlmanacFeedChecked("[1,2]"), "not a JSON object")
+Throws("feed: a page refused", () => AlmanacFeedChecked("<html>busy</html>"), "not a JSON object")
+Throws("feed: over 1.5 million characters refused", () => AlmanacFeedChecked("{" StrReplace(Format("{:1500000}", ""), " ", "a") "}"), "too large")
+Equal("feed: 1.5 million characters kept", AlmanacFeedChecked("{" StrReplace(Format("{:1499998}", ""), " ", "a") "}"), "")
+Equal("forecast: kept", WeatherChecked('{"current":{"temperature_2m":41.2}}'), "")
+Throws("forecast: without its current conditions refused", () => WeatherChecked('{"hourly":{}}'), "not a forecast")
+Throws("forecast: a page refused", () => WeatherChecked('<html>"current"</html>'), "not a forecast")
 
 report := "PASS " Passed " FAIL " Failures.Length "`n"
 for failure in Failures

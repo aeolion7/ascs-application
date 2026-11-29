@@ -223,17 +223,6 @@ ReplyCalendar(id, status, etag, body) {
     try ASCS_App.PostWebMessageAsString("CAL`n" id "`n" status "`n" RegExReplace(etag, "[\r\n]") "`n" body)
 }
 
-Base64Text(text) {
-    size := StrPut(text, "UTF-8") - 1
-    bytes := Buffer(size + 1)
-    StrPut(text, bytes, "UTF-8")
-    flags := 0x40000001                              ; CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF
-    DllCall("Crypt32\CryptBinaryToStringW", "Ptr", bytes, "UInt", size, "UInt", flags, "Ptr", 0, "UInt*", &chars := 0)
-    out := Buffer(chars * 2)
-    DllCall("Crypt32\CryptBinaryToStringW", "Ptr", bytes, "UInt", size, "UInt", flags, "Ptr", out, "UInt*", &chars)
-    return StrGet(out, chars, "UTF-16")
-}
-
 ; UTF-8 bytes (no terminator) as a SAFEARRAY for WinHttp's Send.
 Utf8Bytes(text) {
     size := StrPut(text, "UTF-8") - 1
@@ -266,9 +255,9 @@ ExportCalendarFile(content) {
         file.Close()
         SplitPath(path, &fileName)
         RecordActivity("system", "Calendar exported: " fileName)
-        SendToFrontend('{"type":"notice","message":' JsonQuote("Saved " fileName ".") '}')
+        SendNotice("Saved " fileName ".")
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote("The calendar wasn't exported: " err.Message) '}')
+        SendNotice("The calendar wasn't exported: " err.Message)
     }
 }
 
@@ -285,7 +274,7 @@ ImportCalendarFile() {
         SplitPath(path, &fileName)
         ASCS_App.PostWebMessageAsString("ICS`n" fileName "`n" text)
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote("That file couldn't be imported: " err.Message) '}')
+        SendNotice("That file couldn't be imported: " err.Message)
     }
 }
 

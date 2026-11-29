@@ -212,12 +212,10 @@ FileToBase64(path, maxBytes) {
     file := FileOpen(path, "r")
     read := file.RawRead(bytes, size)
     file.Close()
-    flags := 0x40000001                         ; CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF
-    DllCall("Crypt32\CryptBinaryToStringW", "Ptr", bytes, "UInt", read, "UInt", flags, "Ptr", 0, "UInt*", &chars := 0)
-    text := Buffer(chars * 2)
-    if !DllCall("Crypt32\CryptBinaryToStringW", "Ptr", bytes, "UInt", read, "UInt", flags, "Ptr", text, "UInt*", &chars)
+    text := BytesToBase64(bytes, read)
+    if (text = "")
         throw Error("The file could not be encoded.")
-    return StrGet(text, chars, "UTF-16")
+    return text
 }
 
 Base64ToBuffer(text, maxBytes) {
@@ -239,7 +237,7 @@ PlaySoundNative(id) {
         sound := IndexedSound(id)
         SoundPlay(sound["path"])
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote("Windows couldn't play that sound: " err.Message) '}')
+        SendNotice("Windows couldn't play that sound: " err.Message)
     }
 }
 
@@ -271,7 +269,7 @@ SaveLeveledSound(content) {
         SendToFrontend('{"type":"soundSaved","id":' JsonQuote(id) '}')
     } catch as err {
         WriteLog("Sounds: leveled copy not saved: " err.Message)
-        SendToFrontend('{"type":"notice","message":' JsonQuote("The leveled copy wasn't saved: " err.Message) '}')
+        SendNotice("The leveled copy wasn't saved: " err.Message)
     }
 }
 
@@ -653,11 +651,11 @@ SetStartupSound(content) {
         if (sound["ext"] != "wav")
             throw Error("Startup sounds must be WAV files.")
         ApplyStartupSound(parts[1], sound["path"])
-        SendToFrontend('{"type":"notice","message":' JsonQuote(parts[1] = "add"
+        SendNotice(parts[1] = "add"
             ? sound["name"] " joined the sign-in sounds. Give it a chance in Sounds › Startup."
-            : sound["name"] " is the shutdown sound.") '}')
+            : sound["name"] " is the shutdown sound.")
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(err.Message) '}')
+        SendNotice(err.Message)
     }
     SendStartupSounds()
 }
@@ -677,7 +675,7 @@ RemoveStartupSound(content) {
         WriteLog("Startup sounds: removed " removed["path"] ".")
         RetireReplacedCopy(removed["path"])
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(err.Message) '}')
+        SendNotice(err.Message)
     }
     SendStartupSounds()
 }
@@ -690,7 +688,7 @@ SaveStartupOdds(content) {
             sounds["signin"][index]["weight"] := weight
         WriteStartupSounds(sounds)
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(err.Message) '}')
+        SendNotice(err.Message)
     }
     SendStartupSounds()
 }
@@ -717,9 +715,9 @@ RestoreStartupSound(content) {
         WriteStartupSounds(sounds)
         for path in replaced
             RetireReplacedCopy(path)
-        SendToFrontend('{"type":"notice","message":' JsonQuote(restored = 1 ? "Back to the original." : restored " sounds are back to their originals.") '}')
+        SendNotice(restored = 1 ? "Back to the original." : restored " sounds are back to their originals.")
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(err.Message) '}')
+        SendNotice(err.Message)
     }
     SendStartupSounds()
 }
@@ -781,9 +779,9 @@ SetWindowsSound(content) {
         if (sound["ext"] != "wav")
             throw Error("Windows plays only WAV files for its sounds.")
         ApplyWindowsSound(event, sound["path"], sound["name"])
-        SendToFrontend('{"type":"notice","message":' JsonQuote(event[3] " now plays " sound["name"] ".") '}')
+        SendNotice(event[3] " now plays " sound["name"] ".")
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(err.Message) '}')
+        SendNotice(err.Message)
     }
     SendWindowsSounds()
 }
@@ -810,9 +808,9 @@ RestoreWindowsSound(content) {
         event := WindowsSoundEvent(content)
         if !RestoreWindowsSoundValue(event)
             throw Error("Nothing to restore for " event[3] ".")
-        SendToFrontend('{"type":"notice","message":' JsonQuote(event[3] " is back to its previous sound.") '}')
+        SendNotice(event[3] " is back to its previous sound.")
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(err.Message) '}')
+        SendNotice(err.Message)
     }
     SendWindowsSounds()
 }
@@ -860,7 +858,7 @@ RestoreAllSounds() {
         RecordActivity("system", "Sounds restored: " restored)
     message := !restored && !failed ? "Nothing to restore: Maestro hasn't changed any sounds."
         : restored " sound" (restored = 1 ? "" : "s") " restored" (failed ? "; " failed " couldn't be (see Logs)." : ".")
-    SendToFrontend('{"type":"notice","message":' JsonQuote(message) '}')
+    SendNotice(message)
     SendWindowsSounds()
 }
 
@@ -872,10 +870,10 @@ DeleteLeveledSound(id) {
         file := RecycleLeveledCopy(id)
         RecordActivity("system", "Leveled copy deleted: " file)
         SendSoundLibrary(true)
-        SendToFrontend('{"type":"notice","message":' JsonQuote("Moved " file " to the Recycle Bin.") '}')
+        SendNotice("Moved " file " to the Recycle Bin.")
     } catch as err {
         WriteLog("Sounds: leveled copy not deleted: " err.Message)
-        SendToFrontend('{"type":"notice","message":' JsonQuote("Not deleted: " err.Message) '}')
+        SendNotice("Not deleted: " err.Message)
     }
 }
 
@@ -1000,9 +998,9 @@ RestoreAscsSound(kind) {
             throw Error("Malformed request.")
         if !RestoreAscsSoundValue(kind)
             throw Error("Nothing to restore.")
-        SendToFrontend('{"type":"notice","message":' JsonQuote(AscsSoundLabels()[kind] " sound restored.") '}')
+        SendNotice(AscsSoundLabels()[kind] " sound restored.")
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(err.Message) '}')
+        SendNotice(err.Message)
     }
     SendWindowsSounds()
 }
@@ -1036,9 +1034,9 @@ SetAscsSound(content) {
         if (sound["ext"] != "wav")
             throw Error("Maestro's own sounds must be WAV files.")
         ApplyAscsSound(parts[1], sound["path"])
-        SendToFrontend('{"type":"notice","message":' JsonQuote(AscsSoundLabels()[parts[1]] " sound: " sound["name"] ".") '}')
+        SendNotice(AscsSoundLabels()[parts[1]] " sound: " sound["name"] ".")
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(err.Message) '}')
+        SendNotice(err.Message)
     }
     SendWindowsSounds()
 }
@@ -1078,7 +1076,7 @@ SetCustomSounds(content) {
         IniWrite(path, ASCS_SettingsFile, "Sounds", "CustomFolder")
         SendSoundLibrary(true)
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(err.Message) '}')
+        SendNotice(err.Message)
     }
 }
 
@@ -1092,7 +1090,7 @@ SetSoundLibrary(content) {
         IniWrite(path, ASCS_SettingsFile, "Sounds", "Library")
         SendSoundLibrary(true)
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(err.Message) '}')
+        SendNotice(err.Message)
     }
 }
 

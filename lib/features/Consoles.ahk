@@ -241,12 +241,7 @@ FileBase64(path, maxBytes) {
         if (FileGetSize(path) > maxBytes)
             return ""
         bytes := FileRead(path, "RAW")
-        flags := 0x40000001                 ; CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF
-        DllCall("Crypt32\CryptBinaryToStringW", "Ptr", bytes, "UInt", bytes.Size, "UInt", flags, "Ptr", 0, "UInt*", &chars := 0)
-        text := Buffer(chars * 2)
-        if !DllCall("Crypt32\CryptBinaryToStringW", "Ptr", bytes, "UInt", bytes.Size, "UInt", flags, "Ptr", text, "UInt*", &chars)
-            return ""
-        return StrGet(text, chars, "UTF-16")
+        return BytesToBase64(bytes, bytes.Size)
     }
     return ""
 }

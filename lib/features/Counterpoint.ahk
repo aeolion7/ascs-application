@@ -3,92 +3,26 @@
 ; ==========================================
 ; Exercises from the Conservatory's Counterpoint tab, one file each in
 ; data\counterpoint, named by the page's id for it, each checked by
-; ValidateExerciseText as it's read and saved and written to a temporary file
-; that's moved into place. An export is MusicXML the page made, checked by
-; ValidateMusicXml and written into data\exports under a name made from the
-; exercise's title by ExportFileName; the page never names a path. Show in
-; folder opens Explorer on the last one written.
-
-; At most 100 exercises, each file at most 64 KB.
-ExercisesMax() => 100
+; ValidateExerciseText as it's read and saved; SavedItems.ahk does the rest.
+; At most 100 exercises, each file at most 64 KB. An export is MusicXML the
+; page made, checked by ValidateMusicXml and written into data\exports under a
+; name made from the exercise's title by ExportFileName; the page never names a
+; path. Show in folder opens Explorer on the last one written.
 
 global ASCS_LastExport := ""
 
-SendExercises() {
+ExercisesKind() {
     global ASCS_ExercisesDir
-
-    json := ""
-    count := 0
-    if DirExist(ASCS_ExercisesDir) {
-        Loop Files ASCS_ExercisesDir "\*.exercise" {
-            if (count >= ExercisesMax())
-                break
-            try {
-                id := ValidateExerciseId(SubStr(A_LoopFileName, 1, -9))
-                if (A_LoopFileSize > 65536)
-                    throw Error("It's too large.")
-                text := ValidateExerciseText(FileRead(A_LoopFileFullPath, "UTF-8"))
-                json .= (count ? "," : "") '{"id":' JsonQuote(id) ',"text":' JsonQuote(text) '}'
-                count++
-            } catch as err {
-                WriteLog("Skipped exercise " A_LoopFileName ": " err.Message)
-            }
-        }
-    }
-    SendToFrontend('{"type":"exercises","items":[' json ']}')
+    return Map("dir", ASCS_ExercisesDir, "ext", "exercise", "maxBytes", 65536, "a", "An exercise", "shown", "exercises",
+        "scope", "counterpoint", "id", ValidateExerciseId, "text", ValidateExerciseText)
 }
 
-CountExercises() {
-    global ASCS_ExercisesDir
-
-    count := 0
-    if DirExist(ASCS_ExercisesDir) {
-        Loop Files ASCS_ExercisesDir "\*.exercise"
-            count++
-    }
-    return count
-}
+SendExercises() => SendSavedItems(ExercisesKind())
 
 ; The page sends the exercise's id on the first line, then the exercise.
-SaveExercise(content) {
-    global ASCS_ExercisesDir
+SaveExercise(content) => SaveSavedItem(ExercisesKind(), content)
 
-    try {
-        at := InStr(content, "`n")
-        if !at
-            throw Error("An exercise is malformed.")
-        id := ValidateExerciseId(RTrim(SubStr(content, 1, at - 1), "`r"))
-        text := ValidateExerciseText(SubStr(content, at + 1))
-        path := ASCS_ExercisesDir "\" id ".exercise"
-        if (!FileExist(path) && CountExercises() >= ExercisesMax())
-            throw Error("Maestro keeps up to " ExercisesMax() " exercises. Delete one to save another.")
-        DirCreate(ASCS_ExercisesDir)
-        tempPath := path ".tmp"
-        if FileExist(tempPath)
-            FileDelete(tempPath)
-        FileAppend(text, tempPath, "UTF-8-RAW")
-        FileMove(tempPath, path, 1)
-        SendToFrontend('{"type":"exerciseSaved","id":' JsonQuote(id) '}')
-    } catch as err {
-        WriteLog("Exercise save failed: " err.Message)
-        SendToFrontend('{"type":"error","scope":"counterpoint","message":' JsonQuote(err.Message) '}')
-    }
-}
-
-DeleteExercise(content) {
-    global ASCS_ExercisesDir
-
-    try {
-        id := ValidateExerciseId(content)
-        path := ASCS_ExercisesDir "\" id ".exercise"
-        if FileExist(path)
-            FileDelete(path)
-        SendToFrontend('{"type":"exerciseDeleted","id":' JsonQuote(id) '}')
-    } catch as err {
-        WriteLog("Exercise delete failed: " err.Message)
-        SendToFrontend('{"type":"error","scope":"counterpoint","message":' JsonQuote(err.Message) '}')
-    }
-}
+DeleteExercise(content) => DeleteSavedItem(ExercisesKind(), content)
 
 ; The page sends the exercise's title on the first line, then its MusicXML.
 ; A name already taken gets " (2)" and so on; nothing is written over.

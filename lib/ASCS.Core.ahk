@@ -787,6 +787,16 @@ AlmanacFeedUrl(kind, year, month, day) {
     throw Error("Unknown almanac feed.")
 }
 
+; A feed's reply, before it's kept (2.14.2: HttpGetAsync's check for it). A
+; cheap shape check; the page parses it strictly (JSON.parse) and a full parse
+; here would stall hotkeys on a 200 KB feed.
+AlmanacFeedChecked(text) {
+    if (StrLen(text) > 1500000)
+        throw Error("response too large")
+    if !RegExMatch(text, "^\s*\{[\s\S]*\}\s*$")
+        throw Error("response is not a JSON object")
+}
+
 BuildSearchUrl(template, query) {
     return StrReplace(template, "%s", UriEncode(query))
 }
@@ -2734,6 +2744,28 @@ WorkspaceFillsMonitor(x, y, width, height) {
     return Abs(x) <= 0.005 && Abs(y) <= 0.005 && Abs(width - 1) <= 0.005 && Abs(height - 1) <= 0.005
 }
 
+; A window's visible frame, without Windows' invisible borders, as fractions of
+; its monitor's work area: what a restore places (1.9.0; before, restores landed
+; a border's width off and a little larger). Takes the placement context that
+; GetWindowPlacementContext reads; saved arrangements and launch rules share it
+; (2.14.2). "fills" is WorkspaceFillsMonitor's answer for it.
+VisibleFrameFractions(context) {
+    x := context["x"] + context["leftInset"], y := context["y"] + context["topInset"]
+    width := context["width"] - context["leftInset"] - context["rightInset"]
+    height := context["height"] - context["topInset"] - context["bottomInset"]
+    workWidth := Max(1, context["workRight"] - context["workLeft"])
+    workHeight := Max(1, context["workBottom"] - context["workTop"])
+    place := Map(
+        "monitor", context["monitor"],
+        "x", (x - context["workLeft"]) / workWidth,
+        "y", (y - context["workTop"]) / workHeight,
+        "width", width / workWidth,
+        "height", height / workHeight
+    )
+    place["fills"] := WorkspaceFillsMonitor(place["x"], place["y"], place["width"], place["height"])
+    return place
+}
+
 ; A launch rule's app (1.10.0): a full path to an .exe on a drive, without
 ; characters Windows forbids in paths, up to 260 characters. Returned trimmed.
 ValidateRulePath(path) {
@@ -3261,6 +3293,13 @@ WeatherUrl(latitude, longitude) {
         . "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=3"
 }
 
+; The forecast's reply, before it's kept (2.14.2: HttpGetAsync's check for it).
+; A shape check only; the page parses it strictly.
+WeatherChecked(text) {
+    if !RegExMatch(text, '^\s*\{[\s\S]*"current"[\s\S]*\}\s*$')
+        throw Error("response is not a forecast")
+}
+
 ; The adapters that carry traffic: hardware interfaces that are up, not their
 ; filter layers, the loopback, or a VPN riding on one of them. Bytes in and out
 ; since Windows started, and the name of the busiest.
@@ -3772,3 +3811,26 @@ AppVolumeLabel(name, displayName := "") {
 ; How long to wait after a step before the next: a wait step's own time,
 ; otherwise a moment, so a window that just opened or moved can settle.
 RoutineStepDelay(step) => step["kind"] = "wait" ? Integer(step["arg"]) * 1000 : 250
+
+; ---- Base64 (2.14.2): one encoder for the calendar's sign-in, covers, console
+; pictures and sounds. Standard base64 on one line; "" for no bytes (which
+; Windows refuses) or when Windows can't encode them.
+BytesToBase64(bytes, size) {
+    if (size <= 0)
+        return ""
+    flags := 0x40000001                              ; CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF
+    if !DllCall("Crypt32\CryptBinaryToStringW", "Ptr", bytes, "UInt", size, "UInt", flags, "Ptr", 0, "UInt*", &chars := 0)
+        return ""
+    text := Buffer(chars * 2)
+    if !DllCall("Crypt32\CryptBinaryToStringW", "Ptr", bytes, "UInt", size, "UInt", flags, "Ptr", text, "UInt*", &chars)
+        return ""
+    return StrGet(text, chars, "UTF-16")
+}
+
+; Text as UTF-8, in base64: the calendar's Basic sign-in.
+Base64Text(text) {
+    size := StrPut(text, "UTF-8") - 1
+    bytes := Buffer(size + 1)
+    StrPut(text, bytes, "UTF-8")
+    return BytesToBase64(bytes, size)
+}

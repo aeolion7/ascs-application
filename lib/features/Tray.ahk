@@ -48,6 +48,6 @@ FlushNotesThen(action) {
 ; stale message later.
 NotifyFrontend(message) {
     if IsDashboardWindowVisible()
-        SendToFrontend('{"type":"notice","message":' JsonQuote(message) '}')
+        SendNotice(message)
 }
 

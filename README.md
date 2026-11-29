@@ -214,7 +214,7 @@ When C, D, F or P has no Super assignment, Super + that letter passes the Window
 
 ## 7. Frontend and Backend Communication
 
-The contract is defined by `ASCS.ahk` (`HandleWebMessage`) and `frontend\app.js`; change both together. The smoke test checks that every message the page sends is one `ASCS.ahk` accepts.
+The contract is defined by `ASCS.ahk` (`HandleWebMessage`, with the messages whose whole check is one rule in its table, `WebMessageTable`) and `frontend\app.js`; change both together. The smoke test checks that every message the page sends is one `ASCS.ahk` accepts.
 
 ### Frontend to AutoHotkey
 
@@ -354,7 +354,7 @@ pwsh -File C:\Maestro\tests\run-tests.ps1
 
 `maestro check` runs it with the parse check and hidden-character scan. The suites:
 
-- **core:** `tests\core.tests.ahk` covers `lib\ASCS.Core.ahk`: every validator and parser, with hostile input.
+- **core:** `tests\core.tests.ahk` covers `lib\ASCS.Core.ahk`: every validator and parser, with hostile input; and the helper that saves songs, exercises and rhythms, on a folder of its own.
 - **timers** and **startup:** no timer is set both repeating and once; the startup scripts behave.
 - **webview:** each window keeps host objects and DevTools off, drops WebViewToo's folder mapping and takes navigation and messages only from Maestro's page, and each page keeps its Content Security Policy.
 - **frontend:** `tests\frontend.tests.html`, in headless Edge, covers every pure frontend module, with hostile input.

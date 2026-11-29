@@ -1,6 +1,7 @@
 <#
     Runs Maestro's automated checks:
-      * core     tests\core.tests.ahk — lib\ASCS.Core.ahk (validators, workspace matching, search, activity)
+      * core     tests\core.tests.ahk — lib\ASCS.Core.ahk (validators, workspace matching, search, activity),
+                 and (2.14.2) lib\features\SavedItems.ahk on a folder of its own in %TEMP%
       * timers   no timer is set both repeating and one-shot
       * startup  hotkeys wait for the window, the start notices, the daily backup waits for start-up,
                  and no script keeps a key history
@@ -52,19 +53,102 @@ if (-not (Show-Result "core" $text)) { $failed = $true }
 
 # --- A timer is either repeating or one-shot. SetTimer with a negative period
 # replaces a repeating timer of the same function, which silently stopped System's
-# readings for every release up to 2.0.0.
-$uses = @{}
-$sources = @(Join-Path $root "ASCS.ahk") + @(Get-ChildItem (Join-Path $root "lib\features") -Filter *.ahk | ForEach-Object FullName)
-foreach ($source in $sources) {
-    foreach ($match in [regex]::Matches((Get-Content $source -Raw -Encoding utf8), 'SetTimer\((\w+),\s*(-?)(\w+)\)')) {
-        if ($match.Groups[3].Value -eq "0") { continue }
-        $name = $match.Groups[1].Value
-        if (-not $uses.ContainsKey($name)) { $uses[$name] = [Collections.Generic.HashSet[string]]::new() }
-        [void]$uses[$name].Add($(if ($match.Groups[2].Value) { "once" } else { "repeat" }))
+# readings for every release up to 2.0.0. Each call is read whole, past strings and
+# nested parentheses (2.14.2: a period such as `delay ? -delay : 0` went unread, so
+# its timer went unchecked). A period of 0 stops a timer, one with a leading minus
+# runs it once and any other repeats; each branch of `a ? b : c` counts. A bound or
+# arrow function is a new timer at each call, so only named functions are compared,
+# and a callback or period the check can't read fails rather than being skipped.
+
+# The parts of some AutoHotkey code split at a character outside strings and brackets.
+function Split-AhkCode([string]$Code, [char]$At) {
+    $depth = 0; $quote = ''; $from = 0
+    for ($i = 0; $i -lt $Code.Length; $i++) {
+        $c = $Code[$i]
+        if ($quote) { if ($c -eq '`') { $i++ } elseif ($c -eq $quote) { $quote = '' } }
+        elseif ($c -eq '"' -or $c -eq "'") { $quote = [string]$c }
+        elseif ('([{'.Contains($c)) { $depth++ }
+        elseif (')]}'.Contains($c)) { $depth-- }
+        elseif ($c -eq $At -and $depth -eq 0) { $Code.Substring($from, $i - $from).Trim(); $from = $i + 1 }
+    }
+    $Code.Substring($from).Trim()
+}
+
+# Each SetTimer call's arguments, one array per call.
+function Get-SetTimerArguments([string]$Code) {
+    foreach ($call in [regex]::Matches($Code, '(?<![\w.])SetTimer\(')) {
+        $from = $call.Index + $call.Length; $depth = 1; $quote = ''
+        for ($i = $from; $i -lt $Code.Length; $i++) {
+            $c = $Code[$i]
+            if ($quote) { if ($c -eq '`') { $i++ } elseif ($c -eq $quote) { $quote = '' } }
+            elseif ($c -eq '"' -or $c -eq "'") { $quote = [string]$c }
+            elseif ($c -eq '(') { $depth++ }
+            elseif ($c -eq ')') { $depth--; if (-not $depth) { break } }
+        }
+        , @(Split-AhkCode $Code.Substring($from, $i - $from) ',')
     }
 }
-$mixed = @($uses.Keys | Where-Object { $uses[$_].Count -gt 1 } | Sort-Object)
-$report = @("PASS $($uses.Count - $mixed.Count) FAIL $($mixed.Count)") + @($mixed | ForEach-Object { "FAIL: $_ is set both repeating and one-shot" })
+
+# What a period does, per branch: off, once or repeat, or "" for one that can't be read.
+function Get-TimerKinds([string]$Period) {
+    $branches = @(Split-AhkCode $Period '?')
+    $values = if ($branches.Count -eq 1) { @($Period) } elseif ($branches.Count -eq 2) { @(Split-AhkCode $branches[1] ':') } else { @() }
+    if (-not $values.Count -or ($branches.Count -eq 2 -and $values.Count -ne 2)) { return "" }
+    foreach ($value in $values) {
+        if ($value -eq "0") { "off" }
+        elseif ($value -match '^-') { "once" }
+        elseif ($value -match '^(\d+|[A-Za-z_]\w*(\(.*\))?)$') { "repeat" }
+        else { "" }
+    }
+}
+
+# Which named timers some AutoHotkey code sets, and how; and the calls it can't read.
+function Measure-TimerUses([string[]]$Codes) {
+    $uses = @{}; $unread = [Collections.Generic.List[string]]::new()
+    foreach ($code in $Codes) {
+        foreach ($arguments in Get-SetTimerArguments $code) {
+            $callback = $arguments[0]
+            $branches = @(Split-AhkCode $callback '?')
+            $picked = if ($branches.Count -eq 2) { @(Split-AhkCode $branches[1] ':') } else { @() }
+            if ($callback -match '^\w+$') { $names = @($callback) }
+            elseif ($picked.Count -eq 2 -and @($picked -match '^\w+$').Count -eq 2) { $names = $picked }
+            elseif ($callback -match '\.Bind\(|=>') { continue }
+            else { $names = @() }
+            # With no period given, a new timer repeats every 250 ms.
+            $kinds = if ($arguments.Count -ge 2) { @(Get-TimerKinds $arguments[1]) } else { @("repeat") }
+            if (-not $names.Count -or $kinds -contains "") { $unread.Add("SetTimer($($arguments -join ', '))"); continue }
+            foreach ($name in $names) {
+                foreach ($kind in $kinds | Where-Object { $_ -ne "off" }) {
+                    if (-not $uses.ContainsKey($name)) { $uses[$name] = [Collections.Generic.HashSet[string]]::new() }
+                    [void]$uses[$name].Add($kind)
+                }
+            }
+        }
+    }
+    [pscustomobject]@{ Uses = $uses; Mixed = @($uses.Keys | Where-Object { $uses[$_].Count -gt 1 } | Sort-Object); Unread = $unread.ToArray() }
+}
+
+$sources = @(Join-Path $root "ASCS.ahk") + @(Get-ChildItem (Join-Path $root "lib\features") -Filter *.ahk | ForEach-Object FullName)
+$timers = Measure-TimerUses @($sources | ForEach-Object { Get-Content $_ -Raw -Encoding utf8 })
+# The check tries itself on a sample: two timers set both ways behind expressions, a
+# callback that picks one of two names, a string holding a comma and a parenthesis,
+# and one period it can't read.
+$sample = Measure-TimerUses @(@'
+SetTimer(Tick, 1000)
+SetTimer(Tick, wait ? -wait : 0)
+SetTimer(Beat, -Max(1, seconds * 1000))
+SetTimer(Beat, 500)
+SetTimer(Calm, on ? 60000 : 0)
+SetTimer(ready ? Left : Right, -1)
+SetTimer(Show.Bind("a, b (c"), -1)
+SetTimer(() => MsgBox("x: y ? z"), -1)
+SetTimer(Odd, delay ?? 5)
+'@)
+$sampleRead = ($sample.Mixed -join ",") -eq "Beat,Tick" -and $sample.Uses.Count -eq 5 -and $sample.Unread.Count -eq 1
+$report = @("PASS $($timers.Uses.Count - $timers.Mixed.Count) FAIL $($timers.Mixed.Count + $timers.Unread.Count + [int](-not $sampleRead))") +
+    @($timers.Mixed | ForEach-Object { "FAIL: $_ is set both repeating and one-shot" }) +
+    @($timers.Unread | ForEach-Object { "FAIL: can't tell what this timer runs or how often: $_" }) +
+    @(if (-not $sampleRead) { "FAIL: the check misread its own sample" })
 if (-not (Show-Result "timers" ($report -join "`n"))) { $failed = $true }
 
 # --- Hotkeys wait for the window. A hotkey can run while the start-up code is
@@ -110,6 +194,19 @@ function Get-Between([string]$text, [string]$from, [string]$to) {
     if ($end -lt 0) { return "" }
     return $text.Substring($start, $end - $start)
 }
+# The messages ASCS.ahk accepts (2.14.2): the cases of HandleWebMessage's switch
+# and the rows of WebMessageTable.
+function Get-MessageNames([string]$text) {
+    $dispatch = [regex]::Match($text, '(?ms)^HandleWebMessage\(.*?^}')
+    $table = [regex]::Match($text, '(?ms)^WebMessageTable\(.*?^}')
+    if (-not $dispatch.Success -or -not $table.Success) { throw "The message dispatch wasn't found in ASCS.ahk." }
+    [pscustomobject]@{
+        Cases = @([regex]::Matches($dispatch.Value, '(?m)^\s*case (.+):\s*$') | ForEach-Object {
+            [regex]::Matches($_.Groups[1].Value, '"([A-Za-z]+)"') | ForEach-Object { $_.Groups[1].Value }
+        })
+        Rows = @([regex]::Matches($table.Value, '(?m)^\s*table\["([A-Za-z]+)"\] := \[') | ForEach-Object { $_.Groups[1].Value })
+    }
+}
 $notesWindow = Get-Content (Join-Path $root "lib\features\GameNotesWindow.ahk") -Raw -Encoding utf8
 $toolkit = Get-Content (Join-Path $root "webview\WebViewToo.ahk") -Raw -Encoding utf8
 $appScripts = @(Get-ChildItem -LiteralPath $root -Filter *.ahk -File) + @(Get-ChildItem -LiteralPath (Join-Path $root "lib") -Filter *.ahk -File -Recurse) |
@@ -133,6 +230,16 @@ $checks["no script hands the page a host object"] = -not ($appScripts | Where-Ob
 $checks["navigation away from Maestro's page is canceled"] = $main -match '(?s)HandleNavigationStarting\(sender, args\) \{\s*global [^\n]*\s*uri := args\.Uri\s*if !IsTrustedWebViewUrl\(uri\) \{\s*args\.Cancel := true'
 $handler = Get-Between $main "HandleWebMessage(sender, args) {" "TryGetWebMessageAsString"
 $checks["the main window checks a message's origin before reading it"] = $handler -match 'if !IsTrustedWebViewUrl\(args\.Source\) \{\s*WriteLog\([^)]*\)\s*return'
+# 2.14.2: most messages are rows of WebMessageTable, looked up only once the
+# origin and the type's length are checked; a name is one row or one case.
+$dispatch = Get-Between $main "HandleWebMessage(sender, args) {" "`n}"
+$origin = $dispatch.IndexOf("IsTrustedWebViewUrl(args.Source)", [StringComparison]::Ordinal)
+$typeLength = $dispatch.IndexOf("StrLen(messageType) > 32", [StringComparison]::Ordinal)
+$lookup = $dispatch.IndexOf("messages.Has(messageType)", [StringComparison]::Ordinal)
+$checks["the main window looks a message up in its table only after its origin and type's length"] = $origin -ge 0 -and $typeLength -gt $origin -and $lookup -gt $typeLength
+$messages = Get-MessageNames $main
+$checks["each message is one row of the table or one case of the switch"] = $messages.Rows.Count -ge 50 -and $messages.Cases.Count -ge 10 -and
+    @(@($messages.Cases) + @($messages.Rows) | Group-Object -CaseSensitive | Where-Object Count -gt 1).Count -eq 0
 $handler = Get-Between $notesWindow "HandleNotesWindowMessage(sender, args) {" "TryGetWebMessageAsString"
 $checks["the game notes window checks a message's origin before reading it"] = $handler -match 'if !RegExMatch\(args\.Source, "i\)\^https://ascs\\\.localhost\(\?::443\)\?/notes-window\\\.html\(\?:\[\?#\]\|\$\)"\) \{\s*WriteLog\([^)]*\)\s*return'
 foreach ($page in "index.html", "notes-window.html") {
@@ -179,11 +286,8 @@ $frontend = "file:///" + ($root.Replace('\', '/')) + "/frontend/"
 $page = Get-Content (Join-Path $root "frontend\index.html") -Raw -Encoding utf8
 $page = $page.Replace("<head>", "<head>`n<base href=`"$frontend`">")
 $page = [regex]::Replace($page, '\s*<meta http-equiv="Content-Security-Policy"[^>]*>', '')
-$dispatch = [regex]::Match((Get-Content (Join-Path $root "ASCS.ahk") -Raw -Encoding utf8), '(?ms)^HandleWebMessage\(.*?^}')
-if (-not $dispatch.Success) { throw "The message dispatch wasn't found in ASCS.ahk." }
-$allowed = [regex]::Matches($dispatch.Value, '(?m)^\s*case (.+):\s*$') | ForEach-Object {
-    [regex]::Matches($_.Groups[1].Value, '"([A-Za-z]+)"') | ForEach-Object { $_.Groups[1].Value }
-}
+$messages = Get-MessageNames (Get-Content (Join-Path $root "ASCS.ahk") -Raw -Encoding utf8)
+$allowed = @($messages.Cases) + @($messages.Rows)
 $allowlist = Join-Path $work "smoke-allowlist.js"
 # What ASCS accepts as a quick action, so the test can hold every item the picker offers to it.
 $quickPattern = [regex]::Match((Get-Content "$root\lib\ASCS.Core.ahk" -Raw), '(?s)ValidateQuickActionId\(id\).*?RegExMatch\(id, "([^"]+)"\)').Groups[1].Value

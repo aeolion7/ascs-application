@@ -55,11 +55,10 @@ SetWeather(content) {
 ; meanwhile, so the module isn't left empty).
 HandleGetWeather() {
     global ASCS_WeatherEnabled
-    global ASCS_WeatherRequest
+    global ASCS_HttpRequests
     global ASCS_WeatherRetryAt
     global ASCS_AlmanacLatitude
     global ASCS_AlmanacLongitude
-    global ASCS_Version
 
     if !ASCS_WeatherEnabled {
         SendWeatherSettings()
@@ -73,59 +72,29 @@ HandleGetWeather() {
                 return
         }
     }
-    if (IsObject(ASCS_WeatherRequest) || A_TickCount < ASCS_WeatherRetryAt)
+    if (ASCS_HttpRequests.Has("weather") || A_TickCount < ASCS_WeatherRetryAt)
         return
-    try {
-        request := ComObject("WinHttp.WinHttpRequest.5.1")
-        request.Option[6] := false          ; WinHttpRequestOption_EnableRedirects
-        request.SetTimeouts(5000, 5000, 10000, 15000)
-        request.Open("GET", WeatherUrl(ASCS_AlmanacLatitude, ASCS_AlmanacLongitude), true)
-        request.SetRequestHeader("User-Agent", "Maestro/" ASCS_Version " (Aeolionware)")
-        request.SetRequestHeader("Accept", "application/json")
-        request.Send()
-        ASCS_WeatherRequest := Map("request", request, "started", A_TickCount)
-        SetTimer(PollWeatherRequest, 250)
-    } catch as err {
+    ; Through HttpGetAsync (Games.ahk; 2.14.2: before, a copy of it here).
+    try url := WeatherUrl(ASCS_AlmanacLatitude, ASCS_AlmanacLongitude)
+    catch as err {
         WeatherFailed(err.Message)
+        return
     }
+    HttpGetAsync("weather", url, WeatherDone, 200000, false,
+        Map("type", "application/json", "check", WeatherChecked, "detail", true))
 }
 
-PollWeatherRequest() {
-    global ASCS_WeatherRequest
-    entry := ASCS_WeatherRequest
-    if !IsObject(entry) {
-        SetTimer(PollWeatherRequest, 0)
+; The forecast, cached, then sent.
+WeatherDone(ok, result) {
+    if !ok {
+        WeatherFailed(result)
         return
     }
-    try {
-        request := entry["request"]
-        if !request.WaitForResponse(0) {
-            if (A_TickCount - entry["started"] > 30000) {
-                try request.Abort()
-                throw Error("timed out")
-            }
-            return
-        }
-        ASCS_WeatherRequest := 0
-        SetTimer(PollWeatherRequest, 0)
-        if (request.Status != 200)
-            throw Error("HTTP " request.Status)
-        if !InStr(request.GetResponseHeader("Content-Type"), "application/json")
-            throw Error("unexpected content type")
-        text := HttpResponseText(request, 200000)
-        ; A shape check only; the page parses it strictly.
-        if !RegExMatch(text, '^\s*\{[\s\S]*"current"[\s\S]*\}\s*$')
-            throw Error("response is not a forecast")
-        path := WeatherCachePath()
-        try FileDelete(path ".tmp")
-        FileAppend(text, path ".tmp", "UTF-8-RAW")
-        FileMove(path ".tmp", path, 1)
-        SendWeather(text)
-    } catch as err {
-        ASCS_WeatherRequest := 0
-        SetTimer(PollWeatherRequest, 0)
-        WeatherFailed(err.Message)
-    }
+    path := WeatherCachePath()
+    try FileDelete(path ".tmp")
+    FileAppend(result, path ".tmp", "UTF-8-RAW")
+    FileMove(path ".tmp", path, 1)
+    SendWeather(result)
 }
 
 WeatherFailed(message) {

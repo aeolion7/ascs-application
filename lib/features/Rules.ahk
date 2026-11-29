@@ -100,26 +100,19 @@ RememberWindowRule(content) {
         if (WinGetMinMax(windowTitle) = -1)
             throw Error("It's minimized: restore it where you want it first.")
         path := ValidateRulePath(WinGetProcessPath(windowTitle))
-        WinGetPos(&x, &y, &width, &height, windowTitle)
-        context := GetWindowPlacementContext(hwnd)
-        x += context["leftInset"], y += context["topInset"]
-        width -= context["leftInset"] + context["rightInset"]
-        height -= context["topInset"] + context["bottomInset"]
-        workWidth := Max(1, context["workRight"] - context["workLeft"])
-        workHeight := Max(1, context["workBottom"] - context["workTop"])
+        place := VisibleFrameFractions(GetWindowPlacementContext(hwnd))
         pinned := DesktopsAvailable() && WindowPinned(hwnd)
         desktop := DesktopsAvailable() ? (pinned ? -1 : WindowDesktop(hwnd)) : -2
         StoreLaunchRule(Map(
             "path", path,
             "process", RegExReplace(path, ".*\\"),
             "enabled", true,
-            "monitor", context["monitor"],
-            "x", Round((x - context["workLeft"]) / workWidth, 4),
-            "y", Round((y - context["workTop"]) / workHeight, 4),
-            "width", Round(width / workWidth, 4),
-            "height", Round(height / workHeight, 4),
-            "maximized", WinGetMinMax(windowTitle) = 1
-                || WorkspaceFillsMonitor((x - context["workLeft"]) / workWidth, (y - context["workTop"]) / workHeight, width / workWidth, height / workHeight),
+            "monitor", place["monitor"],
+            "x", Round(place["x"], 4),
+            "y", Round(place["y"], 4),
+            "width", Round(place["width"], 4),
+            "height", Round(place["height"], 4),
+            "maximized", WinGetMinMax(windowTitle) = 1 || place["fills"],
             "desktop", desktop,
             "desktopName", desktop >= 0 ? DesktopName(desktop) : "",
             "pinned", pinned

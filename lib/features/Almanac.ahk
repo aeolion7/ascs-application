@@ -125,93 +125,45 @@ ClearAlmanacCache(keepDate := "") {
     }
 }
 
-AlmanacUserAgent() {
-    global ASCS_Version
-    ; Names the client, as Wikimedia's API policy asks, without the owner's
-    ; email address: the owner's choice in 2.0.0 (one request a day per feed).
-    return "Maestro/" ASCS_Version " (Aeolionware)"
-}
-
+; Each feed through HttpGetAsync (Games.ahk; 2.14.2: before, a copy of it
+; here). Its reply is decoded as UTF-8 from its raw bytes, as WinHttp's
+; ResponseText can't decode Wikipedia's Content-Type (it carries a profile
+; parameter after the charset), and the byte count is capped before decoding.
 FetchAlmanacFeeds() {
     global ASCS_AlmanacWikipedia
-    global ASCS_AlmanacRequests
     global ASCS_AlmanacRetryAt
     global ASCS_AlmanacDir
+    global ASCS_HttpRequests
 
     if (!ASCS_AlmanacWikipedia || A_TickCount < ASCS_AlmanacRetryAt)
         return
     today := FormatTime(, "yyyy-MM-dd")
     DirCreate(ASCS_AlmanacDir)
     for kind in ["featured", "holidays"] {
-        if (FileExist(AlmanacCachePath(kind, today)) || ASCS_AlmanacRequests.Has(kind))
+        if (FileExist(AlmanacCachePath(kind, today)) || ASCS_HttpRequests.Has("almanac-" kind))
             continue
-        try {
-            request := ComObject("WinHttp.WinHttpRequest.5.1")
-            request.Option[6] := false          ; WinHttpRequestOption_EnableRedirects
-            request.SetTimeouts(5000, 5000, 10000, 15000)
-            request.Open("GET", AlmanacFeedUrl(kind, A_YYYY, A_MM, A_DD), true)
-            request.SetRequestHeader("User-Agent", AlmanacUserAgent())
-            request.SetRequestHeader("Accept", "application/json")
-            request.Send()
-            ASCS_AlmanacRequests[kind] := Map("request", request, "date", today, "started", A_TickCount)
-        } catch as err {
+        try url := AlmanacFeedUrl(kind, A_YYYY, A_MM, A_DD)
+        catch as err {
             AlmanacFetchFailed(kind, err.Message)
+            continue
         }
+        HttpGetAsync("almanac-" kind, url, AlmanacFeedDone.Bind(kind, today), 3000000, false,
+            Map("type", "application/json", "check", AlmanacFeedChecked, "detail", true))
     }
-    if ASCS_AlmanacRequests.Count
-        SetTimer(PollAlmanacRequests, 250)
 }
 
-PollAlmanacRequests() {
-    global ASCS_AlmanacRequests
-
-    for kind in ["featured", "holidays"] {
-        if !ASCS_AlmanacRequests.Has(kind)
-            continue
-        entry := ASCS_AlmanacRequests[kind]
-        try {
-            if !entry["request"].WaitForResponse(0) {
-                if (A_TickCount - entry["started"] > 30000) {
-                    try entry["request"].Abort()
-                    throw Error("timed out")
-                }
-                continue
-            }
-            ASCS_AlmanacRequests.Delete(kind)
-            request := entry["request"]
-            if (request.Status != 200)
-                throw Error("HTTP " request.Status)
-            if !InStr(request.GetResponseHeader("Content-Type"), "application/json")
-                throw Error("unexpected content type")
-            text := AlmanacResponseText(request)
-            ; A cheap shape check; the page parses it strictly (JSON.parse) and
-            ; a full parse here would stall hotkeys on a 200 KB feed.
-            if !RegExMatch(text, "^\s*\{[\s\S]*\}\s*$")
-                throw Error("response is not a JSON object")
-            path := AlmanacCachePath(kind, entry["date"])
-            try FileDelete(path ".tmp")
-            FileAppend(text, path ".tmp", "UTF-8-RAW")
-            FileMove(path ".tmp", path, 1)
-            ClearAlmanacCache(entry["date"])
-            SendAlmanacFeed(kind, text)
-        } catch as err {
-            if ASCS_AlmanacRequests.Has(kind)
-                ASCS_AlmanacRequests.Delete(kind)
-            AlmanacFetchFailed(kind, err.Message)
-        }
+; A feed, cached for the day it was asked on (older days' go), then sent.
+AlmanacFeedDone(kind, date, ok, result) {
+    if !ok {
+        AlmanacFetchFailed(kind, result)
+        return
     }
-    if !ASCS_AlmanacRequests.Count
-        SetTimer(PollAlmanacRequests, 0)
-}
-
-; Decodes the body as UTF-8 from its raw bytes. WinHttp's ResponseText
-; can't decode Wikipedia's Content-Type (it carries a profile parameter
-; after the charset), and the byte count is capped before any decoding.
-AlmanacResponseText(request) {
-    text := HttpResponseText(request, 3000000)
-    if (StrLen(text) > 1500000)
-        throw Error("response too large")
-    return text
+    path := AlmanacCachePath(kind, date)
+    try FileDelete(path ".tmp")
+    FileAppend(result, path ".tmp", "UTF-8-RAW")
+    FileMove(path ".tmp", path, 1)
+    ClearAlmanacCache(date)
+    SendAlmanacFeed(kind, result)
 }
 
 AlmanacFetchFailed(kind, message) {

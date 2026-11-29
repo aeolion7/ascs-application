@@ -407,7 +407,7 @@ LaunchGame(id) {
     } catch as err {
         WriteLog("Game launch failed: " err.Message)
         RecordActivity("error", "Game: " err.Message)
-        SendToFrontend('{"type":"notice","message":' JsonQuote(err.Message) '}')
+        SendNotice(err.Message)
     }
 }
 
@@ -580,7 +580,7 @@ ShowGameFile(id) {
         else
             Run('explorer.exe /select,"' show '"')
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(err.Message) '}')
+        SendNotice(err.Message)
     }
 }
 
@@ -637,13 +637,8 @@ ReadImageAsDataUri(path) {
         mime := "image/jpeg"
     else
         return ""
-    ; CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF
-    flags := 0x40000001
-    DllCall("Crypt32\CryptBinaryToStringW", "Ptr", bytes, "UInt", bytes.Size, "UInt", flags, "Ptr", 0, "UInt*", &chars := 0)
-    text := Buffer(chars * 2)
-    if !DllCall("Crypt32\CryptBinaryToStringW", "Ptr", bytes, "UInt", bytes.Size, "UInt", flags, "Ptr", text, "UInt*", &chars)
-        return ""
-    return "data:" mime ";base64," StrGet(text, chars, "UTF-16")
+    text := BytesToBase64(bytes, bytes.Size)
+    return text = "" ? "" : "data:" mime ";base64," text
 }
 
 ; ---- live status: running apps, now playing, controllers
@@ -1129,10 +1124,10 @@ RenameController(content) {
             RegWrite(name, "REG_SZ", oem, "OEMName")
         }
         RecordActivity("system", name = "" ? "Controller name reset" : "Controller renamed “" name "”")
-        SendToFrontend('{"type":"notice","message":' JsonQuote(name = "" ? "Controller name reset." : "Renamed in Maestro and in Windows' game controller list.") '}')
+        SendNotice(name = "" ? "Controller name reset." : "Renamed in Maestro and in Windows' game controller list.")
         SendGamesLive()
     } catch as err {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(err.Message) '}')
+        SendNotice(err.Message)
     }
 }
 
@@ -1498,25 +1493,34 @@ SendRetroAchievementsText(kind, text) {
 
 ; ---- a small asynchronous HTTPS GET for fixed addresses
 ; Redirects off, certificate checks on, timeouts, and a byte cap. The URL
-; is never logged (it may carry a key). onDone(ok, textOrMessage).
+; is never logged (it may carry a key). onDone(ok, textOrMessage). A text
+; reply must look like JSON, unless options says otherwise (2.14.2, for the
+; almanac's feeds and the weather, which had a copy each of this):
+;   type    what the reply's Content-Type must name, checked before it's read
+;   check   check(text) throws, with its own message, at a reply it won't take
+;   detail  true: Windows' own message when the request can't be made, rather
+;           than "request failed"; only for an address that carries no key
 
-HttpGetAsync(name, url, onDone, maxBytes := 2000000, binary := false) {
+HttpGetAsync(name, url, onDone, maxBytes := 2000000, binary := false, options := 0) {
     global ASCS_HttpRequests, ASCS_Version
     if ASCS_HttpRequests.Has(name)
         return
+    options := IsObject(options) ? options : Map()
     try {
         request := ComObject("WinHttp.WinHttpRequest.5.1")
         request.Option[6] := false
         request.SetTimeouts(5000, 5000, 10000, 15000)
         request.Open("GET", url, true)
-        ; A generic client name, as every request Maestro makes uses.
+        ; A generic client name, as every request Maestro makes uses. It names
+        ; the client, as Wikimedia's API policy asks, without the owner's email
+        ; address: the owner's choice in 2.0.0 (one request a day per feed).
         request.SetRequestHeader("User-Agent", "Maestro/" ASCS_Version " (Aeolionware)")
         request.SetRequestHeader("Accept", binary ? "image/png" : "application/json")
         request.Send()
-        ASCS_HttpRequests[name] := Map("request", request, "started", A_TickCount, "done", onDone, "max", maxBytes, "binary", binary)
+        ASCS_HttpRequests[name] := Map("request", request, "started", A_TickCount, "done", onDone, "max", maxBytes, "binary", binary, "options", options)
         SetTimer(PollHttpRequests, 250)
     } catch as err {
-        onDone(false, "request failed")
+        onDone(false, options.Has("detail") && options["detail"] ? err.Message : "request failed")
     }
 }
 
@@ -1538,12 +1542,17 @@ PollHttpRequests() {
             request := entry["request"]
             if (request.Status != 200)
                 throw Error("HTTP " request.Status)
+            expects := entry["options"]
+            if (expects.Has("type") && !InStr(request.GetResponseHeader("Content-Type"), expects["type"]))
+                throw Error("unexpected content type")
             if entry["binary"] {
                 entry["done"](true, HttpResponseBytes(request, entry["max"]))
                 continue
             }
             text := HttpResponseText(request, entry["max"])
-            if !RegExMatch(text, "^\s*[\{\[][\s\S]*[\}\]]\s*$")
+            if expects.Has("check")
+                expects["check"](text)
+            else if !RegExMatch(text, "^\s*[\{\[][\s\S]*[\}\]]\s*$")
                 throw Error("unexpected response")
             entry["done"](true, text)
         } catch as err {

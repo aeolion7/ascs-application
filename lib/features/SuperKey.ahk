@@ -593,28 +593,18 @@ CaptureWorkspaceWindow(hwnd, explorerFolders, desktops) {
     if (path = "" || process = "")
         return 0
 
-    WinGetPos(&x, &y, &width, &height, windowTitle)
-    context := GetWindowPlacementContext(hwnd)
-    ; The visible frame, without Windows' invisible borders: what a
-    ; restore places (1.9.0; before, restores landed a border's
-    ; width off and a little larger).
-    x += context["leftInset"], y += context["topInset"]
-    width -= context["leftInset"] + context["rightInset"]
-    height -= context["topInset"] + context["bottomInset"]
-    workWidth := Max(1, context["workRight"] - context["workLeft"])
-    workHeight := Max(1, context["workBottom"] - context["workTop"])
+    place := VisibleFrameFractions(GetWindowPlacementContext(hwnd))
     record := Map(
         "path", path,
         "process", process,
         "title", WinGetTitle(windowTitle),
         "folder", explorerFolders.Has(hwnd) ? explorerFolders[hwnd] : "",
-        "monitor", context["monitor"],
-        "x", (x - context["workLeft"]) / workWidth,
-        "y", (y - context["workTop"]) / workHeight,
-        "width", width / workWidth,
-        "height", height / workHeight,
-        "maximized", WinGetMinMax(windowTitle) = 1
-            || WorkspaceFillsMonitor((x - context["workLeft"]) / workWidth, (y - context["workTop"]) / workHeight, width / workWidth, height / workHeight)
+        "monitor", place["monitor"],
+        "x", place["x"],
+        "y", place["y"],
+        "width", place["width"],
+        "height", place["height"],
+        "maximized", WinGetMinMax(windowTitle) = 1 || place["fills"]
     )
     if desktops {
         pinned := WindowPinned(hwnd)

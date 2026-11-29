@@ -15,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.14.1
+; Version 2.14.2
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -25,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.14.1"
+global ASCS_Version := "2.14.2"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"
@@ -66,10 +66,8 @@ global ASCS_Countdowns := []
 global ASCS_AlmanacPlace := "New York City"
 global ASCS_AlmanacLatitude := 40.7128
 global ASCS_AlmanacLongitude := -74.006
-global ASCS_AlmanacRequests := Map()
 global ASCS_AlmanacRetryAt := 0
 global ASCS_WeatherEnabled := true        ; 2.0.0: the Weather module's forecast
-global ASCS_WeatherRequest := 0
 global ASCS_WeatherRetryAt := 0
 global ASCS_NetworkSample := 0           ; the last reading, for speeds and app use
 global ASCS_ProcessSample := 0
@@ -927,6 +925,12 @@ HandleWebMessage(sender, args) {
             return
         }
 
+        ; Most messages are one rule and a handler, rows of WebMessageTable
+        ; (2.14.2: before, a case each below). The rest take steps of their own.
+        static messages := WebMessageTable()
+        if messages.Has(messageType)
+            return RunWebMessage(messages[messageType], content)
+
         switch messageType {
             case "ClientError":
                 ; Script errors in the page, for the log and the Logs tab
@@ -979,27 +983,6 @@ HandleWebMessage(sender, args) {
 
                 StartDashboardPolling()
 
-            case "GetNotes":
-                if (content = "")
-                    GetNotes()
-                else
-                    WriteLog("Rejected GetNotes payload.")
-
-            case "SaveNotes":
-                SaveNotes(content)
-
-            case "GetSettings":
-                if (content = "")
-                    SendSettings()
-                else
-                    WriteLog("Rejected GetSettings payload.")
-
-            case "SaveSettings":
-                SaveUserSettings(content)
-
-            case "WindowAction":
-                HandleWindowAction(content)
-
             case "Launch":
                 if (content = "everything")
                     LaunchEverything()
@@ -1044,158 +1027,18 @@ HandleWebMessage(sender, args) {
                 HandleGetAlmanac()
                 SendWeatherSettings()
 
-            case "GetWeather":
-                HandleGetWeather()
-
-            case "SetWeather":
-                SetWeather(content)
-
-            case "GetHomeStats":
-                if (StrLen(content) <= 32)
-                    HandleGetHomeStats(content)
-
-            case "CountdownTimer":
-                CountdownTimer(content)
-
-            case "SaveAlmanac":
-                if (StrLen(content) <= 2048)
-                    SaveAlmanac(content)
-                else
-                    WriteLog("Rejected oversized almanac payload.")
-
-            case "OpenWikipedia":
-                if (StrLen(content) <= 200)
-                    OpenWikipedia(content)
-
-            case "GetLog":
-                if (StrLen(content) <= 32)
-                    HandleGetLog(content)
-
-            case "GetSignInHistory":
-                SendSignInHistory()
-
-            case "GetGames":
-                SendGames()
-
-            case "GetGamesLive":
-                SendGamesLive()
-
-            case "GetRunning":
-                SendRunningApps()
-
-            case "LaunchGame":
-                if (StrLen(content) <= 48)
-                    LaunchGame(content)
-
-            case "GetControllerInput":
-                if (StrLen(content) <= 4)
-                    SendControllerInput(content)
-
-            case "StartControllerTester":
-                if (StrLen(content) <= 24)
-                    StartHidTester(content)
-
-            case "StopControllerTester":
-                StopHidTester()
-
-            case "RumbleController":
-                if (StrLen(content) <= 4)
-                    RumbleController(content)
-
-            case "RenameController":
-                if (StrLen(content) <= 64)
-                    RenameController(content)
-
-            case "OpenBluetoothRename":
-                OpenBluetoothRename()
-
-            case "PowerArm":
-                if (StrLen(content) <= 16)
-                    PowerArm(content)
-
-            case "PowerRun":
-                if (StrLen(content) <= 40)
-                    PowerRun(content)
-
-            case "PowerCancel":
-                CancelPowerAction()
-
-            case "PowerAnyway":
-                PowerAnyway()
-
             case "PowerNow":
                 if (content = "lock")
                     DllCall("LockWorkStation")
                 else if (content = "display")
                     TurnOffDisplay()
 
-            case "GetVolume":
-                SendOutputVolume()
-
-            case "SetVolume":
-                if (StrLen(content) <= 3)
-                    SetOutputVolume(content)
-
             case "SetMute":
                 if (content = "0" || content = "1")
                     SetOutputMute(content = "1")
 
-            ; 2.12.0: each app's volume, and media keys, in the power tray.
-            case "GetAppVolumes":
-                SendAppVolumes()
-
-            case "SetAppVolume":
-                if (StrLen(content) <= 80)
-                    SetAppVolumeMessage(content)
-
-            case "SetAppMute":
-                if (StrLen(content) <= 80)
-                    SetAppMuteMessage(content)
-
-            case "MediaKey":
-                if (StrLen(content) <= 16)
-                    SendMediaKey(content)
-
-            case "GetRecycleBin":
-                SendRecycleBin()
-
-            case "GetAudioDevices":
-                SendAudioDevices()
-
-            case "SelectAudioDevice":
-                if (StrLen(content) <= 120)
-                    SelectAudioDevice(content)
-
-            case "GetGameDetails":
-                if (StrLen(content) <= 48)
-                    SendGameDetails(content)
-
-            case "ShowGameFile":
-                if (StrLen(content) <= 48)
-                    ShowGameFile(content)
-
-            case "GetCovers":
-                if (StrLen(content) <= 2048)
-                    SendCovers(content)
-
-            case "GetGameSettings":
-                SendGameSettings()
-
-            case "SetShowCovers":
-                SetShowCovers(content)
-
-            case "SaveGameSettings":
-                if (StrLen(content) <= 4096)
-                    SaveGameSettings(content)
-                else
-                    WriteLog("Rejected oversized games settings payload.")
-
             case "GetRetroAchievements":
                 FetchRetroAchievements(content = "refresh")
-
-            case "GetRaGame":
-                ; One game's achievements for the achievement browser (1.9.0).
-                FetchRaGame(content)
 
             case "GetRaAwards":
                 ; The profile's awards (1.11.0); "refresh" to ask again.
@@ -1205,226 +1048,22 @@ HandleWebMessage(sender, args) {
                 ; The last 30 days of unlocks (1.9.0); "refresh" to ask again.
                 FetchRaUnlocks(content = "refresh")
 
-            case "RefreshRaPicture":
-                RefreshRaPicture()
-
-            case "GetRaImages":
-                if (StrLen(content) <= 600)
-                    SendRaImages(content)
-
-            case "GetCalendarState":
-                SendCalendarState()
-
-            case "CalDav":
-                if (StrLen(content) <= 600000)
-                    CalendarRequest(content)
-
-            case "ExportCalendarFile":
-                if (StrLen(content) <= 5300000)
-                    ExportCalendarFile(content)
-
-            case "ImportCalendarFile":
-                ImportCalendarFile()
-
-            case "SetReminders":
-                if (StrLen(content) <= 60000)
-                    SetCalendarReminders(content)
-
             case "GetSoundLibrary":
                 SendSoundLibrary(content = "refresh")
-
-            case "GetSound":
-                SendSound(content)
-
-            case "PlaySoundNative":
-                PlaySoundNative(content)
-
-            case "StopSoundNative":
-                StopSoundNative()
-
-            case "ShowSoundFile":
-                ShowSoundFile(content)
-
-            case "DeleteLeveledSound":
-                if (StrLen(content) <= 500)
-                    DeleteLeveledSound(content)
-
-            case "DeleteLeveledSounds":
-                if (StrLen(content) <= 6000)
-                    DeleteLeveledSounds(content)
-
-            case "RestoreAllSounds":
-                RestoreAllSounds()
-
-            case "SaveLeveledSound":
-                if (StrLen(content) <= 48000000)
-                    SaveLeveledSound(content)
-
-            case "GetInUseSound":
-                if (StrLen(content) <= 100)
-                    SendInUseSound(content)
 
             case "GetInUseOrigin":
                 if (StrLen(content) <= 100)
                     SendInUseSound(content, true)
 
-            case "GetStartupSounds":
-                SendStartupSounds()
-
-            case "SetStartupSound":
-                if (StrLen(content) <= 600)
-                    SetStartupSound(content)
-
-            case "RemoveStartupSound":
-                if (StrLen(content) <= 4)
-                    RemoveStartupSound(content)
-
-            case "SaveStartupOdds":
-                if (StrLen(content) <= 60)
-                    SaveStartupOdds(content)
-
-            case "RestoreStartupSound":
-                if (StrLen(content) <= 10)
-                    RestoreStartupSound(content)
-
-            case "UseLeveledSound":
-                if (StrLen(content) <= 48000000)
-                    UseLeveledSound(content)
-
-            case "RestoreAscsSound":
-                if (StrLen(content) <= 20)
-                    RestoreAscsSound(content)
-
-            case "GetWindowsSounds":
-                SendWindowsSounds()
-
-            case "SetWindowsSound":
-                if (StrLen(content) <= 600)
-                    SetWindowsSound(content)
-
-            case "RestoreWindowsSound":
-                if (StrLen(content) <= 64)
-                    RestoreWindowsSound(content)
-
-            case "PreviewWindowsSound":
-                if (StrLen(content) <= 64)
-                    PreviewWindowsSound(content)
-
-            case "SetAscsSound":
-                if (StrLen(content) <= 600)
-                    SetAscsSound(content)
-
-            case "SetSoundLibrary":
-                if (StrLen(content) <= 400)
-                    SetSoundLibrary(content)
-
-            case "SetCustomSounds":
-                if (StrLen(content) <= 400)
-                    SetCustomSounds(content)
-
             case "SetStartScreen":
                 if (content == "on" || content == "off")
                     SetStartScreen(content)
-
-            case "SetupRetroAchievements":
-                SetupRetroAchievements()
-
-            case "OpenRetroAchievementsProfile":
-                OpenRetroAchievementsProfile()
-
-            case "OpenLogFile":
-                if (StrLen(content) <= 32)
-                    OpenLogFile(content)
-
-            case "SaveQuickActions":
-                if (StrLen(content) <= 2048)
-                    SaveQuickActions(content)
-                else
-                    WriteLog("Rejected oversized quick actions payload.")
-
-            case "GetChords":
-                if (content = "")
-                    SendChords()
-                else
-                    WriteLog("Rejected GetChords payload.")
-
-            case "SaveChords":
-                if (StrLen(content) <= 32768)
-                    SaveChords(content)
-                else
-                    WriteLog("Rejected oversized chords payload.")
-
-            case "GetCharts":
-                if (content = "")
-                    SendCharts()
-                else
-                    WriteLog("Rejected GetCharts payload.")
-
-            case "SaveChart":
-                if (StrLen(content) <= 65536)
-                    SaveChart(content)
-                else
-                    WriteLog("Rejected oversized chart payload.")
-
-            case "DeleteChart":
-                if (StrLen(content) <= 24)
-                    DeleteChart(content)
-                else
-                    WriteLog("Rejected DeleteChart payload.")
-
-            case "GetExercises":
-                if (content = "")
-                    SendExercises()
-                else
-                    WriteLog("Rejected GetExercises payload.")
-
-            case "SaveExercise":
-                if (StrLen(content) <= 65536)
-                    SaveExercise(content)
-                else
-                    WriteLog("Rejected oversized exercise payload.")
-
-            case "DeleteExercise":
-                if (StrLen(content) <= 24)
-                    DeleteExercise(content)
-                else
-                    WriteLog("Rejected DeleteExercise payload.")
-
-            case "GetRhythms":
-                if (content = "")
-                    SendRhythms()
-                else
-                    WriteLog("Rejected GetRhythms payload.")
-
-            case "SaveRhythm":
-                if (StrLen(content) <= 16384)
-                    SaveRhythm(content)
-                else
-                    WriteLog("Rejected oversized rhythm payload.")
-
-            case "DeleteRhythm":
-                if (StrLen(content) <= 24)
-                    DeleteRhythm(content)
-                else
-                    WriteLog("Rejected DeleteRhythm payload.")
 
             case "ExportMusicXml":
                 if (StrLen(content) <= 524288 + 256)
                     ExportMusicXml(content)
                 else
                     WriteLog("Rejected oversized export payload.")
-
-            case "ShowExport":
-                if (content = "")
-                    ShowExport()
-                else
-                    WriteLog("Rejected ShowExport payload.")
-
-            case "SaveCommands":
-                if (StrLen(content) <= 65536)
-                    SaveCustomCommands(content)
-                else
-                    WriteLog("Rejected oversized custom command payload.")
 
             case "RunCommand":
                 if RegExMatch(content, "^\d{1,3}$")
@@ -1434,24 +1073,12 @@ HandleWebMessage(sender, args) {
 
             ; 2.12.0: routines. Starting one hides Maestro, as restoring an
             ; arrangement does; a page step shows it again.
-            case "GetRoutines":
-                SendRoutines()
-
-            case "SaveRoutines":
-                if (StrLen(content) <= 65536)
-                    SaveRoutines(content)
-                else
-                    WriteLog("Rejected oversized routines payload.")
-
             case "RunRoutine":
                 if (content != "" && StrLen(content) <= 48) {
                     HandleClose()
                     SetTimer(RunRoutine.Bind(content), -150)
                 } else
                     WriteLog("Rejected invalid routine name.")
-
-            case "StopRoutine":
-                StopRoutine()
 
             case "BrowseCommandTarget":
                 if RegExMatch(content, "^\d{1,3}\|(app|folder)$")
@@ -1461,29 +1088,11 @@ HandleWebMessage(sender, args) {
 
             ; Backups (2.1.0). The folder is never sent by the page: it comes
             ; from Windows' folder picker.
-            case "SaveBackups":
-                if RegExMatch(content, "^[01]\|\d{4}$")
-                    SaveBackupSettings(content)
-                else
-                    WriteLog("Rejected invalid backup settings.")
-
             case "ChooseBackupsFolder":
                 if (content = "")
                     SetTimer(ChooseBackupsFolder, -1)
                 else
                     WriteLog("Rejected ChooseBackupsFolder payload.")
-
-            case "BackupNow":
-                if (content = "")
-                    BackupNow()
-                else
-                    WriteLog("Rejected BackupNow payload.")
-
-            case "OpenBackupsFolder":
-                if (content = "")
-                    OpenBackupsFolder()
-                else
-                    WriteLog("Rejected OpenBackupsFolder payload.")
 
             ; The console hub (2.9.0), Games › Consoles. A payload is named by
             ; its place in the list Maestro made; a card by its drive letter,
@@ -1506,23 +1115,11 @@ HandleWebMessage(sender, args) {
                 else
                     WriteLog("Rejected GetPayloadBytes payload.")
 
-            case "SetPayloadChoice":
-                if RegExMatch(content, "^\d{1,2}\|[01]$")
-                    SetPayloadChoice(content)
-                else
-                    WriteLog("Rejected SetPayloadChoice payload.")
-
             case "ChoosePayloadFolder":
                 if (content = "")
                     SetTimer(ChoosePayloadFolder, -1)
                 else
                     WriteLog("Rejected ChoosePayloadFolder payload.")
-
-            case "SetConsoleUpdated":
-                if RegExMatch(content, "^(switch|3ds|wiiu)\|(\d{4}-\d\d-\d\d)?$")
-                    SetConsoleUpdated(content)
-                else
-                    WriteLog("Rejected SetConsoleUpdated payload.")
 
             case "OpenConsoleCard", "ImportAlbum":
                 if RegExMatch(content, "^[A-Z]$")
@@ -1535,12 +1132,6 @@ HandleWebMessage(sender, args) {
                     (messageType = "OpenAlbumFolder" ? OpenAlbumFolder() : OpenConsoleBackups())
                 else
                     WriteLog("Rejected " messageType " payload.")
-
-            case "OpenConsoleLink":
-                if RegExMatch(content, "^(hekate|atmosphere|luma|aroma)$")
-                    OpenConsoleLink(content)
-                else
-                    WriteLog("Rejected OpenConsoleLink payload.")
 
             ; The game notes window (2.9.0): the running game's note for it, as
             ; JSON the window checks; and the palette's open-or-close.
@@ -1558,12 +1149,6 @@ HandleWebMessage(sender, args) {
 
             ; Storage (2.9.0): the caches' sizes, the image cache's limit, and
             ; clearing a cache. Only Maestro's own cache files are ever deleted.
-            case "GetStorage":
-                if (content = "")
-                    SendStorage()
-                else
-                    WriteLog("Rejected GetStorage payload.")
-
             case "SetCacheLimit":
                 if IsRaImageCacheLimit(content)
                     SetRaImageCacheLimit(content)
@@ -1576,9 +1161,6 @@ HandleWebMessage(sender, args) {
                 else
                     WriteLog("Rejected ClearCache payload.")
 
-            case "GetWorkspaces":
-                SendWorkspaces()
-
             case "SaveWorkspace":
                 if (StrLen(content) <= 64)
                     SetTimer(SaveWorkspace.Bind(content), -1)
@@ -1589,82 +1171,22 @@ HandleWebMessage(sender, args) {
                     SetTimer(RestoreWorkspace.Bind(content), -150)
                 }
 
-            case "DeleteWorkspace":
-                if (StrLen(content) <= 64)
-                    DeleteWorkspace(content)
-
-            case "RenameWorkspace":
-                ; "old|new" (1.9.0); both names are validated.
-                if (StrLen(content) <= 130)
-                    RenameWorkspace(content)
-
-            case "SetWorkspaceWindow":
-                ; One saved window's place and switches (1.10.0); all validated.
-                if (StrLen(content) <= 120)
-                    SetWorkspaceWindow(content)
-
-            case "RemoveWorkspaceWindow":
-                if (StrLen(content) <= 50)
-                    RemoveWorkspaceWindow(content)
-
             case "AddWorkspaceWindow":
                 ; "name|window handle"; AHK reads the app from the window itself.
                 if (StrLen(content) <= 70)
                     SetTimer(AddWorkspaceWindow.Bind(content), -1)
 
-            case "DuplicateWorkspace":
-                if (StrLen(content) <= 130)
-                    DuplicateWorkspace(content)
-
-            case "GetLaunchRules":
-                SendLaunchRules()
-
-            case "RememberWindowRule":
-                ; A window handle from the open-window list (1.10.0).
-                if (StrLen(content) <= 20)
-                    RememberWindowRule(content)
-
-            case "RuleFromWorkspaceWindow":
-                if (StrLen(content) <= 50)
-                    RuleFromWorkspaceWindow(content)
-
-            case "SetLaunchRuleEnabled":
-                if (StrLen(content) <= 270)
-                    SetLaunchRuleEnabled(content)
-
-            case "DeleteLaunchRule":
-                if (StrLen(content) <= 270)
-                    DeleteLaunchRule(content)
-
-            case "GetWindows":
-                SendWindowList()
-
-            case "FocusWindow":
-                FocusWindowFromPalette(content)
-
             case "PasteNote":
                 if (StrLen(content) <= 262144)
                     SetTimer(PasteNote.Bind(content), -1)
                 else
-                    SendToFrontend('{"type":"notice","message":"That note is too large to paste (256 KB limit)."}')
+                    SendNotice("That note is too large to paste (256 KB limit).")
 
             case "CopyNote":
                 if (StrLen(content) <= 262144)
                     CopyNote(content)
                 else
-                    SendToFrontend('{"type":"notice","message":"That note is too large to copy (256 KB limit)."}')
-
-            case "SearchWeb":
-                if (StrLen(content) <= 1000)
-                    SearchWeb(content)
-
-            case "OpenNoteLink":
-                if (StrLen(content) <= 2048)
-                    OpenNoteLink(content)
-
-            case "SearchFiles":
-                if (StrLen(content) <= 1000)
-                    SearchFiles(content)
+                    SendNotice("That note is too large to copy (256 KB limit).")
 
             default:
                 WriteLog("Rejected unknown frontend message type: " messageType)
@@ -1673,6 +1195,166 @@ HandleWebMessage(sender, args) {
     } catch as err {
         WriteLog("Frontend message error: " err.Message)
     }
+}
+
+; The messages whose whole check is one rule before their handler (2.14.2:
+; before, a case each in HandleWebMessage's switch). A row is the rule, the
+; handler, and what the log says when the rule refuses a payload, if anything.
+; The rule:
+;   "none"    no payload is looked at, and the handler takes none
+;   "any"     the handler takes the payload as it is, and checks it itself
+;   "empty"   only an empty payload, and the handler takes none
+;   a number  a payload of at most that many characters
+;   "^..."    a pattern the whole payload must match
+; A name is here or in the switch, never both (the webview tests check).
+WebMessageTable() {
+    table := Map()
+    table["GetNotes"] := ["empty", GetNotes, "Rejected GetNotes payload."]
+    table["SaveNotes"] := ["any", SaveNotes]
+    table["GetSettings"] := ["empty", SendSettings, "Rejected GetSettings payload."]
+    table["SaveSettings"] := ["any", SaveUserSettings]
+    table["WindowAction"] := ["any", HandleWindowAction]
+    table["GetWeather"] := ["none", HandleGetWeather]
+    table["SetWeather"] := ["any", SetWeather]
+    table["GetHomeStats"] := [32, HandleGetHomeStats]
+    table["CountdownTimer"] := ["any", CountdownTimer]
+    table["SaveAlmanac"] := [2048, SaveAlmanac, "Rejected oversized almanac payload."]
+    table["OpenWikipedia"] := [200, OpenWikipedia]
+    table["GetLog"] := [32, HandleGetLog]
+    table["GetSignInHistory"] := ["none", SendSignInHistory]
+    table["GetGames"] := ["none", SendGames]
+    table["GetGamesLive"] := ["none", SendGamesLive]
+    table["GetRunning"] := ["none", SendRunningApps]
+    table["LaunchGame"] := [48, LaunchGame]
+    table["GetControllerInput"] := [4, SendControllerInput]
+    table["StartControllerTester"] := [24, StartHidTester]
+    table["StopControllerTester"] := ["none", StopHidTester]
+    table["RumbleController"] := [4, RumbleController]
+    table["RenameController"] := [64, RenameController]
+    table["OpenBluetoothRename"] := ["none", OpenBluetoothRename]
+    table["PowerArm"] := [16, PowerArm]
+    table["PowerRun"] := [40, PowerRun]
+    table["PowerCancel"] := ["none", CancelPowerAction]
+    table["PowerAnyway"] := ["none", PowerAnyway]
+    table["GetVolume"] := ["none", SendOutputVolume]
+    table["SetVolume"] := [3, SetOutputVolume]
+    ; 2.12.0: each app's volume, and media keys, in the power tray.
+    table["GetAppVolumes"] := ["none", SendAppVolumes]
+    table["SetAppVolume"] := [80, SetAppVolumeMessage]
+    table["SetAppMute"] := [80, SetAppMuteMessage]
+    table["MediaKey"] := [16, SendMediaKey]
+    table["GetRecycleBin"] := ["none", SendRecycleBin]
+    table["GetAudioDevices"] := ["none", SendAudioDevices]
+    table["SelectAudioDevice"] := [120, SelectAudioDevice]
+    table["GetGameDetails"] := [48, SendGameDetails]
+    table["ShowGameFile"] := [48, ShowGameFile]
+    table["GetCovers"] := [2048, SendCovers]
+    table["GetGameSettings"] := ["none", SendGameSettings]
+    table["SetShowCovers"] := ["any", SetShowCovers]
+    table["SaveGameSettings"] := [4096, SaveGameSettings, "Rejected oversized games settings payload."]
+    ; One game's achievements for the achievement browser (1.9.0).
+    table["GetRaGame"] := ["any", FetchRaGame]
+    table["RefreshRaPicture"] := ["none", RefreshRaPicture]
+    table["GetRaImages"] := [600, SendRaImages]
+    table["GetCalendarState"] := ["none", SendCalendarState]
+    table["CalDav"] := [600000, CalendarRequest]
+    table["ExportCalendarFile"] := [5300000, ExportCalendarFile]
+    table["ImportCalendarFile"] := ["none", ImportCalendarFile]
+    table["SetReminders"] := [60000, SetCalendarReminders]
+    table["GetSound"] := ["any", SendSound]
+    table["PlaySoundNative"] := ["any", PlaySoundNative]
+    table["StopSoundNative"] := ["none", StopSoundNative]
+    table["ShowSoundFile"] := ["any", ShowSoundFile]
+    table["DeleteLeveledSound"] := [500, DeleteLeveledSound]
+    table["DeleteLeveledSounds"] := [6000, DeleteLeveledSounds]
+    table["RestoreAllSounds"] := ["none", RestoreAllSounds]
+    table["SaveLeveledSound"] := [48000000, SaveLeveledSound]
+    table["GetInUseSound"] := [100, SendInUseSound]
+    table["GetStartupSounds"] := ["none", SendStartupSounds]
+    table["SetStartupSound"] := [600, SetStartupSound]
+    table["RemoveStartupSound"] := [4, RemoveStartupSound]
+    table["SaveStartupOdds"] := [60, SaveStartupOdds]
+    table["RestoreStartupSound"] := [10, RestoreStartupSound]
+    table["UseLeveledSound"] := [48000000, UseLeveledSound]
+    table["RestoreAscsSound"] := [20, RestoreAscsSound]
+    table["GetWindowsSounds"] := ["none", SendWindowsSounds]
+    table["SetWindowsSound"] := [600, SetWindowsSound]
+    table["RestoreWindowsSound"] := [64, RestoreWindowsSound]
+    table["PreviewWindowsSound"] := [64, PreviewWindowsSound]
+    table["SetAscsSound"] := [600, SetAscsSound]
+    table["SetSoundLibrary"] := [400, SetSoundLibrary]
+    table["SetCustomSounds"] := [400, SetCustomSounds]
+    table["SetupRetroAchievements"] := ["none", SetupRetroAchievements]
+    table["OpenRetroAchievementsProfile"] := ["none", OpenRetroAchievementsProfile]
+    table["OpenLogFile"] := [32, OpenLogFile]
+    table["SaveQuickActions"] := [2048, SaveQuickActions, "Rejected oversized quick actions payload."]
+    table["GetChords"] := ["empty", SendChords, "Rejected GetChords payload."]
+    table["SaveChords"] := [32768, SaveChords, "Rejected oversized chords payload."]
+    table["GetCharts"] := ["empty", SendCharts, "Rejected GetCharts payload."]
+    table["SaveChart"] := [65536, SaveChart, "Rejected oversized chart payload."]
+    table["DeleteChart"] := [24, DeleteChart, "Rejected DeleteChart payload."]
+    table["GetExercises"] := ["empty", SendExercises, "Rejected GetExercises payload."]
+    table["SaveExercise"] := [65536, SaveExercise, "Rejected oversized exercise payload."]
+    table["DeleteExercise"] := [24, DeleteExercise, "Rejected DeleteExercise payload."]
+    table["GetRhythms"] := ["empty", SendRhythms, "Rejected GetRhythms payload."]
+    table["SaveRhythm"] := [16384, SaveRhythm, "Rejected oversized rhythm payload."]
+    table["DeleteRhythm"] := [24, DeleteRhythm, "Rejected DeleteRhythm payload."]
+    table["ShowExport"] := ["empty", ShowExport, "Rejected ShowExport payload."]
+    table["SaveCommands"] := [65536, SaveCustomCommands, "Rejected oversized custom command payload."]
+    ; 2.12.0: routines (starting one is in the switch).
+    table["GetRoutines"] := ["none", SendRoutines]
+    table["SaveRoutines"] := [65536, SaveRoutines, "Rejected oversized routines payload."]
+    table["StopRoutine"] := ["none", StopRoutine]
+    ; Backups (2.1.0; choosing the folder is in the switch).
+    table["SaveBackups"] := ["^[01]\|\d{4}$", SaveBackupSettings, "Rejected invalid backup settings."]
+    table["BackupNow"] := ["empty", BackupNow, "Rejected BackupNow payload."]
+    table["OpenBackupsFolder"] := ["empty", OpenBackupsFolder, "Rejected OpenBackupsFolder payload."]
+    ; The console hub (2.9.0; the rest is in the switch).
+    table["SetPayloadChoice"] := ["^\d{1,2}\|[01]$", SetPayloadChoice, "Rejected SetPayloadChoice payload."]
+    table["SetConsoleUpdated"] := ["^(switch|3ds|wiiu)\|(\d{4}-\d\d-\d\d)?$", SetConsoleUpdated, "Rejected SetConsoleUpdated payload."]
+    table["OpenConsoleLink"] := ["^(hekate|atmosphere|luma|aroma)$", OpenConsoleLink, "Rejected OpenConsoleLink payload."]
+    ; Storage (2.9.0; the cache's limit and clearing are in the switch).
+    table["GetStorage"] := ["empty", SendStorage, "Rejected GetStorage payload."]
+    table["GetWorkspaces"] := ["none", SendWorkspaces]
+    table["DeleteWorkspace"] := [64, DeleteWorkspace]
+    ; "old|new" (1.9.0); both names are validated.
+    table["RenameWorkspace"] := [130, RenameWorkspace]
+    ; One saved window's place and switches (1.10.0); all validated.
+    table["SetWorkspaceWindow"] := [120, SetWorkspaceWindow]
+    table["RemoveWorkspaceWindow"] := [50, RemoveWorkspaceWindow]
+    table["DuplicateWorkspace"] := [130, DuplicateWorkspace]
+    table["GetLaunchRules"] := ["none", SendLaunchRules]
+    ; A window handle from the open-window list (1.10.0).
+    table["RememberWindowRule"] := [20, RememberWindowRule]
+    table["RuleFromWorkspaceWindow"] := [50, RuleFromWorkspaceWindow]
+    table["SetLaunchRuleEnabled"] := [270, SetLaunchRuleEnabled]
+    table["DeleteLaunchRule"] := [270, DeleteLaunchRule]
+    table["GetWindows"] := ["none", SendWindowList]
+    table["FocusWindow"] := ["any", FocusWindowFromPalette]
+    table["SearchWeb"] := [1000, SearchWeb]
+    table["OpenNoteLink"] := [2048, OpenNoteLink]
+    table["SearchFiles"] := [1000, SearchFiles]
+    return table
+}
+
+; One message by its row of WebMessageTable.
+RunWebMessage(row, content) {
+    rule := row[1], handler := row[2]
+    if (rule == "none")
+        return handler()
+    if (rule == "any")
+        return handler(content)
+    if (rule == "empty") {
+        if (content = "")
+            return handler()
+    } else if IsInteger(rule) {
+        if (StrLen(content) <= rule)
+            return handler(content)
+    } else if RegExMatch(content, rule) {
+        return handler(content)
+    }
+    if (row.Length > 2)
+        WriteLog(row[3])
 }
 
 StartDashboardPolling() {
@@ -1746,6 +1428,11 @@ SendToFrontend(json) {
     }
 }
 
+; A notice in the page's toast, whether or not the window can be seen (2.14.2:
+; one place for what 34 sends wrote out). NotifyFrontend sends one only while the
+; window shows; ShowNotice uses Maestro's own toast while another window is in front.
+SendNotice(message) => SendToFrontend('{"type":"notice","message":' JsonQuote(message) '}')
+
 #Include lib\features\Launcher.ahk
 #Include lib\features\Notes.ahk
 #Include lib\features\Dashboard.ahk
@@ -1770,6 +1457,7 @@ SendToFrontend(json) {
 #Include lib\features\PaletteWindows.ahk
 #Include lib\features\QuickActions.ahk
 #Include lib\features\Chords.ahk
+#Include lib\features\SavedItems.ahk
 #Include lib\features\Charts.ahk
 #Include lib\features\Counterpoint.ahk
 #Include lib\features\Rhythm.ahk

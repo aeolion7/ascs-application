@@ -11,7 +11,7 @@
 ShowNotice(message) {
     global ASCS_Notices
     if IsAscsInFront() {
-        SendToFrontend('{"type":"notice","message":' JsonQuote(message) '}')
+        SendNotice(message)
         return
     }
     NoticeAdd(ASCS_Notices, message, A_TickCount)
