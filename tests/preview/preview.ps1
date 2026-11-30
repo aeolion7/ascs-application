@@ -1,7 +1,7 @@
 <#
     Headless previews of the real page with fake data (2.0.0). Nothing here talks
     to the running ASCS or reads the data folder.
-      pwsh -File tests\preview\preview.ps1 -OutDir <folder> [-Scenes home,games] [-Sizes 2540x1224,3440x1395] [-TextSize 120] [-Audit | -Styles]
+      pwsh -File tests\preview\preview.ps1 -OutDir <folder> [-Scenes home,games] [-Sizes 2540x1224,3440x1395] [-TextSize 120] [-Audit | -Styles] [-Timeout 90]
       pwsh -File tests\preview\preview.ps1 -List
     Writes <scene>-<width>.png, and with -Audit <scene>-<width>.json. -Styles writes
     only <scene>-<width>.styles.txt, every element's computed style, for
@@ -9,7 +9,8 @@
     -Scenes it runs every scene but start-screen-arm-0 to -40, the start screen's
     frames, which start-screen.ps1 asks for by name (2.14.1).
     Its Edge browsers run at idle priority (2.14.0), so a run gives way to
-    whatever else the computer is doing. `maestro preview` runs this.
+    whatever else the computer is doing. A scene whose Edge stalls (takes longer
+    than -Timeout, 90 s) is tried once more (2.14.4). `maestro preview` runs this.
 #>
 [CmdletBinding()]
 param(
@@ -20,13 +21,36 @@ param(
     [switch]$Styles,
     [switch]$List,
     [int]$TextSize = 100,
-    [int]$Parallel = 6
+    [int]$Parallel = 6,
+    # Seconds a launch may take before it counts as stalled (2.14.4).
+    [int]$Timeout = 90
 )
 $ErrorActionPreference = 'Stop'
 # pwsh -File passes a list as one comma-separated string.
 $Scenes = @($Scenes -split ',' | Where-Object { $_ })
 $Sizes = @($Sizes -split ',' | Where-Object { $_ })
-$edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+# Edge where it installs for everyone, or for 64-bit programs (2.14.4), as run-tests.ps1 looks.
+$edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $edge) { throw 'Microsoft Edge was not found.' }
+# 2.14.4: a new profile signed in to Windows' Microsoft account, started Edge Sync and looked for
+# updates. These keep the browser to the page; run-tests.ps1 starts Edge with the same.
+$quiet = @('--headless=new', '--disable-gpu', '--allow-file-access-from-files', '--no-first-run', '--disable-sync',
+    '--disable-features=msImplicitSignin', '--disable-background-networking', '--disable-component-update')
+# What Edge started can hold its output or its profile for a moment after it exits (2.14.4: two
+# seconds were seen), so a read or a removal tries for up to five, where it waited half a second once.
+function Read-Output([string]$path) {
+    for ($try = 0; $try -lt 50; $try++) {
+        try { return [IO.File]::ReadAllText($path) } catch [IO.IOException] { Start-Sleep -Milliseconds 100 }
+    }
+    ''
+}
+function Remove-Leftover([string]$path) {
+    for ($try = 0; $try -lt 50 -and (Test-Path -LiteralPath $path); $try++) {
+        try { Remove-Item -LiteralPath $path -Recurse -Force } catch { Start-Sleep -Milliseconds 100 }
+    }
+    if (Test-Path -LiteralPath $path) { Write-Warning "Left behind: $path" }
+}
 # The scenes are the names scenes.js defines (2.14.1): a blank page loads it in Edge and lists
 # them, so a scene made in a loop or named with a digit is found too, as reading the text didn't.
 function Get-SceneName {
@@ -36,13 +60,14 @@ function Get-SceneName {
     $page = Join-Path $folder 'list.html'
     [IO.File]::WriteAllText($page, '<!DOCTYPE html><html><body><pre id="names"></pre><script src="scenes.js"></script><script>document.getElementById("names").textContent = "SCENES " + Object.keys(PreviewScenes).join(",");</script></body></html>')
     $out = Join-Path $folder 'list.txt'
-    $arguments = @('--headless=new', '--disable-gpu', '--allow-file-access-from-files', "--user-data-dir=`"$folder\edge`"", '--dump-dom', "`"file:///$($page -replace '\\', '/')`"")
-    Start-Process $edge -ArgumentList $arguments -Wait -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError (Join-Path $folder 'list.err')
-    $names = [regex]::Match([IO.File]::ReadAllText($out), 'SCENES ([^<]+)').Groups[1].Value -split ','
-    # Edge can still hold its profile for a moment after it exits.
-    for ($try = 0; $try -lt 20 -and (Test-Path -LiteralPath $folder); $try++) {
-        try { [IO.Directory]::Delete($folder, $true) } catch { Start-Sleep -Milliseconds 100 }
-    }
+    $arguments = $quiet + @("--user-data-dir=`"$folder\edge`"", '--dump-dom', "`"file:///$($page -replace '\\', '/')`"")
+    $process = Start-Process $edge -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError (Join-Path $folder 'list.err')
+    # 2.14.4: a browser that stalls is stopped, where waiting for it could hang the run.
+    $stalled = -not $process.WaitForExit(60000)
+    if ($stalled) { $process.Kill($true) }
+    $names = [regex]::Match((Read-Output $out), 'SCENES ([^<]+)').Groups[1].Value -split ','
+    Remove-Leftover $folder
+    if ($stalled) { throw 'Edge stalled listing the scenes.' }
     if (-not ($names | Where-Object { $_ })) { throw 'scenes.js defined no scenes: does it load on its own?' }
     $names
 }
@@ -73,15 +98,21 @@ if ($Styles) {
 }
 [IO.File]::WriteAllText($page, $text, $utf8)
 
-$jobs = [Collections.Generic.List[object]]::new()
+# One launch for each scene and size (2.14.4): with -Audit, the Edge that takes the screenshot writes the audit too.
+$jobs = [Collections.Generic.Queue[object]]::new()
 foreach ($size in $Sizes) {
     foreach ($scene in $Scenes) {
         $width = $size.Split('x')[0]
-        if ($Styles) { $jobs.Add(@{ scene = $scene; size = $size; kind = 'dump'; out = Join-Path $OutDir "$scene-$width.styles.txt" }); continue }
-        $jobs.Add(@{ scene = $scene; size = $size; kind = 'shot'; out = Join-Path $OutDir "$scene-$width.png" })
-        if ($Audit) { $jobs.Add(@{ scene = $scene; size = $size; kind = 'dump'; out = Join-Path $OutDir "$scene-$width.json" }) }
+        $job = @{ scene = $scene; size = $size; tries = 0 }
+        if ($Styles) { $job.result = Join-Path $OutDir "$scene-$width.styles.txt" }
+        else {
+            $job.shot = Join-Path $OutDir "$scene-$width.png"
+            if ($Audit) { $job.result = Join-Path $OutDir "$scene-$width.json" }
+        }
+        $jobs.Enqueue($job)
     }
 }
+$outputs = $jobs.Count * ($Audit -and -not $Styles ? 2 : 1)
 
 $running = [Collections.Generic.List[object]]::new()
 # 2.14.0: Edge runs at idle priority, so a run gives way to whatever else the computer is doing.
@@ -97,50 +128,48 @@ function Set-IdlePriority {
         if ($found -and $found.PriorityClass -ne 'Idle') { try { $found.PriorityClass = 'Idle' } catch { } }
     }
 }
-function Complete-Job($job) {
-    if ($job.kind -eq 'dump') {
-        # Edge can still hold the file for a moment after it exits.
-        $html = ''
-        for ($try = 0; $try -lt 40; $try++) {
-            try { $html = [IO.File]::ReadAllText($job.temp); if ($html.Contains('auditResult')) { break } } catch { }
-            Start-Sleep -Milliseconds 250
-        }
-        $match = [regex]::Match($html, '<pre id="auditResult"[^>]*>([\s\S]*?)</pre>')
-        $value = if ($match.Success) { [Net.WebUtility]::HtmlDecode($match.Groups[1].Value) } else { '{"scene":"' + $job.scene + '","failed":true}' }
-        [IO.File]::WriteAllText($job.out, $value, $utf8)
-        try { [IO.File]::Delete($job.temp) } catch { }
-    }
-}
-foreach ($job in $jobs) {
-    while ($running.Count -ge $Parallel) {
-        foreach ($item in @($running)) {
-            if ($item.process.HasExited) { Complete-Job $item.job; [void]$running.Remove($item) }
-            elseif (((Get-Date) - $item.started).TotalSeconds -gt 90) { $item.process.Kill(); [void]$running.Remove($item); "timed out: $($item.job.scene)" }
-        }
-        Set-IdlePriority
-        Start-Sleep -Milliseconds 100
-    }
-    # A new profile for each scene: one still in use would take the new Edge's page and drop it,
+$launches = 0
+function Start-Edge($job) {
+    # A new profile for each launch: one still in use would take the new Edge's page and drop it,
     # and a reused one would carry over what the last scene saved (the Conservatory's tab, for example).
-    $edgeProfile = "$copy-edge$($jobs.IndexOf($job))"
+    $edgeProfile = "$copy-edge$script:launches"
+    # What Edge prints goes in the copy (2.14.4), so the folder for the outputs gets only those.
+    $printed = Join-Path $copy "edge$script:launches"
+    $script:launches++
     $url = 'file:///' + ($page -replace '\\', '/') + "?scene=$($job.scene)&textsize=$TextSize"
-    $arguments = @('--headless=new', '--disable-gpu', '--allow-file-access-from-files', "--user-data-dir=`"$edgeProfile`"", "--window-size=$($job.size.Replace('x', ','))", '--force-device-scale-factor=1', '--virtual-time-budget=3500')
-    if ($job.kind -eq 'shot') {
-        $arguments += @("--screenshot=`"$($job.out)`"", "`"$url`"")
-        $process = Start-Process $edge -ArgumentList $arguments -PassThru -WindowStyle Hidden
-    } else {
-        $job.temp = "$($job.out).dom"
-        $arguments += @('--dump-dom', "`"$url`"")
-        $process = Start-Process $edge -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $job.temp -RedirectStandardError "$($job.out).err"
+    $arguments = $quiet + @("--user-data-dir=`"$edgeProfile`"", "--window-size=$($job.size.Replace('x', ','))", '--force-device-scale-factor=1', '--virtual-time-budget=3500')
+    $redirect = @{ RedirectStandardError = "$printed.err" }
+    if ($job.shot) { $arguments += "--screenshot=`"$($job.shot)`"" }
+    # The audit's or the styles' result is in the page's HTML.
+    if ($job.result) { $arguments += '--dump-dom'; $redirect.RedirectStandardOutput = "$printed.dom" }
+    $process = Start-Process $edge -ArgumentList ($arguments + "`"$url`"") -PassThru -WindowStyle Hidden @redirect
+    @{ process = $process; job = $job; started = Get-Date; dom = "$printed.dom" }
+}
+function Complete-Job($item) {
+    if (-not $item.job.result) { return }
+    $match = [regex]::Match((Read-Output $item.dom), '<pre id="auditResult"[^>]*>([\s\S]*?)</pre>')
+    $value = if ($match.Success) { [Net.WebUtility]::HtmlDecode($match.Groups[1].Value) } else { '{"scene":"' + $item.job.scene + '","failed":true}' }
+    [IO.File]::WriteAllText($item.job.result, $value, $utf8)
+}
+while ($jobs.Count -or $running.Count) {
+    foreach ($item in @($running)) {
+        if ($item.process.HasExited) {
+            Complete-Job $item
+            [void]$running.Remove($item)
+        } elseif (((Get-Date) - $item.started).TotalSeconds -gt $Timeout) {
+            # The whole tree (2.14.4): what Edge started goes with it.
+            $item.process.Kill($true)
+            [void]$running.Remove($item)
+            # 2.14.4: now and then Edge stalls and never writes what it was asked for (about one launch in a
+            # hundred with a screenshot), so a scene that timed out is tried once more.
+            if (++$item.job.tries -lt 2) { $jobs.Enqueue($item.job); "timed out: $($item.job.scene), trying again" }
+            else { "timed out: $($item.job.scene)" }
+        }
     }
-    $running.Add(@{ process = $process; job = $job; started = Get-Date })
+    while ($jobs.Count -and $running.Count -lt $Parallel) { $running.Add((Start-Edge $jobs.Dequeue())) }
+    Set-IdlePriority
+    Start-Sleep -Milliseconds 100
 }
-foreach ($item in @($running)) {
-    while (-not $item.process.HasExited -and ((Get-Date) - $item.started).TotalSeconds -le 90) { Set-IdlePriority; Start-Sleep -Milliseconds 100 }
-    if ($item.process.HasExited) { Complete-Job $item.job } else { $item.process.Kill(); "timed out: $($item.job.scene)" }
-}
-Start-Sleep -Milliseconds 500
-Get-ChildItem -LiteralPath $OutDir -Filter '*.err' | ForEach-Object { [IO.File]::Delete($_.FullName) }
-[IO.Directory]::Delete($copy, $true)
-Get-ChildItem -LiteralPath (Split-Path $copy) -Directory -Filter "$(Split-Path $copy -Leaf)-edge*" | ForEach-Object { try { [IO.Directory]::Delete($_.FullName, $true) } catch { } }
-"$($jobs.Count) outputs in $OutDir"
+Remove-Leftover $copy
+Get-ChildItem -LiteralPath (Split-Path $copy) -Directory -Filter "$(Split-Path $copy -Leaf)-edge*" | ForEach-Object { Remove-Leftover $_.FullName }
+"$outputs outputs in $OutDir"

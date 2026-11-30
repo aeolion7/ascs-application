@@ -619,6 +619,48 @@
                         setCpExercise(exerciseBefore211);
                         saveCounterpoint();
                         $("cpRulesPanel").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+                        // 2.14.4: a popover closed before the frame after it opened isn't drawn then. Rules drew its
+                        // list in that frame even when closed, and once, under load, after the reset below had left
+                        // it no exercise. Never drawn at all would mean it asked for no frame, and fails too. The
+                        // frames it asks for are run here, in order, as a frame would: waiting for real ones raced a
+                        // timer, which under this test's virtual time won almost every time.
+                        const rulesOnOpen = consPopovers.cpRules.onOpen;
+                        const rulesDrawn = [];
+                        consPopovers.cpRules.onOpen = () => { rulesDrawn.push($("cpRulesPanel").hidden ? "closed" : "open"); return rulesOnOpen(); };
+                        const pageFrame = window.requestAnimationFrame;
+                        const framesAsked = [];
+                        const runFrames = () => {
+                            for (let round = 0; round < 5 && framesAsked.length; round++) framesAsked.splice(0).forEach(callback => callback(performance.now()));
+                        };
+                        // 2.14.4: Rules keeps 16 px from the window's edge and opens where it did last time, as wide.
+                        // The leftward class every Conservatory popover gets set its right edge to the window's, and
+                        // its width follows its left: it opened squeezed against the edge, and each placement measured
+                        // the width the last one left it.
+                        const rulesAt = [];
+                        let drawnFirst = "";
+                        window.requestAnimationFrame = callback => framesAsked.push(callback);
+                        try {
+                            toggleConsPopover("cpRules", true);
+                            toggleConsPopover("cpRules", false);
+                            runFrames();
+                            toggleConsPopover("cpRules", true);
+                            runFrames();
+                            toggleConsPopover("cpRules", false);
+                            drawnFirst = rulesDrawn.join();
+                            for (let opening = 0; opening < 3; opening++) {
+                                toggleConsPopover("cpRules", true);
+                                runFrames();
+                                const box = $("cpRulesPanel").getBoundingClientRect();
+                                rulesAt.push(`left ${Math.round(box.left)} width ${Math.round(box.width)} margin ${Math.round(innerWidth - box.right)}`);
+                                toggleConsPopover("cpRules", false);
+                            }
+                        } finally {
+                            window.requestAnimationFrame = pageFrame;
+                            consPopovers.cpRules.onOpen = rulesOnOpen;
+                        }
+                        checks.push(["2.14.4: Rules closed before its next frame isn't drawn in it; opened, it is", drawnFirst === "open" ? [] : [drawnFirst || "never drawn"]]);
+                        const rulesMargin = Number(rulesAt[0].split(" ").at(-1));
+                        checks.push(["2.14.4: Rules keeps its margin from the window's edge and opens in the same place, as wide, each time", new Set(rulesAt).size === 1 && rulesMargin >= 16 ? [] : rulesAt]);
                         // 2.8.0: Progressions' Tab view and negative harmony.
                         consSections.show("progressions");
                         const viewBefore28 = prog.settings.view;

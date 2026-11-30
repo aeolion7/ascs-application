@@ -37,6 +37,11 @@ if (-not $Repo) { Stop-WithError "This file isn't in a git checkout of Maestro, 
 $Repo = [IO.Path]::GetFullPath($Repo).TrimEnd('\')
 $Main = 'master'
 $AhkExe = Join-Path $env:ProgramFiles 'AutoHotkey\v2\AutoHotkey64.exe'
+# The scripts that run on their own (2.14.4: listed once): ASCS.ahk and the two
+# workers it starts, which its parse doesn't cover. `check` parses each and
+# `isolate` copies each; the launcher stays out of a copy, since it would answer
+# Ctrl+Alt+Shift+A for the real Maestro.
+$AppScripts = @('ASCS.ahk', 'ASCS.DriveProbe.ahk', 'ASCS.HardwareProbe.ahk')
 $StatusFile = 'backup-status.ini'
 $TestMarker = 'test-build.txt'
 # Rebuilt by WebView2, so never worth copying.
@@ -51,13 +56,18 @@ $VersionSpots = @(
     @{ Name = 'calendar'; File = 'frontend\calendar.js'; Pattern = '(?<=//ASCS )[\d.]+(?=//EN)' }
 )
 
-# Runs git in the repo; stops on failure and returns its output. Not named Git:
-# names ignore case, so it would call itself instead of the program.
-function Invoke-Git {
-    $output = & git -C $Repo @args 2>&1
-    if ($LASTEXITCODE -ne 0) { Stop-WithError "git $($args -join ' ') failed:`n$($output -join "`n")" }
+# Runs git in a folder; stops on failure and returns its output (2.14.4: one
+# function for Invoke-Git and Invoke-GitIn, which each wrote this out).
+function Invoke-GitWith([string]$folder, [string[]]$arguments) {
+    $output = & git -C $folder @arguments 2>&1
+    if ($LASTEXITCODE -ne 0) { Stop-WithError "git $($arguments -join ' ') failed in ${folder}:`n$($output -join "`n")" }
     return $output | ForEach-Object { "$_" }
 }
+# git in the repo, and in the folder named first. Neither declares a parameter:
+# one named -folder would take git's own -f. Not named Git: names ignore case,
+# so it would call itself instead of the program.
+function Invoke-Git { Invoke-GitWith $Repo $args }
+function Invoke-GitIn { Invoke-GitWith $args[0] @($args | Select-Object -Skip 1) }
 
 function Measure-Commits([string]$range) {
     return [int](Invoke-Git rev-list --count $range)
@@ -255,13 +265,6 @@ function Invoke-CutRelease([string[]]$options) {
 
 # ---- commit-release (2.6.0)
 
-# Runs git in a given folder; stops on failure and returns its output.
-function Invoke-GitIn([string]$folder) {
-    $output = & git -C $folder @args 2>&1
-    if ($LASTEXITCODE -ne 0) { Stop-WithError "git $($args -join ' ') failed in ${folder}:`n$($output -join "`n")" }
-    return $output | ForEach-Object { "$_" }
-}
-
 # Stages everything in a release's checkout and commits it as v<version>, in
 # your own git name, once check --release passes; with --cut, cut-release
 # follows. Shows what it will do and asks first. Never on master, never
@@ -363,8 +366,7 @@ function Invoke-CommitRelease([string[]]$options) {
 # The AHK parse check: parses without running. The copy has to sit beside
 # ASCS.ahk for its #Includes, and it's always deleted.
 function Test-AhkParse([string]$folder) {
-    # The two workers run as their own scripts, so ASCS.ahk's parse doesn't cover them.
-    foreach ($script in 'ASCS.ahk', 'ASCS.DriveProbe.ahk', 'ASCS.HardwareProbe.ahk') {
+    foreach ($script in $AppScripts) {
         if (-not (Test-Path -LiteralPath (Join-Path $folder $script))) { continue }
         $problem = Test-AhkScriptParse $folder $script
         if ($problem) { return "${script}: $problem" }
@@ -1248,7 +1250,10 @@ function Invoke-Doctor([string[]]$options) {
     $everything = @("$env:ProgramFiles\Everything\Everything.exe", "${env:ProgramFiles(x86)}\Everything\Everything.exe", "$env:LOCALAPPDATA\Programs\Everything\Everything.exe") |
         Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if ($everything) { Write-Finding 'OK' 'Everything, for file search' } else { Write-Finding '--' 'No Everything: file search is off' }
-    if (Test-Path -LiteralPath "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") { Write-Finding 'OK' 'Microsoft Edge, for the tests and previews' }
+    # Where run-tests.ps1 and preview.ps1 look.
+    $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
+        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if ($edge) { Write-Finding 'OK' 'Microsoft Edge, for the tests and previews' }
     else { Write-Finding '--' 'No Microsoft Edge: the frontend tests and previews need it' }
     $radicale = Join-Path $data 'radicale'
     $parts = @('venv\Scripts\pythonw.exe', 'config', 'users' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $radicale $_)) })
@@ -1344,9 +1349,7 @@ function Invoke-Doctor([string[]]$options) {
 $IsolateMarker = 'isolate.txt'
 $IsolateMain = 'ASCS-Isolated.ahk'
 $IsolatePort = 5233
-# What a copy holds: the scripts that run and what they include. The launcher
-# stays out: it would answer Ctrl+Alt+Shift+A for the real Maestro.
-$IsolateFiles = @('ASCS.ahk', 'ASCS.DriveProbe.ahk', 'ASCS.HardwareProbe.ahk')
+# What a copy holds: the scripts that run ($AppScripts) and what they include.
 $IsolateFolders = @('lib', 'webview', 'frontend')
 # Built-ins that can act outside the copy. Calls are rewritten to the hook's
 # Isolate_ versions, which act only inside it (tools\cli\isolate-hook.ahk).
@@ -1538,12 +1541,14 @@ function New-IsolatedCopy([string]$source, [int]$seconds, [string]$probes, [swit
             $from = Join-Path $source $folder
             if (Test-Path -LiteralPath $from) { Copy-Item -LiteralPath $from -Destination (Join-Path $copy $folder) -Recurse }
         }
-        foreach ($file in $IsolateFiles) {
+        $scripts = @()
+        foreach ($file in $AppScripts) {
             $from = Join-Path $source $file
             if (-not (Test-Path -LiteralPath $from)) { continue }
             $main = $file -eq 'ASCS.ahk'
             $text = ConvertTo-IsolatedScript ([IO.File]::ReadAllText($from)) -Entry -Probes:($main -and [bool]$probes) -Main:$main -Drive:($main -and $Drive)
-            [IO.File]::WriteAllText((Join-Path $copy $(if ($main) { $IsolateMain } else { $file })), $text, $utf8)
+            $scripts += if ($main) { $IsolateMain } else { $file }
+            [IO.File]::WriteAllText((Join-Path $copy $scripts[-1]), $text, $utf8)
         }
         foreach ($item in (Get-ChildItem -LiteralPath $copy -Recurse -File -Filter *.ahk | Where-Object { $_.DirectoryName -ne $copy })) {
             [IO.File]::WriteAllText($item.FullName, (ConvertTo-IsolatedScript ([IO.File]::ReadAllText($item.FullName))), $utf8)
@@ -1558,8 +1563,8 @@ function New-IsolatedCopy([string]$source, [int]$seconds, [string]$probes, [swit
 
         $hazards = @(Find-IsolationHazards $copy)
         if ($hazards.Count) { throw "The copy could still act outside itself, so it was deleted:`n" + (($hazards | ForEach-Object { "  $_" }) -join "`n") }
-        foreach ($file in @($IsolateMain, 'ASCS.DriveProbe.ahk', 'ASCS.HardwareProbe.ahk')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $copy $file))) { continue }
+        # Each script the copy runs, as it was written.
+        foreach ($file in $scripts) {
             $problem = Test-AhkScriptParse $copy $file
             if ($problem) { throw "The copy's $file doesn't parse, so it was deleted:`n$problem" }
         }
@@ -1645,6 +1650,7 @@ function Get-DriveMedian($values) {
 function Get-DrivePlanOf($result) {
     if ($result.ContainsKey('sizes')) { return 'walk' }
     if ($result.ContainsKey('hidden')) { return 'idle' }
+    if ($result.ContainsKey('load')) { return 'load' }
     if ($result.ContainsKey('checks')) { return 'pass' }
     return 'unknown'
 }
@@ -1681,6 +1687,21 @@ function Get-DriveMetrics([object[]]$runs) {
             & $add "Memory, $label" 'MB' 25 ($warm | ForEach-Object { $_[$part].workingMB })
             & $add "Frames drawn, $label" '' 30 ($warm | ForEach-Object { $_[$part].frames })
         }
+    } elseif ($plan -eq 'load') {
+        # 2.14.4: the page's own times are from when it was asked for. The hook
+        # looks for Ready every 100 ms, so its time moves in steps of about 100.
+        & $add 'Page ready as the hook saw it (100 ms checks)' 'ms' 150 ($warm | ForEach-Object { $_.load.host.pageReady })
+        & $add 'Last stylesheet arrived, in the page' 'ms' 20 ($warm | ForEach-Object { $_.load.sheets.lastEnd })
+        & $add 'Last script arrived, in the page' 'ms' 20 ($warm | ForEach-Object { $_.load.scripts.lastEnd })
+        & $add 'HTML parsed and its scripts run' 'ms' 20 ($warm | ForEach-Object { $_.load.domContentLoaded })
+        & $add 'DOMContentLoaded handlers' 'ms' 20 ($warm | ForEach-Object { $_.load.domContentLoadedMs })
+        & $add 'Everything loaded' 'ms' 20 ($warm | ForEach-Object { $_.load.loaded })
+        & $add 'Ready, in the page' 'ms' 20 ($warm | ForEach-Object { $_.load.ready })
+        & $add 'Scripts' '' 0 ($warm | ForEach-Object { $_.load.scripts.count })
+        & $add 'Scripts run before Ready, app.js the last' '' 0 ($warm | ForEach-Object { $_.load.readyScript })
+        & $add 'Stylesheets' '' 0 ($warm | ForEach-Object { $_.load.sheets.count })
+        & $add 'Long tasks before Ready' 'ms' 25 ($warm | ForEach-Object { (@($_.load.longTasks) | ForEach-Object { $_.ms } | Measure-Object -Sum).Sum })
+        & $add 'Script time in long frames before Ready' 'ms' 25 ($warm | ForEach-Object { if ($_.load.longFramesSeen) { ($_.load.scriptMsByFile.Values | Measure-Object -Sum).Sum } })
     }
     $errors = ($runs | ForEach-Object { @($_.errorsAll).Where({ $null -ne $_ }).Count } | Measure-Object -Sum).Sum
     $metrics.Add([pscustomobject]@{ Name = 'Errors in the page, all runs'; Unit = ''; Noise = 0; Value = [double]$errors })

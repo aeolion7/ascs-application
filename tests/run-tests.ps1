@@ -5,6 +5,8 @@
       * timers   no timer is set both repeating and one-shot
       * startup  hotkeys wait for the window, the start notices, the daily backup waits for start-up,
                  and no script keeps a key history
+      * chords   tests\chords.tests.ps1 (2.14.4) — Super chords pressed as a keyboard presses them,
+                 with two key codes no keyboard has standing in for Super and a letter
       * webview  (2.14.1) the WebView stays a page: no host objects or DevTools, WebViewToo's folder
                  mapping dropped, navigation and messages only from Maestro's page, each page's CSP
       * frontend tests\frontend.tests.html — the frontend modules' pure logic, in headless Edge
@@ -12,7 +14,8 @@
                  for WebView2: every view opens without script errors, every message it sends is
                  in ASCS.ahk's allowlist, and (2.2.0) loading shapes, motion and the seven type sizes
       * cli      tests\cli.tests.ps1 — the maestro command, against throwaway repositories
-    None of them touches the running Maestro or the data folder.
+    None of them touches the running Maestro or the data folder; the chords suite's two key
+    codes go to the window in front, which ignores them.
     Usage:  pwsh -File tests\run-tests.ps1      Exit code 0 when everything passes.
 #>
 $ErrorActionPreference = "Stop"
@@ -160,10 +163,14 @@ $keyHistory = [regex]::Match($main, '(?m)^KeyHistory\((\d+)\)').Groups[1].Value
 $readsPriorKey = ($main -match 'A_PriorKey') -or @(Get-ChildItem -LiteralPath (Join-Path $root "lib") -Filter *.ahk -Recurse | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw -Encoding utf8) -match 'A_PriorKey' }).Count -gt 0
 # 2.14.3: every Super chord, written or registered as Maestro runs, waits on
 # SuperChordAllowed, so a hook that still believes Super is held can't turn letters into chords.
-$hotIf = ''; $unguardedChords = @(); $guardedReload = $false
+# 2.14.4: all but one, on a key code no keyboard has, ahead of the rest, which keeps
+# Super a chord key as it goes down (the chords suite shows why).
+$hotIf = ''; $unguardedChords = @(); $guardedReload = $false; $keepers = @(); $guardedSeen = $false
 foreach ($line in ($keys -split "`r?`n")) {
     if ($line -match '^#HotIf\b\s*(.*)$') { $hotIf = $Matches[1].Trim() }
+    elseif ($line -match '^F24 & vk9[7-9a-fA-F]::return\s*$' -and $hotIf -eq '' -and -not $guardedSeen) { $keepers += $line }
     elseif ($line -match '^F24 & .*::' -and $hotIf -ne 'SuperChordAllowed()') { $unguardedChords += $line }
+    elseif ($line -match '^F24 & .*::') { $guardedSeen = $true }
     elseif ($line -match '^\$\^!\+a::' -and $hotIf -ne '') { $guardedReload = $true }
 }
 $registering = @([regex]::Matches($keys, '(?ms)^\w+\([^\r\n]*\) \{\r?\n.*?^\}') | Where-Object { $_.Value.Contains('"F24 & "') } | ForEach-Object { $_.Value })
@@ -193,6 +200,7 @@ $checks = [ordered]@{
     "but the two a Super tap needs" = (-not $readsPriorKey -or ($keyHistory -match '^\d+$' -and [int]$keyHistory -ge 2))
     "the launcher keeps none" = ($launcher -match '(?m)^KeyHistory\(0\)' -and $launcher -notmatch 'A_PriorKey')
     "every Super chord written out waits on SuperChordAllowed" = ([regex]::Matches($keys, '(?m)^F24 & ').Count -gt 0 -and $unguardedChords.Count -eq 0)
+    "but one, on a key code no keyboard has, ahead of the rest" = ($keepers.Count -eq 1)
     "and so does every one registered as Maestro runs" = ($registering.Count -ge 2 -and $unguardedRegistering.Count -eq 0)
     "but the reload keys don't" = (-not $guardedReload)
     "which asks Windows whether Super is down" = ($keys -match '(?s)SuperChordAllowed\(\*\) \{.*?GetKeyState\("F24"\).*?SuperChordRefusal\(')
@@ -201,6 +209,10 @@ $checks = [ordered]@{
 $bad = @($checks.Keys | Where-Object { -not $checks[$_] })
 $report = @("PASS $($checks.Count - $bad.Count) FAIL $($bad.Count)") + @($bad | ForEach-Object { "FAIL: $_" })
 if (-not (Show-Result "startup" ($report -join "`n"))) { $failed = $true }
+
+# --- 2.14.4: Super chords, pressed as a keyboard presses them
+$text = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot "chords.tests.ps1") 2>&1 | ForEach-Object { "$_" }) -join "`n"
+if (-not (Show-Result "chords" $text)) { $failed = $true }
 
 # --- 2.14.1: the WebView stays a page. WebViewToo gives every *.localhost page a
 # host object that reaches any AutoHotkey function, and maps its working folder
@@ -284,11 +296,15 @@ $edge = @(
     "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $edge) { throw "Microsoft Edge was not found." }
+# 2.14.4: a new profile signed in to Windows' Microsoft account, started Edge Sync and looked for
+# updates. These keep the browser to the page, as in tests\preview\preview.ps1.
+$edgeQuiet = @("--headless=new", "--disable-gpu", "--allow-file-access-from-files", "--no-first-run", "--disable-sync",
+    "--disable-features=msImplicitSignin", "--disable-background-networking", "--disable-component-update")
 $dom = Join-Path $work "palette.html"
 $url = "file:///" + ($root.Replace('\', '/')) + "/tests/frontend.tests.html"
-$process = Start-Process $edge -ArgumentList "--headless=new", "--disable-gpu", "--allow-file-access-from-files", "--user-data-dir=`"$work\edge`"",
-    "--virtual-time-budget=2000", "--dump-dom", $url -RedirectStandardOutput $dom -RedirectStandardError (Join-Path $work "edge.err") -PassThru -NoNewWindow
-if (-not $process.WaitForExit(40000)) { $process.Kill(); throw "Edge timed out." }
+$process = Start-Process $edge -ArgumentList ($edgeQuiet + @("--user-data-dir=`"$work\edge`"",
+    "--virtual-time-budget=2000", "--dump-dom", $url)) -RedirectStandardOutput $dom -RedirectStandardError (Join-Path $work "edge.err") -PassThru -NoNewWindow
+if (-not $process.WaitForExit(40000)) { $process.Kill($true); throw "Edge timed out." }
 $html = Get-Content $dom -Raw -Encoding utf8
 $match = [regex]::Match($html, '<pre id="results">([\s\S]*?)</pre>')
 $text = if ($match.Success) { [Net.WebUtility]::HtmlDecode($match.Groups[1].Value) } else { "" }
@@ -321,9 +337,9 @@ $dom = Join-Path $work "smoke.out.html"
 $url = "file:///" + $smokePage.Replace('\', '/')
 # Virtual time, so the budget costs no real time. 2.2.0's checks wait for
 # things that move (counting, sliding), which outran 6 s.
-$process = Start-Process $edge -ArgumentList "--headless=new", "--disable-gpu", "--allow-file-access-from-files", "--user-data-dir=`"$work\edge`"", "--window-size=1600,1000",
-    "--virtual-time-budget=20000", "--dump-dom", $url -RedirectStandardOutput $dom -RedirectStandardError (Join-Path $work "smoke.err") -PassThru -NoNewWindow
-if (-not $process.WaitForExit(60000)) { $process.Kill(); throw "Edge timed out on the smoke test." }
+$process = Start-Process $edge -ArgumentList ($edgeQuiet + @("--user-data-dir=`"$work\edge`"", "--window-size=1600,1000",
+    "--virtual-time-budget=20000", "--dump-dom", $url)) -RedirectStandardOutput $dom -RedirectStandardError (Join-Path $work "smoke.err") -PassThru -NoNewWindow
+if (-not $process.WaitForExit(60000)) { $process.Kill($true); throw "Edge timed out on the smoke test." }
 $html = Get-Content $dom -Raw -Encoding utf8
 $match = [regex]::Match($html, '<pre id="results">([\s\S]*?)</pre>')
 $text = if ($match.Success) { [Net.WebUtility]::HtmlDecode($match.Groups[1].Value) } else { "" }

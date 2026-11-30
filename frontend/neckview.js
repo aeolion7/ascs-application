@@ -793,7 +793,11 @@ function toggleConsPopover(name, open = consPopovers[name].panel.hidden) {
     pop.panel.hidden = !open;
     pop.button.setAttribute("aria-expanded", String(open));
     if (open) placeConsPopover(pop.panel);
-    if (open) requestAnimationFrame(() => (pop.onOpen?.() ?? pop.panel.querySelector('[aria-pressed="true"], select, input'))?.focus());
+    // Drawn and focused in the next frame, unless closed by then (2.14.4).
+    if (open) requestAnimationFrame(() => {
+        if (pop.panel.hidden) return;
+        (pop.onOpen?.() ?? pop.panel.querySelector('[aria-pressed="true"], select, input'))?.focus();
+    });
 }
 
 // A popover that would run past its module's right edge opens leftward,

@@ -359,12 +359,13 @@ pwsh -File C:\Maestro\tests\run-tests.ps1
 
 - **core:** `tests\core.tests.ahk` covers `lib\ASCS.Core.ahk`: every validator and parser, with hostile input; and the helper that saves songs, exercises and rhythms, on a folder of its own.
 - **timers** and **startup:** no timer is set both repeating and once; the startup scripts behave.
+- **chords:** `tests\chords.tests.ps1` presses Super chords as a keyboard does, with two key codes no keyboard has standing in for Super and a letter: a chord fires while Super is held and is refused while Windows has Super up.
 - **webview:** each window keeps host objects and DevTools off, drops WebViewToo's folder mapping and takes navigation and messages only from Maestro's page, and each page keeps its Content Security Policy.
 - **frontend:** `tests\frontend.tests.html`, in headless Edge, covers every pure frontend module, with hostile input.
 - **smoke:** `tests\smoke.js` runs the real page with a stand-in for WebView2: every view opens without a script error, every message is in the allowlist, every text is one of the seven sizes, every control is in the house style, and each feature's main paths work.
 - **cli:** `tests\cli.tests.ps1` covers the `maestro` command against throwaway repositories.
 
-`tests\preview\preview.ps1` screenshots the real page in any state, at any window and text size, and `-Audit` measures each scene (text sizes, contrast, overflow, focus rings). Its browsers run at idle priority, so a long run gives way to everything else. The tests never touch the running Maestro or `data\`.
+`tests\preview\preview.ps1` screenshots the real page in any state, at any window and text size, and `-Audit` measures each scene (text sizes, contrast, overflow, focus rings). Its browsers run at idle priority, so a long run gives way to everything else, and a scene whose browser stalls is tried once more. The tests never touch the running Maestro or `data\` (the chords suite's key codes go to the window in front, which ignores them), and their browsers don't use Edge Sync.
 
 Hotkeys, WebView behavior and window management need the real desktop, so releases are also checked by hand. Each pass's results are in the CHANGELOG.
 
@@ -402,7 +403,7 @@ The current version, and each release's contents, checks and manual results, are
 
 ## 14. Development Roadmap
 
-**Next:** the consolidation the codebase audit found, removing and merging code in stages that each prove nothing changed; then the large manual pass, which covers both the features still to be checked by hand and the consolidated code.
+**Next:** the large manual pass, which covers both the features still to be checked by hand and the code the audit consolidated.
 
 **Planned, in order:**
 

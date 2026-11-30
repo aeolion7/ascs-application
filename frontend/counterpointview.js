@@ -1420,6 +1420,12 @@ function placeCpNew() {
 
 function placeCpOverPage(panel, anchor, align) {
     if (panel.hidden) return;
+    // Measured at its own width (2.14.4). The leftward class every Conservatory
+    // popover gets when it runs past its module set Rules' right edge to the
+    // window's, and Rules' width follows its left: each placement measured the
+    // width the last one left it, so it moved and changed width every time.
+    panel.classList.remove("is-end");
+    panel.style.left = "0px";
     const chip = anchor.getBoundingClientRect();
     const from = align === "end" ? chip.right - panel.offsetWidth : chip.left;
     const left = Math.max(16, Math.min(from, innerWidth - panel.offsetWidth - 16));

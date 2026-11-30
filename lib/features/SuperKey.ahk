@@ -24,7 +24,8 @@ SuperPress() {
 }
 
 ; Every Super chord waits on this (2.14.3; SuperChordRefusal in the core says
-; why). A chord it refuses doesn't fire, and its key goes through as itself.
+; why), asked as the chord's key goes down. A chord it refuses doesn't fire, and
+; its key goes through as itself.
 SuperChordAllowed(*) {
     state := SuperPress()
     windowsDown := GetKeyState("F24")
@@ -39,6 +40,14 @@ SuperChordAllowed(*) {
     }
     return false
 }
+
+; 2.14.4: as Super goes down, before Windows has it down, AutoHotkey asks
+; whether any Super chord could fire, and with every chord waiting on
+; SuperChordAllowed the answer was no, so the whole press was plain Super and
+; 2.14.3 refused every chord. This one, on a key code no keyboard sends,
+; always answers yes, and must come before the others: the check is then asked
+; only as a chord's key goes down. Its test is the chords suite in run-tests.ps1.
+F24 & vk97::return
 
 #HotIf SuperChordAllowed()
 F24 & Space::ShowCommandLauncher()

@@ -187,6 +187,11 @@ $run = Invoke-Cli $r @('check', '--quick')
 Add-Check 'check: a syntax error fails' ($run.code -ne 0 -and $run.text -match 'Parse:\s+FAILED') $run.text
 Add-Check 'check: and still leaves no copy' (-not (Test-Path "$($r.work)\_syntaxcheck.ahk"))
 [IO.File]::WriteAllText("$($r.work)\ASCS.ahk", $fake)
+# 2.14.4: the workers are parsed too, from the one list of the app's scripts.
+[IO.File]::WriteAllText("$($r.work)\ASCS.DriveProbe.ahk", $fake + 'if (' + "`r`n")
+$run = Invoke-Cli $r @('check', '--quick')
+Add-Check "check: a worker's syntax error fails, by name" ($run.code -ne 0 -and $run.text -match 'Parse:\s+FAILED' -and $run.text -match 'ASCS\.DriveProbe\.ahk:') $run.text
+[IO.File]::Delete("$($r.work)\ASCS.DriveProbe.ahk")
 [IO.File]::WriteAllText("$($r.work)\hidden.js", 'a' + [char]0x200B + 'b')
 $run = Invoke-Cli $r @('check', '--quick')
 Add-Check 'check: a zero-width character is found' ($run.code -ne 0 -and $run.text -match 'hidden\.js') $run.text
@@ -242,6 +247,16 @@ $run = Invoke-Cli $r @('drive', '--compare', "$($r.base)\drive-before", "$($r.ba
 Add-Check 'drive --compare: more memory is WORSE' ($run.code -eq 0 -and $run.text -match 'Memory, hidden\s+500 MB\s+600 MB\s+\+20%\s+WORSE' -and $run.text -match '1 figure\(s\) worse') $run.text
 $run = Invoke-Cli $r @('drive', '--compare', "$($r.base)\drive-before", "$($r.base)\drive-walk")
 Add-Check 'drive --compare: different plans are refused' ($run.code -ne 0 -and $run.text -match 'different plans \(idle and walk\)') $run.text
+# 2.14.4: the load plan's figures: when the page's parts arrived and ran, and what ran long before Ready.
+$loadRun = { param($ready, $frames) '{"ok":true,"load":{"host":{"pageReady":900},"scripts":{"count":69,"lastEnd":120},"sheets":{"count":29,"lastEnd":80},"domContentLoaded":300,"domContentLoadedMs":40,"loaded":350,"ready":' + $ready + ',"longTasks":[{"start":200,"ms":60},{"start":330,"ms":70}],"longFramesSeen":' + $frames + ',"scriptMsByFile":{"app.js":30,"dom.js":12}},"errorsAll":[]}' }
+[IO.Directory]::CreateDirectory("$($r.base)\drive-load") | Out-Null
+foreach ($set in @(@(1, 999), @(2, 400), @(3, 420))) { [IO.File]::WriteAllText("$($r.base)\drive-load\result-$($set[0]).json", (& $loadRun $set[1] 'true')) }
+$run = Invoke-Cli $r @('drive', '--summary', "$($r.base)\drive-load")
+Add-Check 'drive --summary: the load plan, from when the page was asked for' ($run.code -eq 0 -and $run.text -match 'Plan load: 3 run' -and $run.text -match 'Ready, in the page\s+410 ms' -and $run.text -match 'Scripts\s+69(\s|$)' -and $run.text -match 'Long tasks before Ready\s+130 ms' -and $run.text -match 'Script time in long frames before Ready\s+42 ms') $run.text
+[IO.Directory]::CreateDirectory("$($r.base)\drive-load-blind") | Out-Null
+foreach ($n in 1, 2) { [IO.File]::WriteAllText("$($r.base)\drive-load-blind\result-$n.json", (& $loadRun 400 'false')) }
+$run = Invoke-Cli $r @('drive', '--summary', "$($r.base)\drive-load-blind")
+Add-Check "drive --summary: a page that can't report long frames shows none" ($run.code -eq 0 -and $run.text -match 'Script time in long frames before Ready\s+-') $run.text
 # A large-pass plan (2.12.1): its checks counted, the failures and the user's listed.
 [IO.Directory]::CreateDirectory("$($r.base)\drive-pass") | Out-Null
 [IO.File]::WriteAllText("$($r.base)\drive-pass\result-1.json", '{"ok":true,"checks":[{"item":"7","part":"loop on the beat","ok":true,"detail":""},{"item":"9","part":"file written","ok":false,"detail":"missing"},{"item":"2","part":"a tuner","ok":null,"detail":"by ear"}],"errorsAll":[]}')
@@ -771,6 +786,8 @@ Add-Check 'isolate this checkout: exit 0' ($run.code -eq 0 -and $copy) $run.text
 if ($copy) {
     Add-Check 'isolate this checkout: no data of yours' (-not (Test-Path "$copy\data\secrets.ini") -and @(Get-ChildItem "$copy\data" -Name).Count -eq 1)
     Add-Check 'isolate this checkout: no launcher' (-not (Test-Path "$copy\ASCS.Launcher.ahk"))
+    # 2.14.4: the app's scripts, from the one list: the main one under the copy's name, and both workers.
+    Add-Check "isolate this checkout: the app's scripts" ((Test-Path "$copy\ASCS-Isolated.ahk") -and -not (Test-Path "$copy\ASCS.ahk") -and (Test-Path "$copy\ASCS.DriveProbe.ahk") -and (Test-Path "$copy\ASCS.HardwareProbe.ahk"))
     $games = [IO.File]::ReadAllText("$copy\lib\features\Games.ahk")
     Add-Check 'isolate this checkout: game launches are guarded' ($games.Contains('Isolate_Run("steam://') -and $games -notmatch '(?<![\w.])Run\(')
     $desktops = [IO.File]::ReadAllText("$copy\lib\features\Desktops.ahk")
@@ -812,19 +829,35 @@ $stylesScenes = 'sounds-output,shift-system,conservatory-quiz-options'
 # The first run is watched: its browsers run at idle priority (2.14.0). A browser lowered every
 # two seconds can be seen at Edge's own priority before its first lowering, so only one past that counts.
 $dump = Start-Process pwsh -ArgumentList '-NoProfile', '-File', "`"$checkout\tests\preview\preview.ps1`"", '-OutDir', "`"$scratch\styles-a`"", '-Styles', '-Scenes', $stylesScenes -PassThru -WindowStyle Hidden
-$idleSeen = 0; $otherSeen = 0
+$idleSeen = 0; $otherSeen = 0; $browsers = @{}
 while (-not $dump.HasExited) {
     foreach ($edgeProcess in Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -Property ProcessId, CommandLine, CreationDate) {
-        if (-not "$($edgeProcess.CommandLine)".Contains("ascs-preview-$($dump.Id)-edge") -or ((Get-Date) - $edgeProcess.CreationDate).TotalSeconds -lt 2.5) { continue }
+        $line = "$($edgeProcess.CommandLine)"
+        if (-not $line.Contains("ascs-preview-$($dump.Id)-edge")) { continue }
+        # 2.14.4: what each browser was started with (its own processes have a --type).
+        if (-not $line.Contains('--type=')) { $browsers[$edgeProcess.ProcessId] = $line }
+        if (((Get-Date) - $edgeProcess.CreationDate).TotalSeconds -lt 2.5) { continue }
         $found = Get-Process -Id $edgeProcess.ProcessId -ErrorAction SilentlyContinue
         if ($found) { if ($found.PriorityClass -eq 'Idle') { $idleSeen++ } else { $otherSeen++ } }
     }
     Start-Sleep -Milliseconds 250
 }
 Add-Check 'preview: its browsers run at idle priority' ($idleSeen -gt 0 -and $idleSeen -ge 9 * $otherSeen) "idle $idleSeen, other $otherSeen"
+# 2.14.4: a new profile signed in to Windows' Microsoft account and started Edge Sync.
+$signing = @($browsers.Values | Where-Object { -not ($_.Contains('--disable-sync') -and $_.Contains('--disable-features=msImplicitSignin')) })
+Add-Check 'preview: its browsers start without sync or signing in' ($browsers.Count -gt 0 -and -not $signing.Count) "browsers $($browsers.Count), signing in: $($signing -join "`n")"
 & pwsh -NoProfile -File "$checkout\tests\preview\preview.ps1" -OutDir "$scratch\styles-b" -Styles -Scenes $stylesScenes | Out-Null
 $compared = (& pwsh -NoProfile -File "$checkout\tests\preview\compare-styles.ps1" -Before "$scratch\styles-a" -After "$scratch\styles-b") -join "`n"
 Add-Check 'preview -Styles: two runs of the same scenes match' ($compared -match '3 scenes compared, 0 differ') $compared
+# 2.14.4: now and then Edge stalls before its screenshot. A launch past -Timeout is stopped with
+# everything it started and tried once more; -Timeout 0 makes every launch stall.
+$stall = Start-Process pwsh -ArgumentList '-NoProfile', '-File', "`"$checkout\tests\preview\preview.ps1`"", '-OutDir', "`"$scratch\preview-stall`"", '-Scenes', 'home', '-Timeout', '0' -PassThru -WindowStyle Hidden -RedirectStandardOutput "$scratch\preview-stall.txt"
+$stall.WaitForExit()
+$stallText = [IO.File]::ReadAllText("$scratch\preview-stall.txt")
+Add-Check 'preview: a stalled scene is tried once more' ($stallText -match 'timed out: home, trying again' -and $stallText -match '(?m)^timed out: home\r?$') $stallText
+$stallLeft = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -Property CommandLine | Where-Object { "$($_.CommandLine)".Contains("ascs-preview-$($stall.Id)") }).Count
+$stallLeft += @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter "ascs-preview-$($stall.Id)*").Count
+Add-Check 'preview: a stalled run leaves no browser or folder behind' ($stallLeft -eq 0) "$stallLeft left"
 
 # ---- try and status, with stand-ins for ASCS.ahk
 $standIn = @'
