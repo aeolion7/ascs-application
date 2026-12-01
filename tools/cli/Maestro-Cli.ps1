@@ -1651,6 +1651,8 @@ function Get-DrivePlanOf($result) {
     if ($result.ContainsKey('sizes')) { return 'walk' }
     if ($result.ContainsKey('hidden')) { return 'idle' }
     if ($result.ContainsKey('load')) { return 'load' }
+    if ($result.ContainsKey('chordCheckMs')) { return 'super' }
+    if ($result.ContainsKey('moves') -and $result.ContainsKey('desktops')) { return 'moves' }
     if ($result.ContainsKey('checks')) { return 'pass' }
     return 'unknown'
 }
@@ -1680,7 +1682,9 @@ function Get-DriveMetrics([object[]]$runs) {
         & $add 'Animations started, 10 s idle on the Podium' '' 1 ($warm | ForEach-Object { $_.idleHome.frameStarts })
         & $add 'Timeouts, 10 s idle on the Podium' '' 5 ($warm | ForEach-Object { $_.idleHome.timeouts })
     } elseif ($plan -eq 'idle') {
-        foreach ($part in 'podium', 'conservatory', 'hidden', 'shownAgain') {
+        # 2.14.5 added hiddenPageTold, a measured option; older results lack it.
+        foreach ($part in 'podium', 'conservatory', 'hidden', 'shownAgain', 'hiddenPageTold') {
+            if (-not $warm[0].ContainsKey($part)) { continue }
             $label = $warm[0][$part].label
             & $add "CPU, $label" 'ms/min' 1000 ($warm | ForEach-Object { $_[$part].cpuMsPerMin })
             & $add "AutoHotkey's CPU, $label" 'ms/min' 300 ($warm | ForEach-Object { $_[$part].hostCpuMsPerMin })
@@ -1702,6 +1706,46 @@ function Get-DriveMetrics([object[]]$runs) {
         & $add 'Stylesheets' '' 0 ($warm | ForEach-Object { $_.load.sheets.count })
         & $add 'Long tasks before Ready' 'ms' 25 ($warm | ForEach-Object { (@($_.load.longTasks) | ForEach-Object { $_.ms } | Measure-Object -Sum).Sum })
         & $add 'Script time in long frames before Ready' 'ms' 25 ($warm | ForEach-Object { if ($_.load.longFramesSeen) { ($_.load.scriptMsByFile.Values | Measure-Object -Sum).Sum } })
+    } elseif ($plan -eq 'super') {
+        # 2.14.5: Super's actions in Maestro itself, from each run's own medians.
+        & $add 'Showing Maestro: its own part' 'ms' 5 ($warm | ForEach-Object { $_.medians.showCachesDropped.hostMs })
+        & $add 'Showing Maestro: to its second frame' 'ms' 10 ($warm | ForEach-Object { $_.medians.showCachesDropped.secondFrameMs })
+        & $add 'Memory while hidden' 'MB' 25 ($warm | ForEach-Object { $_.medians.showCachesDropped.hiddenPrivateMB })
+        & $add 'Memory while hidden, caches kept' 'MB' 25 ($warm | ForEach-Object { $_.medians.showCachesKept.hiddenPrivateMB })
+        & $add 'Command palette drawn (Super + Space)' 'ms' 10 ($warm | ForEach-Object { $_.medians.palette.drawnMs })
+        & $add 'Command palette listed' 'ms' 20 ($warm | ForEach-Object { $_.medians.palette.listSettledMs })
+        & $add 'Recent games listed (Super + M5)' 'ms' 20 ($warm | ForEach-Object { $_.medians.recent.listSettledMs })
+        & $add 'Game notes window ready (Super + G)' 'ms' 20 ($warm | ForEach-Object { $_.medians.notes.readyMs })
+        & $add 'Arrangement saved (Super + S)' 'ms' 25 ($warm | ForEach-Object { $_.medians.saveMs })
+        & $add 'The check every chord waits on, 1,000 times' 'ms' 5 ($warm | ForEach-Object { $_.medians.chordCheckMs * 1000 })
+        # The two measured options (2.14.5 on); older results show "-".
+        & $add 'Option, page told it was hidden: frames while hidden' '' 30 ($warm | ForEach-Object { if ($_.medians.ContainsKey('showPageHidden')) { $_.medians.showPageHidden.framesWhileHidden } })
+        & $add 'Option, page told it was hidden: showing, to its second frame' 'ms' 10 ($warm | ForEach-Object { if ($_.medians.ContainsKey('showPageHidden')) { $_.medians.showPageHidden.secondFrameMs } })
+        & $add 'Option, page told it was hidden: memory while hidden' 'MB' 25 ($warm | ForEach-Object { if ($_.medians.ContainsKey('showPageHidden')) { $_.medians.showPageHidden.hiddenPrivateMB } })
+        & $add 'Option, notes window kept: shown again, first frame' 'ms' 10 ($warm | ForEach-Object { $_.medians.notes['firstFrameAgainMs'] })
+        & $add 'Notes window open: its page process' 'MB' 5 ($warm | ForEach-Object { $_.medians.notes['notesProcessOpenMB'] })
+        & $add 'Option, notes window kept: its page process while kept' 'MB' 5 ($warm | ForEach-Object { $_.medians.notes['notesProcessKeptMB'] })
+    } elseif ($plan -eq 'moves') {
+        # 2.14.5: Super + arrows on the drive's test window, and Super + a number.
+        # 2.14.5 refuses Up, then Left (a quarter starts with Left or Right), so
+        # from then that row is Up's maximize alone.
+        $labels = [ordered]@{ left = 'Super + Left'; right = 'Super + Right'; up = 'Super + Up'; down = 'Super + Down'; topleft = 'Super + Up, then Left'; righttop = 'Super + Right, then Up' }
+        foreach ($way in $labels.Keys) { & $add "Window moved ($($labels[$way]))" 'ms' 20 ($warm | ForEach-Object { if ($_.medians.moves.ContainsKey($way)) { $_.medians.moves[$way].movedMs } }) }
+        & $add 'Quarter landed (Super + Right, then Up)' 'ms' 20 ($warm | ForEach-Object { if ($_.medians.moves.ContainsKey('righttop')) { $_.medians.moves.righttop['settledMs'] } })
+        & $add 'Notices for Up, then Left (one each round since 2.14.5)' '' 0 ($warm | ForEach-Object { $_.medians['quarterNotices'] })
+        & $add 'Left from maximized lands as from normal (1 = yes)' '' 0 ($warm | ForEach-Object { if ($null -ne $_.medians['fromMaximizedSame']) { [int][bool]$_.medians['fromMaximizedSame'] } })
+        # The other window commands (2.14.5 on); older results show "-".
+        $windows = [ordered]@{
+            monitor = @('Window moved (Super + Shift + Left or Right)', 'movedMs'); arrange = @('Window placed (Super + R, one window)', 'movedMs')
+            paletteFocus = @('Minimized window active (chosen in the palette)', 'activeMs'); carry = @('Next desktop shown, window carried (Ctrl + Super + Left or Right)', 'desktopMs')
+            bringBack = @('Minimized window back (Super + Shift + Up)', 'activeMs'); bringBackGroup = @('Group back (Super + Shift + Down, then Up)', 'activeMs')
+        }
+        foreach ($kind in $windows.Keys) {
+            & $add $windows[$kind][0] 'ms' 20 ($warm | ForEach-Object { if ($_.medians.ContainsKey('windows') -and $_.medians.windows.ContainsKey($kind)) { $_.medians.windows[$kind][$windows[$kind][1]] } })
+            & $add "$($windows[$kind][0]): Maestro's own part" 'ms' 20 ($warm | ForEach-Object { if ($_.medians.ContainsKey('windows') -and $_.medians.windows.ContainsKey($kind)) { $_.medians.windows[$kind]['hostMs'] } })
+        }
+        & $add 'Desktop switched (Super + a number)' 'ms' 20 ($warm | ForEach-Object { $_.medians.desktops.currentMs })
+        & $add 'Moves refused (another window in front)' '' 0 ($warm | ForEach-Object { $_.refused })
     }
     $errors = ($runs | ForEach-Object { @($_.errorsAll).Where({ $null -ne $_ }).Count } | Measure-Object -Sum).Sum
     $metrics.Add([pscustomobject]@{ Name = 'Errors in the page, all runs'; Unit = ''; Noise = 0; Value = [double]$errors })

@@ -56,7 +56,7 @@
         row(5.25, 0, [["lctrl", "Ctrl", 1.25], ["code", "Code", 1.25], ["lalt", "Alt", 1.25], ["space", "Space", 6.25],
             ["ralt", "Alt", 1.25], ["super", "Super", 1.25], ["fn", "Fn", 1.25], ["rctrl", "Ctrl", 1.25]]);
         const special = {
-            code: { special: "macro", caption: "VS Code", note: "Code (F23): opens the selected files, the Explorer folder or the desktop in VS Code (Code key script)." },
+            code: { special: "macro", caption: "VS Code", note: "Code (F23): brings up VS Code, opening the files and folders selected in Explorer or on the desktop; minimizes it when it's already in front and maximized. Shift + Code opens a new window (Code key script)." },
             super: { special: "super", note: "Super (sends F24): the command key. Tap it to show or hide Maestro; hold it with another key to run a command." },
             fn: { note: "Fn: the keyboard's function layer, handled by the keyboard itself. Not used by Maestro." }
         };
@@ -102,10 +102,10 @@
         g: { title: "Game notes window", short: "Notes", cat: "apps", desc: "Opens or closes a small window over the game with the running game's notes. It doesn't take the focus until you click it." },
         s: { title: "Save arrangement", short: "Save", cat: "saved", desc: "Saves the visible window layout as the Default arrangement." },
         r: { title: "Restore arrangement", short: "Load", cat: "saved", desc: "Restores the Default arrangement, reusing open windows first." },
-        left: { title: "Snap left", short: "Snap", cat: "windows", desc: "Left half of the monitor; then ↑ or ↓ for a quadrant." },
-        right: { title: "Snap right", short: "Snap", cat: "windows", desc: "Right half of the monitor; then ↑ or ↓ for a quadrant." },
-        up: { title: "Maximize", short: "Max", cat: "windows", desc: "Maximizes the active window." },
-        down: { title: "Restore / minimize", short: "Min", cat: "windows", desc: "Restores a maximized window, otherwise minimizes it." },
+        left: { title: "Snap left", short: "Snap", cat: "windows", desc: "Left half of the monitor, at once; then ↑ or ↓ within 150 ms for a quarter." },
+        right: { title: "Snap right", short: "Snap", cat: "windows", desc: "Right half of the monitor, at once; then ↑ or ↓ within 150 ms for a quarter." },
+        up: { title: "Maximize", short: "Max", cat: "windows", desc: "Maximizes the active window. A quarter starts with ← or →, not ↑." },
+        down: { title: "Restore / minimize", short: "Min", cat: "windows", desc: "Restores a maximized window, otherwise minimizes it. A quarter starts with ← or →, not ↓." },
         // Macro keys with Super (1.7.0); without Super they stay with the macro script.
         m4: { title: "PSO session", short: "PSO", cat: "apps", desc: "Headphones on, Discord, then the Ephinea launcher; when the game closes, your audio comes back and Maestro offers to close Discord." },
         m5: { title: "Recent RetroArch games", short: "Retro", cat: "apps", desc: "Opens the palette on your recent RetroArch games; Enter plays one." },
@@ -121,7 +121,9 @@
         s: { title: "Save arrangement as…", short: "Save as", cat: "saved", desc: "Opens the palette on name entry; Enter saves the current window layout under that name." },
         r: { title: "Choose an arrangement", short: "Pick", cat: "saved", desc: "Opens the palette on your saved arrangements." },
         left: { title: "Move to monitor (left)", short: "Mon", cat: "windows", desc: "Moves the active window to the monitor on the left." },
-        right: { title: "Move to monitor (right)", short: "Mon", cat: "windows", desc: "Moves the active window to the monitor on the right." }
+        right: { title: "Move to monitor (right)", short: "Mon", cat: "windows", desc: "Moves the active window to the monitor on the right." },
+        up: { title: "Bring back minimized", short: "Back", cat: "windows", desc: "Brings back the window minimized last on this desktop, or the windows minimized together; again for the ones before." },
+        down: { title: "Minimize the others", short: "Others", cat: "windows", desc: "Minimizes every window on this desktop but the one in front, as one group that Shift + ↑ brings back." }
     };
 
     // ASCS owns C, D, F and P for the Shift layer. While one of them has no

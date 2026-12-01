@@ -3850,3 +3850,123 @@ SuperChordRefusal(pressStart, now, windowsDown) {
         return "Super has been down for over 30 s"
     return ""
 }
+
+; ---- An INI file built in memory (2.14.5) ----
+; IniWrite rewrites the whole file for each key, so saving an arrangement, some
+; 250 keys into a new file, took 0.1 to 2 s; built here and written once, the
+; same file takes under a millisecond. Keys go as IniWrite places them:
+; sections in the order first written, each key where it was first written
+; (written again, it keeps its place), names matched without regard to case.
+IniTextNew() {
+    sections := Map()
+    sections.CaseSense := "Off"
+    return { order: [], sections: sections }
+}
+
+IniTextSet(ini, section, key, value) {
+    section := String(section), key := String(key)      ; a Map tells 1 from "1"
+    if !ini.sections.Has(section) {
+        values := Map()
+        values.CaseSense := "Off"
+        ini.order.Push(section)
+        ini.sections[section] := { keys: [], values: values }
+    }
+    entry := ini.sections[section]
+    if !entry.values.Has(key)
+        entry.keys.Push(key)
+    entry.values[key] := String(value)
+}
+
+; The text IniWrite leaves: each line ended by CR LF, no blank lines between
+; sections. Write it as UTF-16, as IniWrite makes a new file.
+IniText(ini) {
+    text := ""
+    for section in ini.order {
+        entry := ini.sections[section]
+        text .= "[" section "]`r`n"
+        for key in entry.keys
+            text .= key "=" entry.values[key] "`r`n"
+    }
+    return text
+}
+
+; ---- Super + arrows (2.14.5) ----
+; Each arrow acts at once. A quarter is Left or Right, then Up or Down within
+; 150 ms: the half shows, then the quarter. Up or Down first, then Left or
+; Right, is refused with a notice saying how: Down has minimized the window, so
+; the side arrow would move whichever came forward, and Up has maximized it.
+; `last` is the arrow acted on within the last 150 ms, or "". The plan's kind is
+; "move" (target: the arrow), "quarter" (target: top-left and so on) or
+; "refuse" (target: the notice).
+WindowArrowPlan(last, direction) {
+    side := (direction = "left" || direction = "right")
+    lastSide := (last = "left" || last = "right")
+    if (lastSide && !side)
+        return { kind: "quarter", target: (direction = "up" ? "top-" : "bottom-") last }
+    if (last != "" && !lastSide && side)
+        return { kind: "refuse", target: WindowQuarterHint(last, direction) }
+    return { kind: "move", target: direction }
+}
+
+; The notice for Up or Down first, naming the quarter that was meant.
+WindowQuarterHint(vertical, side) {
+    named := (direction) => StrUpper(SubStr(direction, 1, 1)) SubStr(direction, 2)
+    return "Quarters start with Left or Right: Super + " named(side) ", then " named(vertical) "."
+}
+
+; ---- Bringing back minimized windows (2.14.5) ----
+; Every minimize is noted, newest last, as a group: one window, or the windows
+; Super + Shift + Down minimized together (the one in front first). A window
+; noted again leaves its old group for the new one. At most `cap` are kept.
+MinimizedNote(groups, windows, cap := 20) {
+    for hwnd in windows
+        MinimizedForget(groups, hwnd)
+    if windows.Length
+        groups.Push(windows.Clone())
+    while (groups.Length > cap)
+        groups.RemoveAt(1)
+    return groups
+}
+
+MinimizedForget(groups, hwnd) {
+    index := groups.Length
+    while (index >= 1) {
+        windows := groups[index]
+        position := windows.Length
+        while (position >= 1) {
+            if (windows[position] = hwnd)
+                windows.RemoveAt(position)
+            position--
+        }
+        if !windows.Length
+            groups.RemoveAt(index)
+        index--
+    }
+}
+
+; The windows to bring back: those of the newest group with any still minimized
+; on this desktop, in the group's order. stateOf(hwnd) says "here" (minimized,
+; on this desktop), "elsewhere" (minimized on another desktop: kept for when
+; you're there) or anything else (closed or restored: forgotten). The groups
+; are updated as they're looked at; with none here, the array is empty.
+MinimizedPick(groups, stateOf) {
+    index := groups.Length
+    while (index >= 1) {
+        here := [], kept := []
+        for hwnd in groups[index] {
+            state := stateOf(hwnd)
+            if (state = "here")
+                here.Push(hwnd)
+            else if (state = "elsewhere")
+                kept.Push(hwnd)
+        }
+        if kept.Length
+            groups[index] := kept
+        else
+            groups.RemoveAt(index)
+        if here.Length
+            return here
+        index--
+    }
+    return []
+}

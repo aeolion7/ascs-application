@@ -22,6 +22,8 @@
     equal("Code key is a macro key", byId.code.special, "macro");
     check("macro keys M1-M7 describe their own function", ["m1", "m2", "m3", "m4", "m5", "m6", "m7"].every(id => byId[id].special === "macro" && byId[id].caption && /M\d/.test(byId[id].note)));
     check("Code key note names VS Code", /VS Code/.test(byId.code.note));
+    // 2.14.5: Shift + Code opens a new window, which a double press did before.
+    check("Code key note gives Shift + Code for a new window", /Shift \+ Code opens a new window/.test(byId.code.note) && !/double/i.test(byId.code.note));
     equal("physical Super key is marked", byId.super.special, "super");
     check("no Windows or Menu keys", !ids.includes("lwin") && !ids.includes("rwin") && !ids.includes("menu"));
     check("no key overlaps another", layout.keys.every((a, i) => layout.keys.every((b, j) => i === j

@@ -15,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.14.4
+; Version 2.14.5
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -25,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.14.4"
+global ASCS_Version := "2.14.5"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"
@@ -177,7 +177,10 @@ global ASCS_BackupAttempt := ""         ; when this run of Maestro last tried on
 global ASCS_BackupFailure := ""         ; why that failed, when the command left no record
 global ASCS_NotesRecovered := false
 global ASCS_DesktopAccessorWarningShown := false
-global ASCS_PendingWindowDirection := ""
+global ASCS_LastWindowArrow := Map("direction", "", "at", 0)   ; 2.14.5: the arrow a quarter's second arrow follows
+global ASCS_MinimizedGroups := []       ; 2.14.5: what Super + Shift + Up brings back (MinimizedNote)
+global ASCS_MinimizeExpected := Map()   ; windows Super + Shift + Down is minimizing, already noted as one group
+global ASCS_MinimizeCallback := 0
 global ASCS_PendingLauncher := false
 global ASCS_SnapGap := 0
 global ASCS_PreserveWindowSize := true
@@ -220,6 +223,7 @@ LoadSoundSettings()
 LoadBackupSettings()
 LoadStorageSettings()   ; 2.9.0: the image cache's limit
 StartLaunchRules()      ; 1.10.0: the shell hook for launch rules
+StartMinimizeWatch()    ; 2.14.5: every minimize noted, for Super + Shift + Up
 StartBackupSchedule()   ; 2.1.0: the daily backup while it's on, never in a test build
 LoadCustomCommands()
 LoadRoutines()

@@ -13,7 +13,9 @@
       * smoke    tests\smoke.js (1.9.0) — the real page, every module and stylesheet, with a stand-in
                  for WebView2: every view opens without script errors, every message it sends is
                  in ASCS.ahk's allowlist, and (2.2.0) loading shapes, motion and the seven type sizes
-      * cli      tests\cli.tests.ps1 — the maestro command, against throwaway repositories
+      * noframes (2.14.5) the smoke page again, with animation frames that never come, so no check
+                 passes only when a frame happens to come before a timer
+      * cli     tests\cli.tests.ps1 — the maestro command, against throwaway repositories
     None of them touches the running Maestro or the data folder; the chords suite's two key
     codes go to the window in front, which ignores them.
     Usage:  pwsh -File tests\run-tests.ps1      Exit code 0 when everything passes.
@@ -158,6 +160,8 @@ if (-not (Show-Result "timers" ($report -join "`n"))) { $failed = $true }
 # still waiting on WebView2, and Super reached for a window that wasn't there yet.
 $main = Get-Content (Join-Path $root "ASCS.ahk") -Raw -Encoding utf8
 $keys = Get-Content (Join-Path $root "lib\features\SuperKey.ahk") -Raw -Encoding utf8
+# A function written at the start of a line, to the brace that closes it there.
+function Get-FunctionBody([string]$text, [string]$name) { return [regex]::Match($text, "(?ms)^$name\(.*?^\}").Value }
 $launcher = Get-Content (Join-Path $root "ASCS.Launcher.ahk") -Raw -Encoding utf8
 $keyHistory = [regex]::Match($main, '(?m)^KeyHistory\((\d+)\)').Groups[1].Value
 $readsPriorKey = ($main -match 'A_PriorKey') -or @(Get-ChildItem -LiteralPath (Join-Path $root "lib") -Filter *.ahk -Recurse | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw -Encoding utf8) -match 'A_PriorKey' }).Count -gt 0
@@ -204,7 +208,14 @@ $checks = [ordered]@{
     "and so does every one registered as Maestro runs" = ($registering.Count -ge 2 -and $unguardedRegistering.Count -eq 0)
     "but the reload keys don't" = (-not $guardedReload)
     "which asks Windows whether Super is down" = ($keys -match '(?s)SuperChordAllowed\(\*\) \{.*?GetKeyState\("F24"\).*?SuperChordRefusal\(')
-    "Super notes when each press begins and ends" = ($keys -match '~F24:: \{\s*SuperPress\(\)\.start := A_TickCount\s*KeyWait\("F24"\)\s*SuperPress\(\)\.start := 0')
+    # 2.14.5: an arrangement is written once, not key by key (IniWrite rewrote the file for each).
+    "saving an arrangement writes its file once" = ([regex]::Match($keys, '(?ms)^SaveWorkspace\(.*?^\}').Value -match 'FileAppend\(IniText\(ini\), tempPath, "UTF-16"\)' -and [regex]::Match($keys, '(?ms)^SaveWorkspace\(.*?^\}').Value -notmatch 'IniWrite\(')
+    "Super notes when each press begins and ends" =($keys -match '~F24:: \{\s*SuperPress\(\)\.start := A_TickCount\s*KeyWait\("F24"\)\s*SuperPress\(\)\.start := 0')
+    # 2.14.5: an arrow acts at once (a quarter starts with Left or Right, WindowArrowPlan),
+    # and moving windows skips AutoHotkey's 100 ms pause after each window command.
+    "Super + an arrow acts at once, by WindowArrowPlan" = ((Get-FunctionBody $keys 'HandleWindowDirection') -match 'WindowArrowPlan\(' -and (Get-FunctionBody $keys 'HandleWindowDirection') -notmatch 'SetTimer\(')
+    "moving windows skips the pause after each command" = (@('PositionActiveWindow', 'MoveActiveWindowToAdjacentMonitor', 'PlaceWorkspaceWindow', 'BringBackMinimized', 'MinimizeWindowsAsGroup' | Where-Object { (Get-FunctionBody $keys $_) -notmatch '(?m)^\s*SetWinDelay\(-1\)' }).Count -eq 0)
+    "every minimize is noted for Super + Shift + Up" = ($main -match '(?m)^StartMinimizeWatch\(\)' -and (Get-FunctionBody $keys 'StartMinimizeWatch') -match 'SetWinEventHook", "UInt", 0x16, "UInt", 0x16')
 }
 $bad = @($checks.Keys | Where-Object { -not $checks[$_] })
 $report = @("PASS $($checks.Count - $bad.Count) FAIL $($bad.Count)") + @($bad | ForEach-Object { "FAIL: $_" })
@@ -331,19 +342,28 @@ $inject = "  <script src=`"file:///$($allowlist.Replace('\', '/'))`"></script>`n
 $first = $page.IndexOf("  <script src=")
 if ($first -lt 0) { throw "No scripts found in index.html." }
 $page = $page.Insert($first, $inject)
-$smokePage = Join-Path $work "smoke.html"
-Set-Content $smokePage $page -Encoding utf8
-$dom = Join-Path $work "smoke.out.html"
-$url = "file:///" + $smokePage.Replace('\', '/')
-# Virtual time, so the budget costs no real time. 2.2.0's checks wait for
-# things that move (counting, sliding), which outran 6 s.
-$process = Start-Process $edge -ArgumentList ($edgeQuiet + @("--user-data-dir=`"$work\edge`"", "--window-size=1600,1000",
-    "--virtual-time-budget=20000", "--dump-dom", $url)) -RedirectStandardOutput $dom -RedirectStandardError (Join-Path $work "smoke.err") -PassThru -NoNewWindow
-if (-not $process.WaitForExit(60000)) { $process.Kill($true); throw "Edge timed out on the smoke test." }
-$html = Get-Content $dom -Raw -Encoding utf8
-$match = [regex]::Match($html, '<pre id="results">([\s\S]*?)</pre>')
-$text = if ($match.Success) { [Net.WebUtility]::HtmlDecode($match.Groups[1].Value) } else { "" }
-if (-not (Show-Result "smoke" $text)) { $failed = $true }
+# A copy of the page, run in headless Edge; returns what smoke.js reports.
+function Invoke-SmokePage([string]$Html, [string]$Name) {
+    $file = Join-Path $work "$Name.html"
+    Set-Content $file $Html -Encoding utf8
+    $dom = Join-Path $work "$Name.out.html"
+    # Virtual time, so the budget costs no real time. 2.2.0's checks wait for
+    # things that move (counting, sliding), which outran 6 s.
+    $process = Start-Process $edge -ArgumentList ($edgeQuiet + @("--user-data-dir=`"$work\edge`"", "--window-size=1600,1000",
+        "--virtual-time-budget=20000", "--dump-dom", ("file:///" + $file.Replace('\', '/')))) -RedirectStandardOutput $dom -RedirectStandardError (Join-Path $work "$Name.err") -PassThru -NoNewWindow
+    if (-not $process.WaitForExit(60000)) { $process.Kill($true); throw "Edge timed out on the $Name test." }
+    $match = [regex]::Match((Get-Content $dom -Raw -Encoding utf8), '<pre id="results">([\s\S]*?)</pre>')
+    if ($match.Success) { [Net.WebUtility]::HtmlDecode($match.Groups[1].Value) } else { "" }
+}
+if (-not (Show-Result "smoke" (Invoke-SmokePage $page "smoke"))) { $failed = $true }
+
+# --- 2.14.5: the smoke page again, with animation frames that never come. Under
+# virtual time, headless Edge draws a frame when it gets round to it, so a check that
+# waited for one against a timer passed only when the frame won (2.14.4's two Rules
+# checks failed in 3 runs of 6). Here such a check fails every time. A check that needs
+# a frame runs the frames its code asks for itself, as those two do.
+$noFrames = "  <script>{ let frame = 0; window.requestAnimationFrame = () => ++frame; window.cancelAnimationFrame = () => {}; }</script>`n"
+if (-not (Show-Result "noframes" (Invoke-SmokePage $page.Insert($first, $noFrames) "noframes"))) { $failed = $true }
 
 # --- The Maestro command line, against throwaway repositories
 $text = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot "cli.tests.ps1") 2>&1 | ForEach-Object { "$_" }) -join "`n"

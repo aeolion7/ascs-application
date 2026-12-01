@@ -127,8 +127,8 @@ F24 & r:: {
 
 F24 & Left::HandleHorizontalWindowShortcut(-1)
 F24 & Right::HandleHorizontalWindowShortcut(1)
-F24 & Up::HandleWindowDirection("up")
-F24 & Down::HandleWindowDirection("down")
+F24 & Up::HandleVerticalWindowShortcut("up")
+F24 & Down::HandleVerticalWindowShortcut("down")
 #HotIf
 
 RegisterDesktopHotkeys()
@@ -591,19 +591,22 @@ SaveWorkspace(name := "") {
         if !windows.Length
             throw Error("No windows could be captured.")
 
-        IniWrite(windows.Length, tempPath, "Workspace", "WindowCount")
-        IniWrite(displayName, tempPath, "Workspace", "Name")
-        IniWrite(FormatTime(A_Now, "yyyy-MM-dd'T'HH:mm:ss"), tempPath, "Workspace", "Saved")
+        ; Built in memory and written once (2.14.5): IniWrite rewrote the whole
+        ; file for each of these keys, some 250 of them, which took up to 2 s.
+        ini := IniTextNew()
+        IniTextSet(ini, "Workspace", "WindowCount", windows.Length)
+        IniTextSet(ini, "Workspace", "Name", displayName)
+        IniTextSet(ini, "Workspace", "Saved", FormatTime(A_Now, "yyyy-MM-dd'T'HH:mm:ss"))
         ; Each monitor's shape (1.10.0), so the Workspaces page draws it true.
         Loop MonitorGetCount()
-            IniWrite(Format("{:.4f}", WorkspaceAspect("", A_Index)), tempPath, "Monitors", A_Index)
+            IniTextSet(ini, "Monitors", A_Index, Format("{:.4f}", WorkspaceAspect("", A_Index)))
         spread := Map()
         if desktops {
             ; The desktops' names, so a restore can find a renamed or reordered one.
             names := DesktopNames()
-            IniWrite(names.Length, tempPath, "Workspace", "Desktops")
+            IniTextSet(ini, "Workspace", "Desktops", names.Length)
             for index, nameOfDesktop in names
-                IniWrite(nameOfDesktop, tempPath, "Desktops", index - 1)
+                IniTextSet(ini, "Desktops", index - 1, nameOfDesktop)
             for savedWindow in windows
                 if (savedWindow["desktop"] >= 0)
                     spread[savedWindow["desktop"]] := true
@@ -611,8 +614,9 @@ SaveWorkspace(name := "") {
         for index, savedWindow in windows {
             section := "Window" index
             for key, value in savedWindow
-                IniWrite(value, tempPath, section, key)
+                IniTextSet(ini, section, key, value)
         }
+        FileAppend(IniText(ini), tempPath, "UTF-16")
         FileMove(tempPath, workspacePath, 1)
         counted := WorkspaceCountText(windows.Length, spread.Count)
         summary := "Arrangement “" displayName "” saved (" counted
@@ -966,9 +970,16 @@ RestoreWorkspaceWindows(*) {
 }
 
 PlaceWorkspaceWindow(hwnd, record) {
+    ; 2.14.5: no pause after each window command, for the rest of this restore's
+    ; thread (each window waited 200 to 300 ms); restored as before, with a
+    ; moment to settle only after a maximized or minimized one.
+    SetWinDelay(-1)
     try {
         windowTitle := "ahk_id " hwnd
+        wasNormal := WinGetMinMax(windowTitle) = 0
         WinRestore(windowTitle)
+        if !wasNormal
+            Sleep(30)
         context := GetWindowPlacementContext(hwnd)
         monitor := Min(record["monitor"], MonitorGetCount())
         MonitorGetWorkArea(monitor, &left, &top, &right, &bottom)
@@ -1080,40 +1091,119 @@ ShowMissingDesktopTooltip(number, desktopCount) {
 }
 
 
+; Super + an arrow (2.14.5): it acts at once, with no wait for a second arrow.
+; Left or Right, then Up or Down within 150 ms, moves the half on into a
+; quarter; Up or Down first, then a side arrow, gets a notice instead
+; (WindowArrowPlan in Core says which). The time is the press's, taken before
+; the move, so the 150 ms runs from key to key.
 HandleWindowDirection(direction) {
-    global ASCS_PendingWindowDirection
+    global ASCS_LastWindowArrow
 
-    pending := ASCS_PendingWindowDirection
-    if (pending != "") {
-        SetTimer(ExecutePendingWindowDirection, 0)
-        ASCS_PendingWindowDirection := ""
-
-        if (IsHorizontalDirection(pending) != IsHorizontalDirection(direction)) {
-            horizontal := IsHorizontalDirection(pending) ? pending : direction
-            vertical := IsHorizontalDirection(pending) ? direction : pending
-            quadrant := (vertical = "up" ? "top-" : "bottom-") horizontal
-            PositionActiveWindow(quadrant)
-            return
-        }
-
-        PositionActiveWindow(pending)
+    now := A_TickCount
+    recent := now - ASCS_LastWindowArrow["at"] <= 150
+    plan := WindowArrowPlan(recent ? ASCS_LastWindowArrow["direction"] : "", direction)
+    ; A quarter or a refusal ends the gesture; a plain arrow can start one.
+    ASCS_LastWindowArrow := Map("direction", plan.kind = "move" ? direction : "", "at", now)
+    switch plan.kind {
+        case "refuse": ShowNotice(plan.target)
+        case "quarter": PositionActiveWindow(plan.target)
+        default: PositionActiveWindow(direction)
     }
-
-    ASCS_PendingWindowDirection := direction
-    SetTimer(ExecutePendingWindowDirection, -150)
 }
 
-ExecutePendingWindowDirection(*) {
-    global ASCS_PendingWindowDirection
-
-    direction := ASCS_PendingWindowDirection
-    ASCS_PendingWindowDirection := ""
-    if (direction != "")
-        PositionActiveWindow(direction)
+; Super + Up or Down; with Shift (2.14.5), Up brings back what was minimized
+; last and Down minimizes every other window on this desktop.
+HandleVerticalWindowShortcut(direction) {
+    if !GetKeyState("Shift", "P")
+        HandleWindowDirection(direction)
+    else if (direction = "up")
+        BringBackMinimized()
+    else
+        MinimizeOtherWindows()
 }
 
-IsHorizontalDirection(direction) {
-    return (direction = "left" || direction = "right")
+; ---- Bringing back minimized windows (2.14.5)
+; Every minimize, wherever it comes from (a title bar, the taskbar, Super +
+; Down, the Code key), is noted through one WinEvent hook; nothing polls. Its
+; calls come through this thread's messages, as a hotkey's do.
+StartMinimizeWatch() {
+    global ASCS_MinimizeCallback
+    try {
+        ASCS_MinimizeCallback := CallbackCreate(OnWindowMinimizeEvent, , 7)
+        ; EVENT_SYSTEM_MINIMIZESTART only, every process, WINEVENT_OUTOFCONTEXT.
+        if !DllCall("SetWinEventHook", "UInt", 0x16, "UInt", 0x16, "Ptr", 0, "Ptr", ASCS_MinimizeCallback,
+            "UInt", 0, "UInt", 0, "UInt", 0, "Ptr")
+            WriteLog("Bringing back windows: Windows wouldn't report minimizes.")
+    } catch as err {
+        WriteLog("Bringing back windows: the minimize watch couldn't start: " err.Message)
+    }
+}
+
+OnWindowMinimizeEvent(hook, event, hwnd, idObject, idChild, thread, time) {
+    global ASCS_MinimizedGroups, ASCS_MinimizeExpected
+    ; The window itself (OBJID_WINDOW, CHILDID_SELF); 32-bit values, so only
+    ; their low halves count.
+    if ((idObject & 0xFFFFFFFF) != 0 || (idChild & 0xFFFFFFFF) != 0)
+        return
+    if ASCS_MinimizeExpected.Has(hwnd) {
+        expectedAt := ASCS_MinimizeExpected[hwnd]
+        ASCS_MinimizeExpected.Delete(hwnd)
+        if (A_TickCount - expectedAt < 2000)
+            return
+    }
+    if IsWorkspaceWindow(hwnd, true)
+        MinimizedNote(ASCS_MinimizedGroups, [hwnd])
+}
+
+; Super + Shift + Up: the newest group with a window still minimized here comes
+; back, the one that was in front restored last so it's in front again.
+BringBackMinimized() {
+    global ASCS_MinimizedGroups
+    SetWinDelay(-1)                 ; no pause after each, for this thread
+    windows := MinimizedPick(ASCS_MinimizedGroups, MinimizedWindowState)
+    if !windows.Length {
+        ShowNotice("No minimized windows to bring back.")
+        return
+    }
+    index := windows.Length
+    while (index >= 1) {
+        try WinRestore("ahk_id " windows[index])
+        index--
+    }
+    try WinActivate("ahk_id " windows[1])
+}
+
+MinimizedWindowState(hwnd) {
+    if !DllCall("IsWindow", "Ptr", hwnd, "Int") || !DllCall("IsIconic", "Ptr", hwnd, "Int")
+        return "gone"
+    return IsCloakedByShell(hwnd) ? "elsewhere" : "here"
+}
+
+; Super + Shift + Down: every other window on this desktop, as one group, in
+; front first. The window in front stays, with whatever owns it.
+MinimizeOtherWindows() {
+    front := WinExist("A")
+    keep := front ? DllCall("GetAncestor", "Ptr", front, "UInt", 3, "Ptr") : 0     ; GA_ROOTOWNER
+    windows := []
+    for hwnd in WinGetList() {
+        if (hwnd != front && hwnd != keep && IsWorkspaceWindow(hwnd))
+            windows.Push(hwnd)
+    }
+    if !MinimizeWindowsAsGroup(windows)
+        ShowNotice("No other windows to minimize.")
+}
+
+MinimizeWindowsAsGroup(windows) {
+    global ASCS_MinimizedGroups, ASCS_MinimizeExpected
+    if !windows.Length
+        return 0
+    SetWinDelay(-1)
+    MinimizedNote(ASCS_MinimizedGroups, windows)
+    for hwnd in windows {
+        ASCS_MinimizeExpected[hwnd] := A_TickCount
+        try WinMinimize("ahk_id " hwnd)
+    }
+    return windows.Length
 }
 
 HandleHorizontalWindowShortcut(direction) {
@@ -1247,6 +1337,9 @@ MoveWindowIntoWorkArea(hwnd, x, y, width, height, workLeft, workTop, workRight, 
 PositionActiveWindow(direction) {
     global ASCS_SnapGap
 
+    ; 2.14.5: no pause after each window command (AutoHotkey waits 100 ms by
+    ; default), for this thread only.
+    SetWinDelay(-1)
     hwnd := GetActiveResizableWindow()
     if !hwnd
         return
@@ -1267,8 +1360,13 @@ PositionActiveWindow(direction) {
             return
         }
 
+        ; Restored first (which also clears a snap Windows made), so its frame
+        ; is measured at its normal size; only a window that was maximized
+        ; needs a moment for that.
+        wasNormal := WinGetMinMax(windowTitle) = 0
         WinRestore(windowTitle)
-        Sleep(30)
+        if !wasNormal
+            Sleep(30)
         context := GetWindowPlacementContext(hwnd)
         workLeft := context["workLeft"] + ASCS_SnapGap
         workTop := context["workTop"] + ASCS_SnapGap
@@ -1337,15 +1435,17 @@ PositionActiveWindow(direction) {
 MoveActiveWindowToAdjacentMonitor(direction) {
     global ASCS_PreserveWindowSize
 
+    SetWinDelay(-1)                 ; 2.14.5: as PositionActiveWindow
     hwnd := GetActiveResizableWindow()
     if !hwnd
         return
 
     try {
         windowTitle := "ahk_id " hwnd
-        if (WinGetMinMax(windowTitle) != 0)
+        if (WinGetMinMax(windowTitle) != 0) {
             WinRestore(windowTitle)
-        Sleep(30)
+            Sleep(30)
+        }
         context := GetWindowPlacementContext(hwnd)
         sourceX := (context["workLeft"] + context["workRight"]) / 2
         sourceY := (context["workTop"] + context["workBottom"]) / 2

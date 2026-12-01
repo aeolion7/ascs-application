@@ -1801,6 +1801,122 @@ Equal("super chord: refused while Windows has it up, with no press noted", Super
 Equal("super chord: held 30 s, still a chord", SuperChordRefusal(100000, 130000, true), "")
 Equal("super chord: refused past 30 s", SuperChordRefusal(100000, 130001, true), "Super has been down for over 30 s")
 
+; An INI file built in memory (2.14.5), as saving an arrangement writes it now:
+; laid out as IniWrite lays out the same writes, byte for byte.
+ini := IniTextNew()
+IniTextSet(ini, "Workspace", "WindowCount", 2)
+IniTextSet(ini, "Workspace", "Name", "Default")
+IniTextSet(ini, "Monitors", 1, "1.7778")
+IniTextSet(ini, "workspace", "Desktops", 2)
+IniTextSet(ini, "WORKSPACE", "name", "Again")
+Equal("ini text: sections in order, a later key at its section's end, a key written again in its place", IniText(ini), "[Workspace]`r`nWindowCount=2`r`nName=Again`r`nDesktops=2`r`n[Monitors]`r`n1=1.7778`r`n")
+iniDir := A_Temp "\maestro-core-tests-ini"
+try DirDelete(iniDir, true)
+DirCreate(iniDir)
+iniWrites := [
+    ["Workspace", "WindowCount", 2], ["Workspace", "Name", "Default"], ["Workspace", "Saved", "2026-11-30T15:00:00"],
+    ["Monitors", 1, "1.7778"], ["Monitors", 2, "0.5625"],
+    ["Workspace", "Desktops", 2], ["Desktops", 0, "Desktop 1"], ["Desktops", 1, "Games ☕"],
+    ["Window1", "folder", ""], ["Window1", "maximized", true], ["Window1", "path", "C:\Program Files\App\app.exe"],
+    ["Window1", "title", "  padded  "], ["Window1", "x", 0.125], ["Window1", "y", -0.5],
+    ["Window2", "title", 'a=b; [c] "quoted" Café — ünï ☕'], ["Window2", "path", "D:\"], ["Window2", "monitor", 1],
+    ["window2", "MONITOR", 2]
+]
+ini := IniTextNew()
+for write in iniWrites {
+    IniWrite(write[3], iniDir "\each.ini", write[1], write[2])
+    IniTextSet(ini, write[1], write[2], write[3])
+}
+FileAppend(IniText(ini), iniDir "\once.ini", "UTF-16")
+Equal("ini text: reads as IniWrite wrote it", FileRead(iniDir "\once.ini"), FileRead(iniDir "\each.ini"))
+Check("ini text: the same bytes, the byte-order mark included", SameBytes(FileRead(iniDir "\each.ini", "RAW"), FileRead(iniDir "\once.ini", "RAW")))
+iniSame := true
+for write in iniWrites
+    iniSame := iniSame && IniRead(iniDir "\once.ini", write[1], write[2], "<none>") == IniRead(iniDir "\each.ini", write[1], write[2], "<none>")
+Check("ini text: every key reads back as IniWrite's", iniSame)
+try DirDelete(iniDir, true)
+
+; Super + arrows (2.14.5): each arrow acts at once; Left or Right, then Up or
+; Down within 150 ms, is a quarter; Up or Down first, then a side, is refused.
+ArrowPlanText(last, direction) {
+    plan := WindowArrowPlan(last, direction)
+    return plan.kind " " plan.target
+}
+Equal("arrows: Left alone is the left half", ArrowPlanText("", "left"), "move left")
+Equal("arrows: Up alone maximizes", ArrowPlanText("", "up"), "move up")
+Equal("arrows: Down alone restores or minimizes", ArrowPlanText("", "down"), "move down")
+Equal("arrows: Left, then Up, is the top-left quarter", ArrowPlanText("left", "up"), "quarter top-left")
+Equal("arrows: Left, then Down, is the bottom-left quarter", ArrowPlanText("left", "down"), "quarter bottom-left")
+Equal("arrows: Right, then Up, is the top-right quarter", ArrowPlanText("right", "up"), "quarter top-right")
+Equal("arrows: Right, then Down, is the bottom-right quarter", ArrowPlanText("right", "down"), "quarter bottom-right")
+Equal("arrows: Up, then Left, is refused with the way to do it", ArrowPlanText("up", "left"), "refuse Quarters start with Left or Right: Super + Left, then Up.")
+Equal("arrows: Down, then Right, is refused with the way to do it", ArrowPlanText("down", "right"), "refuse Quarters start with Left or Right: Super + Right, then Down.")
+Equal("arrows: Left, then Right, is the right half", ArrowPlanText("left", "right"), "move right")
+Equal("arrows: Left, then Left, is the left half again", ArrowPlanText("left", "left"), "move left")
+Equal("arrows: Up, then Down, restores", ArrowPlanText("up", "down"), "move down")
+Equal("arrows: Down, then Up, maximizes", ArrowPlanText("down", "up"), "move up")
+
+; Bringing back minimized windows (2.14.5): every minimize noted as a group,
+; newest last; Super + Shift + Up brings back the newest group with a window
+; still minimized on this desktop.
+GroupsText(list) {
+    text := ""
+    for windows in list {
+        part := ""
+        for hwnd in windows
+            part .= (part = "" ? "" : ",") hwnd
+        text .= "[" part "]"
+    }
+    return text
+}
+groups := []
+MinimizedNote(groups, [11])
+MinimizedNote(groups, [22, 23])
+MinimizedNote(groups, [33])
+Equal("bring back: each minimize noted, newest last", GroupsText(groups), "[11][22,23][33]")
+MinimizedNote(groups, [11])
+Equal("bring back: a window minimized again moves to the newest", GroupsText(groups), "[22,23][33][11]")
+MinimizedNote(groups, [23, 44])
+Equal("bring back: a window joins a new group and leaves its old one", GroupsText(groups), "[22][33][11][23,44]")
+MinimizedNote(groups, [])
+Equal("bring back: an empty group isn't noted", GroupsText(groups), "[22][33][11][23,44]")
+capped := []
+loop 25
+    MinimizedNote(capped, [A_Index], 20)
+Equal("bring back: at most 20 groups, the oldest dropped", GroupsText(capped), "[6][7][8][9][10][11][12][13][14][15][16][17][18][19][20][21][22][23][24][25]")
+
+states := Map(11, "here", 22, "here", 33, "gone", 23, "elsewhere", 44, "here")
+StateOf(hwnd) => states.Has(hwnd) ? states[hwnd] : "gone"
+picked := MinimizedPick(groups, StateOf)
+Equal("bring back: the newest group's windows here", GroupsText([picked]), "[44]")
+Equal("bring back: one on another desktop stays for later", GroupsText(groups), "[22][33][11][23]")
+picked := MinimizedPick(groups, StateOf)
+Equal("bring back: a group with none here is passed over, and kept", GroupsText([picked]), "[11]")
+Equal("bring back: what's brought back is forgotten", GroupsText(groups), "[22][33][23]")
+picked := MinimizedPick(groups, StateOf)
+Equal("bring back: a group whose windows are gone is dropped", GroupsText([picked]), "[22]")
+Equal("bring back: only the one elsewhere is left", GroupsText(groups), "[23]")
+picked := MinimizedPick(groups, StateOf)
+Equal("bring back: nothing here, nothing brought back", picked.Length, 0)
+Equal("bring back: and the one elsewhere still waits", GroupsText(groups), "[23]")
+states[23] := "here"
+picked := MinimizedPick(groups, StateOf)
+Equal("bring back: there once you're on its desktop", GroupsText([picked]), "[23]")
+Equal("bring back: then nothing is left", GroupsText(groups), "")
+group := []
+MinimizedNote(group, [5, 6, 7])
+states := Map(5, "here", 6, "here", 7, "here")
+Equal("bring back: a group comes back whole, in its order (the first was in front)", GroupsText([MinimizedPick(group, StateOf)]), "[5,6,7]")
+
+SameBytes(a, b) {
+    if (a.Size != b.Size)
+        return false
+    loop a.Size
+        if (NumGet(a, A_Index - 1, "UChar") != NumGet(b, A_Index - 1, "UChar"))
+            return false
+    return true
+}
+
 report := "PASS " Passed " FAIL " Failures.Length "`n"
 for failure in Failures
     report .= "FAIL: " failure "`n"

@@ -3,6 +3,9 @@
 // page's own scripts. It opens every view and fails on any script error or
 // unhandled rejection, and on any message the page sends that isn't in
 // ASCS.ahk's allowlist (window.SMOKE_ALLOWLIST, written by run-tests.ps1).
+// No check may wait for a real animation frame: run-tests.ps1 runs this page
+// again with frames that never come (2.14.5). A check that needs a frame runs
+// the frames its code asks for itself, as the 2.14.4 Rules checks do.
 (() => {
     const errors = [];
     const sent = new Set();

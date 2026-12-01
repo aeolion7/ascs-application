@@ -201,7 +201,8 @@ Only what belongs to the whole app: text size and the logo's swing, window snapp
 | Super + Shift + D / F | New folder / empty file in the active Explorer folder |
 | Super + 1–9 | Switch to virtual desktop 1–9 |
 | Super + Shift + 1–9 | Move the active window to that desktop and follow it |
-| Super + Left / Right / Up / Down | Snap to a half; then an arrow within 150 ms for a quadrant / maximize / restore or minimize |
+| Super + Left / Right / Up / Down | Left or right half / maximize / restore or minimize, at once; Left or Right, then Up or Down within 150 ms, for a quarter (Up or Down first gets a notice saying so) |
+| Super + Shift + Up / Down | Bring back the last minimized window, or the windows minimized together (again for the ones before) / minimize every other window on this desktop |
 | Super held through a mouse's desktop gesture | Carry the active window to the next desktop that way, and follow it (gestures that send Ctrl + Win + arrow, as Logi Options+ does) |
 | Super + Shift + Left / Right | Move the window to the adjacent monitor |
 | Super + L / M / V | Lock / toggle mute / Clipboard History |
@@ -311,9 +312,10 @@ Every request names the client `Maestro/<version> (Aeolionware)` with no contact
 - **Each app's volume** is set through Windows' audio sessions (COM), probed with guard bytes in a separate process before use; Maestro reads them only while the tray's Apps panel is open or a routine step runs, and names apps by program name, never by a path from the page.
 - **Workspaces and launch rules** never take an app's path from the page; paths are captured by AutoHotkey from real windows and checked again at restore.
 - **Backups** hold `secrets.ini`; the folder must be on a fixed drive of this PC, outside Maestro's folder, and is checked before every backup. A test build never backs up.
-- **Upkeep commands** (`maestro doctor`, `preview`, `isolate`, `try`) use no network, listener or elevation; `isolate` copies no `data\` and runs a copy only after a scan finds nothing in it that could act outside. `drive` runs such a copy with a test hook that can run script in its page and read the results, read and write files only inside the copy's own `data\`, and switch the real virtual desktops, moving the active window between them (only while that's a test window of the copy's own; it refuses any other), while the copy brings forward no other program's window; the hook lives only in `tools\cli`, `maestro check` fails if the app's own files ever name it, and the copy of `data\` it can take leaves out `secrets.ini`.
+- **Upkeep commands** (`maestro doctor`, `preview`, `isolate`, `try`) use no network, listener or elevation; `isolate` copies no `data\` and runs a copy only after a scan finds nothing in it that could act outside. `drive` runs such a copy with a test hook that can run script in its page and read the results, read and write files only inside the copy's own `data\`, and switch the real virtual desktops, moving, minimizing and bringing back a window (only a test window of the copy's own; it refuses any other), while the copy brings forward no other program's window; the hook lives only in `tools\cli`, `maestro check` fails if the app's own files ever name it, and the copy of `data\` it can take leaves out `secrets.ini`.
 - Maestro exits or reloads on its own window messages, which any program running as the same user can send.
 - **Keys:** the Super key and the reload keys need AutoHotkey's keyboard hook, which sees every key typed; Maestro keeps only the last two key events, which a tap of Super reads, and its launcher keeps none.
+- **Minimized windows:** for Super + Shift + Up, Windows tells Maestro when any window is minimized (an event hook for minimizes alone). Maestro keeps only which windows, at most 20 groups, in memory: never written, logged or sent to the page.
 
 ## 9. Dependencies
 
@@ -346,7 +348,7 @@ Maestro runs from the folder it's in, so `C:\Maestro` stays on `master` as the c
 | `maestro backup-data` / `restore-data` | Copies `data\` to the backups folder / puts a backup back (Maestro closed) |
 | `maestro doctor` | Checks what Maestro needs and the sign-in side, changing nothing |
 | `maestro isolate` | A copy of the checkout that can't act outside itself, for probes |
-| `maestro drive` | The scripted test: such a copy run for real, off-screen, while a plan works its page and records timings, memory, CPU, errors and screenshots; `--summary` and `--compare` read the results back, release against release |
+| `maestro drive` | The scripted test: such a copy run for real, off-screen, while a plan works its page and records timings, memory, CPU, errors and screenshots (one plan, `moves`, times window moves on a small test window on screen and switches desktops); `--summary` and `--compare` read the results back, release against release |
 | `maestro preview <scene,...>` | Screenshots and layout audits of the page with stand-in data |
 
 ## 11. Testing
@@ -363,6 +365,7 @@ pwsh -File C:\Maestro\tests\run-tests.ps1
 - **webview:** each window keeps host objects and DevTools off, drops WebViewToo's folder mapping and takes navigation and messages only from Maestro's page, and each page keeps its Content Security Policy.
 - **frontend:** `tests\frontend.tests.html`, in headless Edge, covers every pure frontend module, with hostile input.
 - **smoke:** `tests\smoke.js` runs the real page with a stand-in for WebView2: every view opens without a script error, every message is in the allowlist, every text is one of the seven sizes, every control is in the house style, and each feature's main paths work.
+- **noframes:** the smoke page again, with animation frames that never come, so no check passes only when a frame happens to arrive in time.
 - **cli:** `tests\cli.tests.ps1` covers the `maestro` command against throwaway repositories.
 
 `tests\preview\preview.ps1` screenshots the real page in any state, at any window and text size, and `-Audit` measures each scene (text sizes, contrast, overflow, focus rings). Its browsers run at idle priority, so a long run gives way to everything else, and a scene whose browser stalls is tried once more. The tests never touch the running Maestro or `data\` (the chords suite's key codes go to the window in front, which ignores them), and their browsers don't use Edge Sync.

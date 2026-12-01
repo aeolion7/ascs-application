@@ -43,5 +43,12 @@ async function drivePlan(d) {
     await d.show();
     await d.wait(2000);
     report.shownAgain = await sample("Podium, shown again", 15000);
+    // A measured option (2.14.5), not what Maestro does: hidden with WebView2
+    // also told the page is hidden (IsVisible off), so it stops drawing.
+    await d.host("super", "hide-page");
+    await d.wait(3000);
+    report.hiddenPageTold = await sample("hidden, page told", 60000);
+    await d.show();
+    await d.wait(2000);
     return report;
 }

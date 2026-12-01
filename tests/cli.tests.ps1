@@ -253,6 +253,30 @@ $loadRun = { param($ready, $frames) '{"ok":true,"load":{"host":{"pageReady":900}
 foreach ($set in @(@(1, 999), @(2, 400), @(3, 420))) { [IO.File]::WriteAllText("$($r.base)\drive-load\result-$($set[0]).json", (& $loadRun $set[1] 'true')) }
 $run = Invoke-Cli $r @('drive', '--summary', "$($r.base)\drive-load")
 Add-Check 'drive --summary: the load plan, from when the page was asked for' ($run.code -eq 0 -and $run.text -match 'Plan load: 3 run' -and $run.text -match 'Ready, in the page\s+410 ms' -and $run.text -match 'Scripts\s+69(\s|$)' -and $run.text -match 'Long tasks before Ready\s+130 ms' -and $run.text -match 'Script time in long frames before Ready\s+42 ms') $run.text
+# 2.14.5: the super and moves plans, from each run's own medians (run 1 left out).
+$superRun = { param($save) '{"ok":true,"rounds":5,"show":{},"chordCheckMs":0.002,"medians":{"showCachesDropped":{"hostMs":9,"secondFrameMs":6,"hiddenPrivateMB":405},"showCachesKept":{"hiddenPrivateMB":408},"palette":{"drawnMs":28,"listSettledMs":55},"recent":{"listSettledMs":37},"notes":{"readyMs":90},"saveMs":' + $save + ',"chordCheckMs":0.002},"errorsAll":[]}' }
+[IO.Directory]::CreateDirectory("$($r.base)\drive-super") | Out-Null
+foreach ($set in @(@(1, 900), @(2, 40), @(3, 50))) { [IO.File]::WriteAllText("$($r.base)\drive-super\result-$($set[0]).json", (& $superRun $set[1])) }
+$run = Invoke-Cli $r @('drive', '--summary', "$($r.base)\drive-super")
+Add-Check "drive --summary: the super plan, Super's actions in Maestro" ($run.code -eq 0 -and $run.text -match 'Plan super: 3 run' -and $run.text -match 'Arrangement saved \(Super \+ S\)\s+45 ms' -and $run.text -match 'Command palette drawn \(Super \+ Space\)\s+28 ms' -and $run.text -match 'chord waits on, 1,000 times\s+2(\.0)? ms') $run.text
+Add-Check 'drive --summary: a super result without the measured options shows them as "-"' ($run.text -match 'Option, page told it was hidden: memory while hidden\s+-' -and $run.text -match 'Option, notes window kept: its page process while kept\s+-') $run.text
+$superOptions = '{"ok":true,"rounds":5,"show":{},"chordCheckMs":0.002,"medians":{"showCachesDropped":{},"showCachesKept":{},"showPageHidden":{"framesWhileHidden":0,"secondFrameMs":7,"hiddenPrivateMB":374},"palette":{},"recent":{},"notes":{"readyMs":87,"firstFrameAgainMs":3,"notesProcessOpenMB":24,"notesProcessKeptMB":25},"saveMs":50,"chordCheckMs":0.002},"errorsAll":[]}'
+[IO.Directory]::CreateDirectory("$($r.base)\drive-super-options") | Out-Null
+foreach ($n in 1, 2) { [IO.File]::WriteAllText("$($r.base)\drive-super-options\result-$n.json", $superOptions) }
+$run = Invoke-Cli $r @('drive', '--summary', "$($r.base)\drive-super-options")
+Add-Check 'drive --summary: the super plan, the two measured options' ($run.code -eq 0 -and $run.text -match 'Option, page told it was hidden: frames while hidden\s+0(\s|$)' -and $run.text -match 'Option, page told it was hidden: memory while hidden\s+374 MB' -and $run.text -match 'Option, notes window kept: shown again, first frame\s+3 ms' -and $run.text -match 'Notes window open: its page process\s+24 MB' -and $run.text -match 'Option, notes window kept: its page process while kept\s+25 MB') $run.text
+$movesRun = '{"ok":true,"rounds":3,"refused":0,"moves":{},"desktops":[],"medians":{"moves":{"left":{"movedMs":310},"right":{"movedMs":312},"up":{"movedMs":190},"down":{"movedMs":188},"topleft":{"movedMs":150}},"desktops":{"currentMs":20}},"errorsAll":[]}'
+[IO.Directory]::CreateDirectory("$($r.base)\drive-moves") | Out-Null
+foreach ($n in 1, 2) { [IO.File]::WriteAllText("$($r.base)\drive-moves\result-$n.json", $movesRun) }
+$run = Invoke-Cli $r @('drive', '--summary', "$($r.base)\drive-moves")
+Add-Check 'drive --summary: the moves plan, Super + arrows and Super + a number' ($run.code -eq 0 -and $run.text -match 'Plan moves: 2 run' -and $run.text -match 'Window moved \(Super \+ Left\)\s+310 ms' -and $run.text -match 'Window moved \(Super \+ Up, then Left\)\s+150 ms' -and $run.text -match 'Desktop switched \(Super \+ a number\)\s+20 ms') $run.text
+Add-Check 'drive --summary: a moves result from before the window commands shows them as "-"' ($run.text -match 'Group back \(Super \+ Shift \+ Down, then Up\)\s+-' -and $run.text -match 'Left from maximized lands as from normal \(1 = yes\)\s+-') $run.text
+# Since the arrows act at once: the quarter's landing, the notices, the window commands.
+$movesNow = '{"ok":true,"rounds":3,"refused":0,"moves":{},"desktops":[],"medians":{"moves":{"left":{"movedMs":19},"righttop":{"movedMs":27,"settledMs":43}},"windows":{"arrange":{"movedMs":11,"hostMs":0.7},"bringBack":{"activeMs":9,"hostMs":6},"bringBackGroup":{"activeMs":9},"carry":{"desktopMs":30}},"fromMaximizedSame":true,"quarterNotices":3,"desktops":{"currentMs":20}},"errorsAll":[]}'
+[IO.Directory]::CreateDirectory("$($r.base)\drive-moves-now") | Out-Null
+foreach ($n in 1, 2) { [IO.File]::WriteAllText("$($r.base)\drive-moves-now\result-$n.json", $movesNow) }
+$run = Invoke-Cli $r @('drive', '--summary', "$($r.base)\drive-moves-now")
+Add-Check 'drive --summary: the moves plan, the quarter landing, its notices and the window commands' ($run.code -eq 0 -and $run.text -match 'Quarter landed \(Super \+ Right, then Up\)\s+43 ms' -and $run.text -match 'Notices for Up, then Left \(one each round since 2\.14\.5\)\s+3(\s|$)' -and $run.text -match 'Left from maximized lands as from normal \(1 = yes\)\s+1(\s|$)' -and $run.text -match 'Window placed \(Super \+ R, one window\)\s+11 ms' -and $run.text -match 'Minimized window back \(Super \+ Shift \+ Up\)\s+9 ms' -and $run.text -match 'Next desktop shown, window carried \(Ctrl \+ Super \+ Left or Right\)\s+30 ms' -and $run.text -match 'Window moved \(Super \+ Up\)\s+-') $run.text
 [IO.Directory]::CreateDirectory("$($r.base)\drive-load-blind") | Out-Null
 foreach ($n in 1, 2) { [IO.File]::WriteAllText("$($r.base)\drive-load-blind\result-$n.json", (& $loadRun 400 'false')) }
 $run = Invoke-Cli $r @('drive', '--summary', "$($r.base)\drive-load-blind")
