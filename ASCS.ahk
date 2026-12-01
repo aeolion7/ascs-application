@@ -15,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.14.5
+; Version 2.14.6
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -25,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.14.5"
+global ASCS_Version := "2.14.6"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"

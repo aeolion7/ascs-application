@@ -115,12 +115,13 @@ function passOverlaps(d, root) {
     return found;
 }
 
-// Overlaps that are meant: a saved chord's corner delete on its card, and the
-// windows drawn on an arrangement's monitor map.
+// Overlaps that are meant: a saved chord's corner delete on its card, the
+// windows drawn on an arrangement's monitor map, and Counterpoint's rule chip,
+// drawn 4 px up into its problem's bottom padding (2.11.0).
 function passOverlapMeant(one, two) {
     const both = selector => one.matches(selector) && two.matches(selector);
     const pair = (a, b) => (one.matches(a) && two.matches(b)) || (one.matches(b) && two.matches(a));
-    return pair(".cons-saved-open", ".cons-saved-delete") || both(".ws-window");
+    return pair(".cons-saved-open", ".cons-saved-delete") || both(".ws-window") || pair(".cp-problem-open", ".cp-problem-rule");
 }
 
 // Every chip or menu button on the open page that opens a panel: opened, the

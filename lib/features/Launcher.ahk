@@ -241,7 +241,8 @@ ActivateLaunchedWindow(window, foregroundAtLaunch) {
 ; shortcut is set, it starts the app, which brings its window forward. The
 ; app is matched by its window class as well as its process name, so the
 ; Claude Code command-line tool (also claude.exe) is never mistaken for it.
-LaunchClaude(*) {
+; dialog: false for a routine (2.14.6), as LaunchVivaldi.
+LaunchClaude(thisHotkey := "", dialog := true, *) {
     global ASCS_ClaudeShortcut
     global ASCS_ClaudeAppId
 
@@ -263,6 +264,10 @@ LaunchClaude(*) {
     } catch as err {
         WriteLog("Claude launch failed: " err.Message)
         RecordActivity("error", "Claude: " err.Message)
+        if !dialog {
+            ShowNotice("Unable to open Claude. Is the Claude desktop app installed?")
+            return
+        }
         MsgBox("Unable to open Claude. Is the Claude desktop app installed?`n`n" err.Message, "Claude", "Iconx T15")
     }
 }
@@ -365,7 +370,9 @@ LaunchCommand(command, thisHotkey := "", forceNew := false, *) {
     }
 }
 
-LaunchVivaldi() {
+; dialog: false for a routine (2.14.6), which a dialog would hold until it was
+; closed; a notice says what went wrong instead, and the routine carries on.
+LaunchVivaldi(dialog := true) {
     try {
         ; With no main window left (Vivaldi running in the background, say),
         ; a new one is opened (2.10.0).
@@ -385,6 +392,10 @@ LaunchVivaldi() {
     } catch as err {
         WriteLog("Vivaldi focus or launch failed: " err.Message)
         RecordActivity("error", "Vivaldi: " err.Message)
+        if !dialog {
+            ShowNotice("Unable to focus or open Vivaldi.")
+            return false
+        }
         MsgBox(
             "Unable to focus or open Vivaldi.`n`n" err.Message,
             "Vivaldi",

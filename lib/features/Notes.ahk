@@ -194,7 +194,9 @@ FindEverything() {
     return "Everything.exe"
 }
 
-LaunchEverything(thisHotkey := "") {
+; dialog: false for a routine (2.14.6), which a dialog would hold until it was
+; closed; a notice says what went wrong instead, and the routine carries on.
+LaunchEverything(thisHotkey := "", dialog := true) {
     global ASCS_EverythingPath
 
     try {
@@ -205,6 +207,10 @@ LaunchEverything(thisHotkey := "") {
         RecordActivity("launch", "Everything")
     } catch as err {
         WriteLog("Everything launch failed: " err.Message)
+        if !dialog {
+            ShowNotice("Unable to launch Everything. Check its installation.")
+            return
+        }
         MsgBox(
             "Unable to launch Everything. Check its installation.`n`n"
             err.Message,

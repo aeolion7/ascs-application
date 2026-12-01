@@ -168,8 +168,9 @@ async function passRoutines(d, count, start) {
     d.check(105, "Maestro hides as it starts", hidden, "still shown");
     d.check(105, "and a page step shows it again, on that page", shownAgain && document.getElementById("calendar").classList.contains("active"), `shown ${shownAgain}, page ${document.querySelector(".view.active")?.id}`);
     const log = String(await d.host("isolog")).split("\n").slice(-Math.max(1, String(await d.host("isolog")).split("\n").length - logBefore + 5)).join("\n");
-    // Terminal is started (stopped by the copy); Vivaldi, already open on this PC, may be brought forward instead.
-    d.check(105, "the app steps reached Maestro's launcher (Terminal's start stopped by the copy)", /Run wt\.exe/.test(log), log.slice(-400));
+    // Terminal is started, or brought forward when it's open on this PC; the copy stops both.
+    // So does Vivaldi, open or not, and the routine carries on past it (2.14.6: its dialog held the routine).
+    d.check(105, "the app steps reached Maestro's launcher (Terminal's start or its window brought forward, stopped by the copy)", /Run wt\.exe|WinActivate WindowsTerminal\.exe/.test(log), log.slice(-400));
     d.check(105, "the volume step set the volume (stopped by the copy)", /SoundSetVolume.*40/.test(log), "no SoundSetVolume 40 in the log");
     d.check(105, "the app's volume step set the app's level on the mixer (stopped by the copy)", /ComCall\(3, .*0\.29999/.test(log) || /no audio session|skipped/i.test(log), "nothing in the log");
     d.check(105, "the media key was sent (stopped by the copy)", /MediaKey|Media_Play_Pause|playpause/i.test(log), "nothing in the log");

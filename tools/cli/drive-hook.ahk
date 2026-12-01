@@ -516,6 +516,7 @@ Drive_NotesWatch() {
 }
 
 global Drive_Window := 0
+global Drive_OtherWindow := 0
 
 Drive_TestWindowActive() {
     global Drive_Window
@@ -523,7 +524,7 @@ Drive_TestWindowActive() {
 }
 
 Drive_TestWindow(what) {
-    global Drive_Window
+    global Drive_Window, Drive_OtherWindow
     switch what {
         case "open":
             ; Made afresh each time, so it opens on the desktop shown now.
@@ -546,9 +547,16 @@ Drive_TestWindow(what) {
         case "activate":
             return Drive_Window && ActivateWindow(Drive_Window.Hwnd) ? "ok" : "failed"
         case "focusother":
-            ; Something else in front (the taskbar), so the test window isn't active.
-            try WinActivate("ahk_class Shell_TrayWnd")
-            return "ok"
+            ; Another window of the copy's own in front, so the test window isn't
+            ; active. Until 2.14.6 this was the taskbar, which can't be put in
+            ; front while it's hidden, and the test window stayed active.
+            Drive_TestWindowClose(&Drive_OtherWindow)
+            Drive_OtherWindow := Gui("", "Maestro drive other window")
+            Drive_OtherWindow.Add("Text", "w260", "In front so the test window isn't.")
+            Drive_OtherWindow.Show("x660 y200 w300 h120")
+            try WinActivate("ahk_id " Drive_OtherWindow.Hwnd)
+            WinWaitActive("ahk_id " Drive_OtherWindow.Hwnd, , 2)
+            return Drive_TestWindowActive() ? "failed" : "ok"
         case "minimize":
             if !Drive_Window
                 return "none"
@@ -557,12 +565,17 @@ Drive_TestWindow(what) {
         case "place":                    ; x,y,width,height,min-max
             return Drive_Window ? Drive_TestWindowPlace() : "none"
         case "close":
-            if Drive_Window
-                Drive_Window.Destroy()
-            Drive_Window := 0
+            Drive_TestWindowClose(&Drive_Window)
+            Drive_TestWindowClose(&Drive_OtherWindow)
             return "ok"
     }
     return "unknown"
+}
+
+Drive_TestWindowClose(&window) {
+    if window
+        window.Destroy()
+    window := 0
 }
 
 ; A path inside the copy's data folder: letters, digits, spaces and ._- in each

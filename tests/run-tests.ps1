@@ -163,6 +163,13 @@ $keys = Get-Content (Join-Path $root "lib\features\SuperKey.ahk") -Raw -Encoding
 # A function written at the start of a line, to the brace that closes it there.
 function Get-FunctionBody([string]$text, [string]$name) { return [regex]::Match($text, "(?ms)^$name\(.*?^\}").Value }
 $launcher = Get-Content (Join-Path $root "ASCS.Launcher.ahk") -Raw -Encoding utf8
+$launching = Get-Content (Join-Path $root "lib\features\Launcher.ahk") -Raw -Encoding utf8
+$routines = Get-Content (Join-Path $root "lib\features\Routines.ahk") -Raw -Encoding utf8
+$notesFeature = Get-Content (Join-Path $root "lib\features\Notes.ahk") -Raw -Encoding utf8
+# 2.14.6: a launch a routine runs says what went wrong in a notice, before its one dialog.
+function Test-NoticeBeforeDialog([string]$body) {
+    return [regex]::Matches($body, 'MsgBox\(').Count -eq 1 -and $body -match '(?s)if !dialog \{\s*ShowNotice\([^\r\n]*\)\s*return( false)?\s*\}\s*MsgBox\('
+}
 $keyHistory = [regex]::Match($main, '(?m)^KeyHistory\((\d+)\)').Groups[1].Value
 $readsPriorKey = ($main -match 'A_PriorKey') -or @(Get-ChildItem -LiteralPath (Join-Path $root "lib") -Filter *.ahk -Recurse | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw -Encoding utf8) -match 'A_PriorKey' }).Count -gt 0
 # 2.14.3: every Super chord, written or registered as Maestro runs, waits on
@@ -216,6 +223,11 @@ $checks = [ordered]@{
     "Super + an arrow acts at once, by WindowArrowPlan" = ((Get-FunctionBody $keys 'HandleWindowDirection') -match 'WindowArrowPlan\(' -and (Get-FunctionBody $keys 'HandleWindowDirection') -notmatch 'SetTimer\(')
     "moving windows skips the pause after each command" = (@('PositionActiveWindow', 'MoveActiveWindowToAdjacentMonitor', 'PlaceWorkspaceWindow', 'BringBackMinimized', 'MinimizeWindowsAsGroup' | Where-Object { (Get-FunctionBody $keys $_) -notmatch '(?m)^\s*SetWinDelay\(-1\)' }).Count -eq 0)
     "every minimize is noted for Super + Shift + Up" = ($main -match '(?m)^StartMinimizeWatch\(\)' -and (Get-FunctionBody $keys 'StartMinimizeWatch') -match 'SetWinEventHook", "UInt", 0x16, "UInt", 0x16')
+    # 2.14.6: a routine's Vivaldi, Everything and Claude steps show a notice, not a dialog,
+    # which held the routine until it was closed.
+    "a routine's Vivaldi step opens no dialog" = ((Get-FunctionBody $routines 'DoRoutineStep') -match 'case "vivaldi": LaunchVivaldi\(false\)' -and (Test-NoticeBeforeDialog (Get-FunctionBody $launching 'LaunchVivaldi')))
+    "nor its Everything step" = ((Get-FunctionBody $routines 'DoRoutineStep') -match 'case "everything": LaunchEverything\("", false\)' -and (Test-NoticeBeforeDialog (Get-FunctionBody $notesFeature 'LaunchEverything')))
+    "nor its Claude step" = ((Get-FunctionBody $routines 'DoRoutineStep') -match 'case "claude": LaunchClaude\("", false\)' -and (Test-NoticeBeforeDialog (Get-FunctionBody $launching 'LaunchClaude')))
 }
 $bad = @($checks.Keys | Where-Object { -not $checks[$_] })
 $report = @("PASS $($checks.Count - $bad.Count) FAIL $($bad.Count)") + @($bad | ForEach-Object { "FAIL: $_" })

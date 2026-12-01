@@ -127,12 +127,14 @@ async function passLedgerHover(d) {
         const ghost = svg.querySelector(".cp-ghost");
         const box = ghost?.getBoundingClientRect();
         const ledgers = ghost ? [...ghost.querySelectorAll("line, rect, path")].filter(mark => mark.getBoundingClientRect().width > 6 && mark.getBoundingClientRect().height <= 3) : [];
-        // Shown, not clipped: what's on screen at the highest ledger line's middle is the faint note.
+        // Shown, not clipped: nothing else is drawn at the highest ledger line's middle. The faint
+        // note ignores the pointer, so that spot finds the staff, or what holds it where the
+        // lines run above the staff's box (2.14.6: only the staff was taken, so that failed).
         const highest = ledgers.sort((one, two) => one.getBoundingClientRect().top - two.getBoundingClientRect().top)[0];
         const spot = highest ? d.center(highest) : null;
         const atSpot = spot ? document.elementFromPoint(spot.x, spot.y) : null;
         const clipped = [...(function* (node) { while ((node = node.parentElement)) yield node; })(svg)].concat([svg]).find(node => /(hidden|clip)/.test(getComputedStyle(node).overflow) && node.getBoundingClientRect().top > (spot?.y ?? 0));
-        d.check(70, `hovering ${top - y} px above the top line: the faint note and its ledger lines show, not cut off`, Boolean(ghost) && ledgers.length > 0 && !clipped && Boolean(atSpot?.closest?.(".cp-ghost") || atSpot === svg || svg.contains(atSpot)),
+        d.check(70, `hovering ${top - y} px above the top line: the faint note and its ledger lines show, not cut off`, Boolean(ghost) && ledgers.length > 0 && !clipped && Boolean(atSpot && (atSpot === svg || svg.contains(atSpot) || atSpot.contains(svg))),
             ghost ? `${ledgers.length} ledger lines, highest at ${Math.round(spot?.y ?? 0)}, drawing from ${Math.round(area.top)}, clipped by ${clipped ? `${clipped.tagName.toLowerCase()}#${clipped.id || clipped.className}` : "nothing"}, on screen there: ${atSpot?.tagName ?? "nothing"}` : "no faint note");
         await d.capture(`ledger-${top - y}`);
     }
