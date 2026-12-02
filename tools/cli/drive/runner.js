@@ -160,6 +160,10 @@
         needsYou(item, part, why = "") {
             d.checks.push({ item: String(item), part, ok: null, detail: why });
         },
+        // 2.14.7: a log line the plan causes on purpose (odd input sent to see
+        // it refused), so the check that nothing was rejected passes over it.
+        rejectedOnPurpose: [],
+        allowRejected(pattern) { d.rejectedOnPurpose.push(pattern); },
         // One area of a pass plan: an error in it is recorded and the next runs.
         async section(name, run) {
             try {
@@ -314,14 +318,29 @@
         return `${element.tagName.toLowerCase()}${id}${classes}`;
     }
 
+    // Maestro's own log, as lines (the copy's data\ASCS_Log.txt).
+    async function appLog() {
+        const text = String(await d.host("read", "ASCS_Log.txt"));
+        return text === "<missing>" || text === "refused" ? [] : text.split(/\r?\n/);
+    }
+
     window.__maestroDriveRun = async phase => {
         d.phase = phase;
+        const logBefore = (await appLog()).length;
         let result;
         try {
             result = { phase, ok: true, ...(await drivePlan(d)) };
         } catch (error) {
             result = { phase, ok: false, error: String(error?.stack ?? error) };
         }
+        // 2.14.7: whatever the page asks, AutoHotkey either does or logs as
+        // rejected, so a rejected message the plan didn't send on purpose is a
+        // step that did nothing. A plan with checks gets one more for it.
+        const rejected = (await appLog()).slice(logBefore)
+            .filter(line => /\| (Rejected |Frontend message error)/.test(line))
+            .filter(line => !d.rejectedOnPurpose.some(pattern => pattern.test(line)));
+        if (d.checks.length) d.check("log", "no message the page sent was rejected", rejected.length === 0, rejected.slice(0, 3).map(line => line.replace(/^.*?\| /, "")).join("; "));
+        else if (rejected.length) result.rejected = rejected;
         if (d.checks.length) result.checks = d.checks;
         result.errorsAll = drive.errors;
         await d.save("result.json", JSON.stringify(result));

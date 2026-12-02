@@ -11,6 +11,8 @@ global Drive_Start := A_TickCount
 global Drive_Times := Map()
 global Drive_Phase := FileExist(Drive_Folder "\phase.txt") ? Trim(FileRead(Drive_Folder "\phase.txt"), " `t`r`n") : "first"
 global Drive_Busy := false
+global Drive_BusySince := 0
+global Drive_PollLimit := 10000
 global Drive_Running := false
 global Drive_Written := Map()
 global Drive_Width := 2540
@@ -51,12 +53,19 @@ Drive_Place(width, height) {
 }
 
 ; Script runs asynchronously: a timer can't wait for its answer (it times out),
-; so each poll hands the answer to Drive_Took.
+; so each poll hands the answer to Drive_Took. 2.14.7: a poll whose answer
+; hasn't come in Drive_PollLimit ms is noted and polled past, so one lost
+; answer can't stop the channel; the requests it took fail by their own
+; time limit in instrument.js.
 Drive_Poll() {
-    global ASCS_App, Drive_Busy
-    if Drive_Busy
-        return
+    global ASCS_App, Drive_Busy, Drive_BusySince, Drive_PollLimit
+    if Drive_Busy {
+        if (A_TickCount - Drive_BusySince < Drive_PollLimit)
+            return
+        Isolate_Note("error", "drive: a poll had no answer in " Drive_PollLimit // 1000 " s; polling again")
+    }
     Drive_Busy := true
+    Drive_BusySince := A_TickCount
     try ASCS_App.ExecuteScriptAsync("window.__maestroDrive ? window.__maestroDrive.take() : 'no recorder'").then(Drive_Took, Drive_Failed)
     catch as err {
         Drive_Busy := false
@@ -128,7 +137,9 @@ Drive_Handle(request) {
         case "done":
             Isolate_Note("drive", "plan " detail)
             FileAppend(detail, Drive_Folder "\done.txt", "UTF-8-RAW")
-            SetTimer(() => ExitApp(0), -500)
+            ; 2.14.7: a plan can ask to end through Maestro's own Exit, as
+            ; the tray menu's Exit does, which saves notes first.
+            SetTimer(Drive_ExitAsTray ? () => ExitASCS() : () => ExitApp(0), -500)
         default:
             answer := "unknown request " kind
     }
@@ -195,6 +206,44 @@ Drive_Host(detail) {
                 return "refused"
             CarryWindowToAdjacentDesktop(Integer(rest))
             return CurrentDesktop() + 1
+        ; Stand-in games (2.14.7): see Drive_Standin. "gamenames" gives the
+        ; program names Maestro looks for, as this copy's settings set them.
+        case "standin":
+            return Drive_Standin(rest)
+        case "logsince":
+            lines := Drive_LogLines(), text := ""
+            loop lines.Length - Drive_LogAtStart
+                text .= lines[Drive_LogAtStart + A_Index] "`n"
+            return text
+        case "gamenames":
+            names := ""
+            for name in ["retroarch", "dolphin", "pcsx2", "pso"]
+                names .= (names = "" ? "" : ",") name "=" GameProcessName(name)
+            return names
+        ; Which Steam game is running (2.14.7): Games.ahk's SteamRunningAppId is
+        ; answered here in a drive copy, never from Steam's registry.
+        case "steam":
+            return Drive_SetSteam(rest)
+        ; As a reload leaves the calendar server (2.14.7): Maestro's exit step,
+        ; told it's a reload, leaves it running; then it's taken off, so the
+        ; server outlives this run and the next run's start adopts it.
+        case "keepcalendar":
+            StopCalendarServer("Reload")
+            OnExit(StopCalendarServer, 0)
+            return "ok"
+        ; Maestro's own sounds (the timer's, the show sound) left out for the
+        ; rest of the run (2.14.7), so a plan's timer ends without a sound.
+        case "quiet":
+            return Drive_Quiet()
+        case "exitastray":
+            return Drive_SetExitAsTray()
+        ; The copy's own window minimized and restored (2.14.7), as the taskbar
+        ; does it but never activated, so focus stays where it is.
+        case "self":
+            if (rest != "minimize" && rest != "restore")
+                return "refused"
+            DllCall("ShowWindow", "Ptr", ASCS_App.Hwnd, "Int", rest = "minimize" ? 7 : 4)    ; SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE
+            return "ok"
         ; A window of the copy's own to move around, never one of the user's.
         case "window":
             return Drive_TestWindow(rest)
@@ -517,6 +566,86 @@ Drive_NotesWatch() {
 
 global Drive_Window := 0
 global Drive_OtherWindow := 0
+global Drive_SteamAppId := ""
+; Maestro's log as this copy started (2.14.7), before its calendar timer, so
+; "logsince" gives what this start wrote and nothing from the run before.
+global Drive_LogAtStart := Drive_LogLines().Length
+
+Drive_LogLines() {
+    try return StrSplit(FileRead(A_ScriptDir "\data\ASCS_Log.txt", "UTF-8"), "`n", "`r")
+    return []
+}
+
+; In a drive copy, Games.ahk's own SteamRunningAppId is renamed (maestro drive,
+; 2.14.7), so Maestro asks here which Steam game is running.
+SteamRunningAppId() => Drive_SteamAppId
+
+global Drive_ExitAsTray := false
+
+Drive_SetExitAsTray() {
+    global Drive_ExitAsTray
+    Drive_ExitAsTray := true
+    return "ok"
+}
+
+Drive_Quiet() {
+    global ASCS_AscsSoundFiles
+    for kind in [ASCS_AscsSoundFiles*]
+        ASCS_AscsSoundFiles[kind] := ""
+    return "ok"
+}
+
+Drive_SetSteam(id) {
+    global Drive_SteamAppId
+    if !RegExMatch(id, "^\d{0,10}$")
+        return "refused"
+    Drive_SteamAppId := id
+    return "ok"
+}
+
+; A stand-in game (2.14.7): a copy of AutoHotkey under the game's program name
+; in the copy's drive\standins, running a script there that shows an
+; off-screen window titled like the game and never takes focus, so Maestro
+; finds the game running. "start|<name.exe>|<title>" or "stop|<name.exe>";
+; stop closes only stand-ins, never a real program of that name.
+Drive_Standin(detail) {
+    parts := StrSplit(detail, "|")
+    what := parts[1], name := parts.Length >= 2 ? parts[2] : ""
+    if !RegExMatch(name, "i)^[A-Za-z0-9][A-Za-z0-9._-]{0,60}\.exe$")
+        return "refused"
+    folder := A_ScriptDir "\drive\standins"
+    switch what {
+        case "start":
+            title := parts.Length >= 3 ? parts[3] : SubStr(name, 1, -4)
+            if RegExMatch(title, "[`"``\x00-\x1F]")
+                return "refused"
+            DirCreate(folder)
+            exe := folder "\" name
+            if !FileExist(exe)
+                FileCopy(A_AhkPath, exe)
+            script := folder "\" SubStr(name, 1, -4) ".ahk"
+            if FileExist(script)
+                FileDelete(script)
+            FileAppend("#SingleInstance Off`n#NoTrayIcon`nPersistent`n"
+                . "window := Gui(`"+ToolWindow -Caption`", `"" title "`")`n"
+                . "window.Show(`"x-4000 y-4000 w240 h120 NoActivate`")`n"
+                . "SetTimer(() => ExitApp(), -900000)`n", script, "UTF-8")
+            Run('"' exe '" "' script '"', folder, , &pid)
+            return pid ? pid : "failed"
+        case "stop":
+            stopped := 0
+            for process in ComObjGet("winmgmts:").ExecQuery("Select ProcessId, ExecutablePath from Win32_Process where Name='" name "'") {
+                path := ""
+                try path := String(process.ExecutablePath)
+                if (SubStr(path, 1, StrLen(folder) + 1) = folder "\") {
+                    ProcessClose(process.ProcessId)
+                    stopped++
+                }
+            }
+            return stopped
+    }
+    return "unknown"
+}
 
 Drive_TestWindowActive() {
     global Drive_Window

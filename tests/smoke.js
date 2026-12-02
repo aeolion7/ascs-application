@@ -641,6 +641,16 @@
                         // the width the last one left it.
                         const rulesAt = [];
                         let drawnFirst = "";
+                        // 2.14.7: Rules places itself in the window, so keeping popovers in the window leaves it
+                        // alone. Measured as it opened, from where it was last left, the move outlasted its own
+                        // placing (a resize before the next frame); measured in that frame while its page animated
+                        // in, it read low, the page's transform being its frame of reference. Either way it opened
+                        // with its top above the window.
+                        const rulesWhole = [];
+                        const rulesOnScreen = when => {
+                            const box = $("cpRulesPanel").getBoundingClientRect();
+                            if (Math.round(box.top) < 16 || Math.round(box.bottom) > innerHeight - 16) rulesWhole.push(`${when}: ${Math.round(box.top)} to ${Math.round(box.bottom)} in ${innerHeight}`);
+                        };
                         window.requestAnimationFrame = callback => framesAsked.push(callback);
                         try {
                             toggleConsPopover("cpRules", true);
@@ -657,11 +667,34 @@
                                 rulesAt.push(`left ${Math.round(box.left)} width ${Math.round(box.width)} margin ${Math.round(innerWidth - box.right)}`);
                                 toggleConsPopover("cpRules", false);
                             }
+                            // Entrances still under way here (no frames move them on under noframes) would make
+                            // the page what Rules is fixed to, so they're finished first.
+                            for (let node = $("cpRulesPanel").parentElement; node; node = node.parentElement) node.getAnimations().forEach(animation => animation.finish());
+                            $("cpRulesPanel").style.top = `${innerHeight - 60}px`;
+                            toggleConsPopover("cpRules", true);
+                            placeCpRules();
+                            rulesOnScreen("placed before its frame");
+                            runFrames();
+                            rulesOnScreen("after it");
+                            toggleConsPopover("cpRules", false);
+                            // Opened while the page animates in: its transform is then what Rules is fixed to. A
+                            // paused entrance like the page's stands in, ended once Rules has had its frame.
+                            const entering = $("conservatory").animate([{ transform: "translateY(12px)" }, { transform: "none" }], { duration: 320 });
+                            entering.pause();
+                            try {
+                                toggleConsPopover("cpRules", true);
+                                runFrames();
+                            } finally {
+                                entering.cancel();
+                            }
+                            rulesOnScreen("opened as its page animated in, once it had");
+                            toggleConsPopover("cpRules", false);
                         } finally {
                             window.requestAnimationFrame = pageFrame;
                             consPopovers.cpRules.onOpen = rulesOnOpen;
                         }
                         checks.push(["2.14.4: Rules closed before its next frame isn't drawn in it; opened, it is", drawnFirst === "open" ? [] : [drawnFirst || "never drawn"]]);
+                        checks.push(["2.14.7: Rules opened from low down, or as its page animates in, is whole on screen", rulesWhole]);
                         const rulesMargin = Number(rulesAt[0].split(" ").at(-1));
                         checks.push(["2.14.4: Rules keeps its margin from the window's edge and opens in the same place, as wide, each time", new Set(rulesAt).size === 1 && rulesMargin >= 16 ? [] : rulesAt]);
                         // 2.8.0: Progressions' Tab view and negative harmony.
@@ -4993,6 +5026,25 @@
                 outsideClosers.pointerdown.splice(-2);
                 checks.push(["one that fails is logged, and the next is still closed", order.join() === "fails,closed" && logged.length === 1 && logged[0].includes("a stand-in that fails") ? [] : [order.join(), ...logged]]);
                 navigate("settings");
+            }
+            // 2.14.7: a popover is kept inside the window: one that would run
+            // past the bottom moves up into it, one taller than the window
+            // scrolls inside it, and one that fits stays where it is.
+            {
+                const probe = element("div");
+                document.body.append(probe);
+                const placed = (top, height) => {
+                    probe.style.cssText = `position: fixed; left: 0; top: ${top}px; width: 120px; height: ${height}px; box-sizing: border-box;`;
+                    keepInWindow(probe);
+                    return probe.getBoundingClientRect();
+                };
+                const low = placed(innerHeight - 100, 300);
+                checks.push(["a popover running past the window's bottom moves up into it", Math.round(low.bottom) === innerHeight - 16 && low.height === 300 ? [] : [low.top, low.bottom, innerHeight]]);
+                const tall = placed(40, innerHeight + 200);
+                checks.push(["one taller than the window scrolls inside it, whole on screen", Math.round(tall.top) === 16 && Math.round(tall.bottom) === innerHeight - 16 && probe.style.overflowY === "auto" ? [] : [tall.top, tall.bottom, probe.style.overflowY]]);
+                const fits = placed(40, 200);
+                checks.push(["and one that fits is left where it is", fits.top === 40 && fits.height === 200 && !probe.style.translate && !probe.style.maxHeight ? [] : [fits.top, fits.height, probe.style.translate, probe.style.maxHeight]]);
+                probe.remove();
             }
             checks.push(["no errors from Preferences", errors.splice(0)]);
 

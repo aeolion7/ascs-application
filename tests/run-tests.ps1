@@ -228,6 +228,10 @@ $checks = [ordered]@{
     "a routine's Vivaldi step opens no dialog" = ((Get-FunctionBody $routines 'DoRoutineStep') -match 'case "vivaldi": LaunchVivaldi\(false\)' -and (Test-NoticeBeforeDialog (Get-FunctionBody $launching 'LaunchVivaldi')))
     "nor its Everything step" = ((Get-FunctionBody $routines 'DoRoutineStep') -match 'case "everything": LaunchEverything\("", false\)' -and (Test-NoticeBeforeDialog (Get-FunctionBody $notesFeature 'LaunchEverything')))
     "nor its Claude step" = ((Get-FunctionBody $routines 'DoRoutineStep') -match 'case "claude": LaunchClaude\("", false\)' -and (Test-NoticeBeforeDialog (Get-FunctionBody $launching 'LaunchClaude')))
+    # 2.14.7: the window goes no smaller than the pages are laid out for, one setting
+    # that the window and the check on every show both read.
+    "the window goes no smaller than 1600 x 1000" = ($main -match '(?m)^global ASCS_MinWidth := 1600\s*$' -and $main -match '(?m)^global ASCS_MinHeight := 1000\s*$' -and $main -match '\+MinSize" \(ASCS_MinWidth - ASCS_ResizeFrame\) "x" \(ASCS_MinHeight - ASCS_ResizeFrame\)' -and $main -notmatch 'MinSize\d')
+    "and a window found smaller on show is put back" = ((Get-FunctionBody $main 'EnsureWindowUsable') -match 'width >= ASCS_MinWidth - ASCS_ResizeFrame && height >= ASCS_MinHeight - ASCS_ResizeFrame && onScreen')
 }
 $bad = @($checks.Keys | Where-Object { -not $checks[$_] })
 $report = @("PASS $($checks.Count - $bad.Count) FAIL $($bad.Count)") + @($bad | ForEach-Object { "FAIL: $_" })

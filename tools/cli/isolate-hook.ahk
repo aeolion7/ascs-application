@@ -104,7 +104,28 @@ Isolate_MayRun(target) {
         return false
     if (found[1] = A_AhkPath)
         return found[2] != "" && RegExMatch(found[2], "i)\.ahk$") && Isolate_Inside(found[2])
+    ; maestro drive's stand-in games (2.14.7): a copy of AutoHotkey under a
+    ; game's program name, with its script, both in the copy's drive\standins.
+    if Isolate_InStandins(found[1])
+        return RegExMatch(found[1], "i)\.exe$") && found[2] != "" && RegExMatch(found[2], "i)\.ahk$") && Isolate_InStandins(found[2])
     return RegExMatch(found[1], "i)\\pythonw\.exe$") && Isolate_Inside(found[1])
+}
+
+Isolate_CopyProcess(pid) {
+    try {
+        for found in ComObjGet("winmgmts:").ExecQuery("Select ExecutablePath, CommandLine from Win32_Process where ProcessId=" pid) {
+            for text in [found.ExecutablePath, found.CommandLine]
+                if (text != "" && InStr(String(text), Isolate_Root "\"))
+                    return true
+        }
+    }
+    return false
+}
+
+Isolate_InStandins(path) {
+    full := Isolate_FullPath(path)
+    folder := Isolate_Root "\drive\standins\"
+    return full != "" && SubStr(full, 1, StrLen(folder)) = folder && !InStr(SubStr(full, StrLen(folder) + 1), "\")
 }
 
 ; ---- rewritten calls: the real thing inside the copy, a log line otherwise
@@ -132,6 +153,11 @@ Isolate_RunWait(target, workingDir := "", options := "", &pid := 0) {
 
 Isolate_ProcessClose(pidOrName) {
     if (IsInteger(pidOrName) && Isolate_Started.Has(Integer(pidOrName)))
+        return ProcessClose(pidOrName)
+    ; What an earlier run of the copy started (2.14.7): a stand-in game, or the
+    ; copy's own calendar server, which a reload leaves for the next run: a
+    ; process whose program or command line is inside the copy.
+    if (IsInteger(pidOrName) && Isolate_CopyProcess(Integer(pidOrName)))
         return ProcessClose(pidOrName)
     Isolate_Note("blocked", "ProcessClose " pidOrName)
     return 0

@@ -789,6 +789,40 @@ Add-Check 'isolate: the probes ran, guarded too' ($run.text -match 'probe\s+hell
 Add-Check "isolate: another program's window isn't brought forward" ($run.text -match 'blocked\s+WinActivate explorer\.exe') $run.text
 if (Test-Path $testKey) { Remove-Item $testKey -Recurse -Force }
 
+# 2.14.7: maestro drive's stand-in games. The copy may start a program in its own
+# drive\standins with a script there, and nothing else; and may close a process
+# of its own, never another program.
+$sleeper = Start-Process ping -ArgumentList '-n', '60', '127.0.0.1' -PassThru -WindowStyle Hidden
+$standinProbe = @(
+    'Standin(exe, script := "") => Isolate_MayRun(''"'' exe ''"'' (script = "" ? "" : '' "'' script ''"'')) ? 1 : 0',
+    'StandinChecks() {',
+    '    s := Isolate_Root "\drive\standins\"',
+    '    Isolate_Note("standins", Standin(s "game.exe", s "game.ahk") Standin(s "game.exe") Standin(s "game.exe", "C:\game.ahk") Standin(s "sub\game.exe", s "sub\game.ahk") Standin(Isolate_Root "\game.exe", Isolate_Root "\game.ahk"))',
+    "    Isolate_ProcessClose($($sleeper.Id))",
+    '}',
+    'SetTimer(StandinChecks, -50)'
+) -join "`r`n"
+[IO.File]::WriteAllText("$scratch\standins.ahk", $standinProbe)
+$run = Invoke-Cli $r @('isolate', '--run', '--for', '3', '--hook', "$scratch\standins.ahk")
+Add-Check 'isolate: a stand-in in drive\standins may start, with its script there, and nothing else' ($run.text -match 'standins\s+10000') $run.text
+Add-Check "isolate: and another program isn't closed" ($run.text -match "blocked\s+ProcessClose $($sleeper.Id)" -and -not $sleeper.HasExited) $run.text
+if (-not $sleeper.HasExited) { $sleeper.Kill() }
+
+# 2.14.7: the one secrets file a copy may hold is maestro drive's test calendar user.
+$secretsCopy = Join-Path $scratch 'secrets-copy'
+[IO.Directory]::CreateDirectory("$secretsCopy\data") | Out-Null
+$secretsCases = [ordered]@{
+    'drive' = "[Calendar]`r`nUser=drive`r`nPassword=0123456789abcdef0123456789abcdef`r`n"
+    'more' = "[Calendar]`r`nUser=drive`r`nPassword=0123456789abcdef0123456789abcdef`r`n[RetroAchievements]`r`nKey=x`r`n"
+    'user' = "[Calendar]`r`nUser=lion`r`nPassword=0123456789abcdef0123456789abcdef`r`n"
+}
+$secretsSeen = foreach ($case in $secretsCases.Keys) {
+    [IO.File]::WriteAllText("$secretsCopy\data\secrets.ini", $secretsCases[$case])
+    $found = & pwsh -NoProfile -Command ". '$cli' help *> `$null; @(Find-IsolationHazards '$secretsCopy') -join ';'" 2>&1
+    "$case=$(if ("$found" -match 'secrets\.ini') { 'refused' } else { 'kept' })"
+}
+Add-Check "isolate: a copy keeps only drive's test calendar secrets" (($secretsSeen -join ',') -eq 'drive=kept,more=refused,user=refused') ($secretsSeen -join ',')
+
 # Something the rewrite doesn't reach: no copy is left.
 [IO.File]::WriteAllText("$($r.work)\ASCS.ahk", $standIn + "`r`nAlso() {`r`n    Run `"notepad.exe`"`r`n}`r`n")
 $copies = @(Get-ChildItem -LiteralPath $env:ASCS_ISOLATE_ROOT -Directory).Count
@@ -828,6 +862,53 @@ if ($copy) {
 $run = Invoke-Cli $r @('isolate', '--clean')
 Add-Check 'isolate --clean: removes the copies' ($run.code -eq 0 -and (@(Get-ChildItem -LiteralPath $env:ASCS_ISOLATE_ROOT -Directory -Name) -join ',') -eq 'not-a-copy') $run.text
 Remove-Item Env:\ASCS_ISOLATE_ROOT
+
+# ---- drive's channel (2.14.7): a request with no answer fails by name, in time
+$instrument = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools\cli\drive\instrument.js'
+$channel = Join-Path $scratch 'channel'
+[IO.Directory]::CreateDirectory($channel) | Out-Null
+$channelPage = @'
+<!DOCTYPE html><html><body><pre id="results">not run</pre>
+<script src="INSTRUMENT"></script>
+<script>
+(async () => {
+    const drive = window.__maestroDrive;
+    drive.answerLimit = 200;
+    const answered = drive.request("resize", "1,2");
+    const lost = drive.request("hide");
+    const late = drive.request("show");
+    const ids = drive.take().split("\n").map(line => Number(line.split("\t")[0]));
+    drive.reply(ids[0], "ok");
+    const out = ["answered=" + await answered];
+    for (const [name, request] of [["lost", lost], ["late", late]]) {
+        try { out.push(name + "=answered " + await request); } catch (error) { out.push(name + "=" + error.message); }
+    }
+    drive.reply(ids[2], "too late");
+    out.push("waiting=" + drive.replies.size);
+    document.getElementById("results").textContent = out.join("\n");
+})().catch(error => { document.getElementById("results").textContent = "error " + error.message; });
+</script></body></html>
+'@
+[IO.File]::WriteAllText("$channel\channel.html", $channelPage.Replace('INSTRUMENT', 'file:///' + $instrument.Replace('\', '/')), [Text.UTF8Encoding]::new($false))
+$edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+$process = Start-Process $edge -ArgumentList @('--headless=new', '--disable-gpu', '--allow-file-access-from-files', '--no-first-run', '--disable-sync',
+    '--disable-features=msImplicitSignin', '--disable-background-networking', '--disable-component-update', "--user-data-dir=`"$channel\edge`"",
+    '--virtual-time-budget=5000', '--dump-dom', ('file:///' + "$channel\channel.html".Replace('\', '/'))) -RedirectStandardOutput "$channel\dom.html" -RedirectStandardError "$channel\edge.err" -PassThru -NoNewWindow
+if (-not $process.WaitForExit(40000)) { $process.Kill($true) }
+$found = [regex]::Match((Get-Content -LiteralPath "$channel\dom.html" -Raw -Encoding utf8), '<pre id="results">([\s\S]*?)</pre>')
+$said = if ($found.Success) { [Net.WebUtility]::HtmlDecode($found.Groups[1].Value).Replace("`r", '') } else { '' }
+Add-Check 'drive channel: an answered request resolves with its answer' ($said -match '(?m)^answered=ok$') $said
+Add-Check 'drive channel: an unanswered request fails in its time limit, naming itself' ($said -match '(?m)^lost=no answer to the hide request in 0\.2 s$') $said
+Add-Check 'drive channel: an answer after the limit is ignored, and nothing waits on' ($said -match '(?m)^late=no answer to the show request in 0\.2 s$' -and $said -match '(?m)^waiting=0$') $said
+
+# 2.14.7: drive keeps the PC awake while it runs (a run once lost four minutes to
+# Windows' idle sleep) and lets it sleep again after, even when a run throws.
+$awake = & pwsh -NoProfile -Command ". '$cli' help *> `$null; `$on = Set-KeepAwake `$true; `$off = Set-KeepAwake `$false; `$after = Set-KeepAwake `$false; '{0:x8} {1:x8}' -f `$off, `$after" 2>&1
+Add-Check 'drive: asks Windows to keep the PC awake, and clears it' ("$awake".Trim() -eq '80000001 80000000') "$awake"
+$driveText = [regex]::Match([IO.File]::ReadAllText($cli), '(?s)function Invoke-Drive\(.*?\n\}\r?\n').Value
+Add-Check 'drive: the runs hold it, and a finally clears it' ($driveText -match '(?s)Set-KeepAwake \$true \| Out-Null\s+try \{\s+for \(\$run = 1;.*\} finally \{\s+Set-KeepAwake \$false') 'not found in Invoke-Drive'
+$sleepText = & pwsh -NoProfile -Command ". '$cli' help *> `$null; `$at = [datetime]'2026-12-01 11:31:24'; (Format-Sleeps @([pscustomobject]@{ Slept = `$at; Woke = `$at.AddSeconds(263) })) + '|' + (Format-Sleeps @())" 2>&1
+Add-Check 'drive: an unfinished run says when the PC slept' ("$sleepText".Trim() -eq 'the PC slept from 11:31:24 to 11:35:47|') "$sleepText"
 
 # ---- preview (2.2.0)
 $run = Invoke-CliHere @('preview', '--list')

@@ -1448,9 +1448,64 @@ function Find-IsolationHazards([string]$folder) {
         if ($item.DirectoryName -eq $folder -and $item.Name -ne 'isolate-probes.ahk' -and -not $text.Contains($IsolateInclude)) { $hazards += "${file}: runs without the hook" }
     }
     foreach ($name in 'ASCS.ahk', 'ASCS.Launcher.ahk', 'data\secrets.ini') {
-        if (Test-Path -LiteralPath (Join-Path $folder $name)) { $hazards += "${name}: shouldn't be in a copy" }
+        $path = Join-Path $folder $name
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        # The one secrets file a copy may hold: maestro drive's test calendar user (2.14.7).
+        if ($name -eq 'data\secrets.ini' -and [IO.File]::ReadAllText($path) -cmatch $DriveCalendarSecrets) { continue }
+        $hazards += "${name}: shouldn't be in a copy"
     }
     return $hazards
+}
+
+# maestro drive's calendar (2.14.7), for a plan that says "// drive needs: calendar":
+# the calendar server's program from your data (its venv), with a config, a
+# user and an empty calendar folder of the copy's own, on the copy's port; and
+# a secrets file holding only that test user. None of your calendar comes along.
+$DriveCalendarSecrets = '\A\[Calendar\]\r\nUser=drive\r\nPassword=[0-9a-f]{32}\r\n\z'
+
+function New-DriveCalendar([string]$copy) {
+    $venv = Join-Path $Repo 'data\radicale\venv'
+    if (-not (Test-Path -LiteralPath (Join-Path $venv 'Scripts\pythonw.exe'))) { throw "The calendar server isn't installed in $venv (tools\Install-Radicale.ps1)." }
+    if (Get-NetTCPConnection -LocalPort $IsolatePort -State Listen -ErrorAction SilentlyContinue) { throw "Something is already listening on port $IsolatePort (maestro try, or another copy), which the copy's calendar needs." }
+    $radicale = Join-Path $copy 'data\radicale'
+    $output = @(& robocopy $venv (Join-Path $radicale 'venv') '/E' '/R:0' '/W:0' '/NFL' '/NDL' '/NJH' '/NJS' '/NP')
+    $code = $LASTEXITCODE
+    $global:LASTEXITCODE = 0
+    if ($code -ge 8) { throw "The calendar server couldn't be copied: $(($output | Select-Object -Last 3) -join ' ')" }
+    [IO.Directory]::CreateDirectory((Join-Path $radicale 'collections')) | Out-Null
+    $password = [guid]::NewGuid().ToString('N')
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    $config = @(
+        '[server]', "hosts = 127.0.0.1:$IsolatePort", 'max_connections = 8', 'max_content_length = 10000000', 'timeout = 30',
+        '[encoding]', 'request = utf-8', 'stock = utf-8',
+        '[auth]', 'type = htpasswd', "htpasswd_filename = $(Join-Path $radicale 'users')", 'htpasswd_encryption = plain', 'delay = 1',
+        '[rights]', 'type = owner_only',
+        '[storage]', "filesystem_folder = $(Join-Path $radicale 'collections')",
+        '[web]', 'type = none',
+        '[logging]', 'level = warning'
+    ) -join "`r`n"
+    [IO.File]::WriteAllText((Join-Path $radicale 'config'), "$config`r`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $radicale 'users'), "drive:$password`r`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $copy 'data\secrets.ini'), "[Calendar]`r`nUser=drive`r`nPassword=$password`r`n", $utf8)
+}
+
+# What a copy left running once its runs are over (2.14.7): stand-in games and
+# the calendar server, with what they started (a venv's pythonw starts Python's own).
+function Stop-CopyProcesses([string]$copy) {
+    $all = @(Get-CimInstance Win32_Process)
+    $inside = { param($text) $text -and $text.IndexOf("$copy\", [StringComparison]::OrdinalIgnoreCase) -ge 0 }
+    $roots = @($all | Where-Object { (& $inside $_.ExecutablePath) -or ($_.Name -in 'pythonw.exe', 'python.exe', 'AutoHotkey64.exe' -and (& $inside $_.CommandLine)) })
+    $stop = @{}
+    foreach ($process in $roots) { $stop[[int]$process.ProcessId] = $process.CreationDate }
+    do {
+        $added = $false
+        foreach ($process in $all) {
+            $parent = [int]$process.ParentProcessId
+            if ($stop.ContainsKey($parent) -and -not $stop.ContainsKey([int]$process.ProcessId) -and $process.CreationDate -ge $stop[$parent]) { $stop[[int]$process.ProcessId] = $process.CreationDate; $added = $true }
+        }
+    } while ($added)
+    foreach ($id in $stop.Keys) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+    return $stop.Count
 }
 
 function Invoke-IsolateClean {
@@ -1552,6 +1607,14 @@ function New-IsolatedCopy([string]$source, [int]$seconds, [string]$probes, [swit
         }
         foreach ($item in (Get-ChildItem -LiteralPath $copy -Recurse -File -Filter *.ahk | Where-Object { $_.DirectoryName -ne $copy })) {
             [IO.File]::WriteAllText($item.FullName, (ConvertTo-IsolatedScript ([IO.File]::ReadAllText($item.FullName))), $utf8)
+        }
+        if ($Drive) {
+            # maestro drive (2.14.7): which Steam game is running comes from the
+            # plan, through the drive hook's SteamRunningAppId, never from Steam's registry.
+            $games = Join-Path $copy 'lib\features\Games.ahk'
+            $text = [IO.File]::ReadAllText($games)
+            if ($text -notmatch '(?m)^SteamRunningAppId\(\) \{') { throw "Games.ahk no longer has SteamRunningAppId(), so maestro drive can't answer it." }
+            [IO.File]::WriteAllText($games, [regex]::Replace($text, '(?m)^SteamRunningAppId\(\) \{', 'Drive_SteamFromRegistry() {'), $utf8)
         }
         if ($probes) { [IO.File]::WriteAllText((Join-Path $copy 'isolate-probes.ahk'), (ConvertTo-IsolatedScript ([IO.File]::ReadAllText($probes))), $utf8) }
         $hookText = [regex]::Replace([IO.File]::ReadAllText($hook), '(?m)^(global Isolate_Seconds := )\d+', "`${1}$seconds")
@@ -1816,6 +1879,33 @@ function Compare-DriveResults([string]$before, [string]$after) {
     Write-Host $(if ($worse) { "$worse figure(s) worse past their noise. Measure again before trusting a CPU figure: it varies most." } else { 'Nothing worse past its noise.' })
 }
 
+# 2.14.7: the PC stays awake while drive runs, as the user allowed on
+# 2026-12-01. A run that played sound held it awake; when the sound stopped
+# between runs, Windows' overdue idle sleep came at once, and the next run lost
+# four minutes asleep. The screen may still turn off. Windows drops the request
+# when it's cleared or when this process ends. Gives the thread's state before.
+function Set-KeepAwake([bool]$on) {
+    if (-not ('MaestroCli.Power' -as [type])) {
+        Add-Type -Namespace MaestroCli -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'
+    }
+    # ES_CONTINUOUS, with ES_SYSTEM_REQUIRED while on.
+    return [MaestroCli.Power]::SetThreadExecutionState($(if ($on) { 0x80000001u } else { 0x80000000u }))
+}
+
+# The times the PC slept and woke since $since, from Windows' System log, so a
+# run that didn't finish can say it was asleep. Nothing when the log can't be read.
+function Get-SleepsSince([datetime]$since) {
+    $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Power-Troubleshooter'; Id = 1; StartTime = $since } -ErrorAction SilentlyContinue)
+    return @($events | Where-Object { $_.Properties.Count -ge 2 -and $_.Properties[0].Value -is [datetime] -and $_.Properties[0].Value -ge $since } |
+        Sort-Object { $_.Properties[0].Value } |
+        ForEach-Object { [pscustomobject]@{ Slept = $_.Properties[0].Value; Woke = $_.Properties[1].Value } })
+}
+
+function Format-Sleeps($sleeps) {
+    if (-not @($sleeps).Count) { return '' }
+    return 'the PC slept ' + ((@($sleeps) | ForEach-Object { 'from {0:HH:mm:ss} to {1:HH:mm:ss}' -f $_.Slept, $_.Woke }) -join ' and ')
+}
+
 function Invoke-Drive([string[]]$options) {
     if ($options.Count -and $options[0] -eq '--summary') {
         if ($options.Count -ne 2) { Stop-WithError 'drive --summary needs one folder of results.' }
@@ -1857,6 +1947,9 @@ function Invoke-Drive([string[]]$options) {
             $problems = @(Copy-DriveData (Join-Path $Repo 'data') (Join-Path $copy 'data'))
             if ($problems.Count) { Write-Host "Not copied from your data: $($problems -join '; ')" }
         }
+        # 2.14.7: what a plan's header says it needs.
+        $needs = @([regex]::Matches([IO.File]::ReadAllText((Join-Path $drive 'plan.js')), '(?m)^// drive needs: (\w+)\s*$') | ForEach-Object { $_.Groups[1].Value })
+        if ($needs -contains 'calendar') { New-DriveCalendar $copy }
         $hazards = @(Find-IsolationHazards $copy)
         if ($hazards.Count) { throw "The copy could still act outside itself, so it was deleted:`n" + (($hazards | ForEach-Object { "  $_" }) -join "`n") }
     } catch {
@@ -1864,24 +1957,33 @@ function Invoke-Drive([string[]]$options) {
         Stop-WithError "$($_.Exception.Message)"
     }
 
-    Write-Host "Driving an isolated copy of $source with plan $plan$(if ($data -eq 'real') { ', on a copy of your data without secrets.ini' })."
+    Write-Host "Driving an isolated copy of $source with plan $plan$(if ($data -eq 'real') { ', on a copy of your data without secrets.ini' })$(if ($needs -contains 'calendar') { ", with a test calendar of its own on port $IsolatePort" })."
     Write-Host "  $copy"
     $failed = 0
-    for ($run = 1; $run -le $runs; $run++) {
-        [IO.File]::WriteAllText((Join-Path $drive 'phase.txt'), "$run")
-        foreach ($name in 'done.txt', 'result.json') { Remove-Item -LiteralPath (Join-Path $drive $name) -ErrorAction SilentlyContinue }
-        $outcome = Start-IsolatedCopy $copy $seconds
-        $done = if (Test-Path -LiteralPath (Join-Path $drive 'done.txt')) { [IO.File]::ReadAllText((Join-Path $drive 'done.txt')).Trim() } else { 'not finished' }
-        $state = if ($done -eq 'ok' -and -not $outcome.Failed) { 'ok' } else { $failed++; "$done$(if ($outcome.Failed) { ', with errors in isolate-log.txt' })" }
-        Write-Host "Run $run of ${runs}: $state"
-        if ($outcome.Errors.Count) { $outcome.Errors | ForEach-Object { Write-Host "  $_" } }
-        $outcome.Log | Where-Object { $_ -match '^\S+\s+\S+\s+error\b' } | ForEach-Object { Write-Host "  $_" }
-        if ($out) {
-            if (Test-Path -LiteralPath (Join-Path $drive 'result.json')) { Copy-Item -LiteralPath (Join-Path $drive 'result.json') -Destination (Join-Path $out "result-$run.json") -Force }
-            if (Test-Path -LiteralPath (Join-Path $drive 'shots')) { Copy-Item -LiteralPath (Join-Path $drive 'shots') -Destination (Join-Path $out "shots-$run") -Recurse -Force }
-            Copy-Item -LiteralPath (Join-Path $copy 'isolate-log.txt') -Destination (Join-Path $out "isolate-log-$run.txt") -Force -ErrorAction SilentlyContinue
+    Set-KeepAwake $true | Out-Null
+    try {
+        for ($run = 1; $run -le $runs; $run++) {
+            [IO.File]::WriteAllText((Join-Path $drive 'phase.txt'), "$run")
+            foreach ($name in 'done.txt', 'result.json') { Remove-Item -LiteralPath (Join-Path $drive $name) -ErrorAction SilentlyContinue }
+            $started = Get-Date
+            $outcome = Start-IsolatedCopy $copy $seconds
+            $done = if (Test-Path -LiteralPath (Join-Path $drive 'done.txt')) { [IO.File]::ReadAllText((Join-Path $drive 'done.txt')).Trim() } else { 'not finished' }
+            $slept = if ($done -eq 'not finished') { Format-Sleeps (Get-SleepsSince $started) } else { '' }
+            $state = if ($done -eq 'ok' -and -not $outcome.Failed) { 'ok' } else { $failed++; "$done$(if ($slept) { ": $slept" })$(if ($outcome.Failed) { ', with errors in isolate-log.txt' })" }
+            Write-Host "Run $run of ${runs}: $state"
+            if ($outcome.Errors.Count) { $outcome.Errors | ForEach-Object { Write-Host "  $_" } }
+            $outcome.Log | Where-Object { $_ -match '^\S+\s+\S+\s+error\b' } | ForEach-Object { Write-Host "  $_" }
+            if ($out) {
+                if (Test-Path -LiteralPath (Join-Path $drive 'result.json')) { Copy-Item -LiteralPath (Join-Path $drive 'result.json') -Destination (Join-Path $out "result-$run.json") -Force }
+                if (Test-Path -LiteralPath (Join-Path $drive 'shots')) { Copy-Item -LiteralPath (Join-Path $drive 'shots') -Destination (Join-Path $out "shots-$run") -Recurse -Force }
+                Copy-Item -LiteralPath (Join-Path $copy 'isolate-log.txt') -Destination (Join-Path $out "isolate-log-$run.txt") -Force -ErrorAction SilentlyContinue
+            }
         }
+    } finally {
+        Set-KeepAwake $false | Out-Null
     }
+    $left = Stop-CopyProcesses $copy
+    if ($left) { Write-Host "Stopped $left process(es) the copy left running (stand-in games, its calendar server)." }
     Write-Host "Results are in $(if ($out) { $out } else { $drive }). maestro isolate --clean deletes the copy."
     if ($out -and (Get-ChildItem -LiteralPath $out -Filter 'result-*.json').Count) { Write-Host ''; Show-DriveSummary $out }
     if ($failed) { $global:LASTEXITCODE = 1; exit 1 }

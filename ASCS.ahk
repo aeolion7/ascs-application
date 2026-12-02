@@ -15,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.14.6
+; Version 2.14.7
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -25,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.14.6"
+global ASCS_Version := "2.14.7"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"
@@ -58,6 +58,13 @@ global ASCS_ActivityFile := ASCS_DataDir "\activity.log"
 ; the fullest Podium fits without scrolling. Always capped to the screen.
 global ASCS_WindowWidth := 2540
 global ASCS_WindowHeight := 1224
+; The smallest the window goes (2.14.7): the smallest size every page is laid
+; out and checked for. MinSize is the area inside the resize frame (7 px a side,
+; ASCS_ResizeFrame for both), so the window asks for that much less and comes
+; out at this size.
+global ASCS_MinWidth := 1600
+global ASCS_MinHeight := 1000
+global ASCS_ResizeFrame := 14
 global ASCS_AlmanacDir := ASCS_DataDir "\almanac"
 
 ; Almanac (1.7.0). The location is fixed to New York City for now.
@@ -256,7 +263,7 @@ try {
     windowY := workTop + Floor((workBottom - workTop - windowHeight) / 2)
 
     ASCS_App := WebViewGui(
-        "-Caption +Resize +MinSize760x520 +E0x40000",
+        "-Caption +Resize +MinSize" (ASCS_MinWidth - ASCS_ResizeFrame) "x" (ASCS_MinHeight - ASCS_ResizeFrame) " +E0x40000",
         "Aeolionware Maestro",
         ,
         {
@@ -483,7 +490,7 @@ ShowASCS(view := "") {
 ; minimized one is restored, and one that is too small or off every monitor
 ; is put back at the default size, centered on the monitor under the pointer.
 EnsureWindowUsable() {
-    global ASCS_App
+    global ASCS_App, ASCS_MinWidth, ASCS_MinHeight, ASCS_ResizeFrame
     hwnd := "ahk_id " ASCS_App.Hwnd
     ; Left on another desktop, the window counts as hidden (2.7.1).
     previous := A_DetectHiddenWindows
@@ -501,7 +508,9 @@ EnsureWindowUsable() {
             if (x + 80 < right && x + width - 80 > left && y + 40 < bottom && y > top - 40)
                 onScreen := true
         }
-        if (width >= 760 && height >= 520 && onScreen)
+        ; Measured against MinSize itself, so a window at its smallest passes
+        ; whatever the frame measures.
+        if (width >= ASCS_MinWidth - ASCS_ResizeFrame && height >= ASCS_MinHeight - ASCS_ResizeFrame && onScreen)
             return
         WriteLog("Window was " width "x" height " at " x "," y " (state " state "); reset to the default size.")
         if (WinGetMinMax(hwnd) != 0)

@@ -244,6 +244,28 @@ function closeOnOutside({ on = "pointerdown", open, inside, close }) {
     closers.push({ open, inside, close });
 }
 
+// A popover kept inside the window (2.14.7), as Counterpoint's Rules keeps
+// itself: one that would run past the bottom moves up as far as it must, to
+// 16 px from the top at most, and one taller than the window scrolls inside
+// it. One that fits is left where it is.
+function keepInWindow(panel, margin = 16) {
+    panel.style.translate = "";
+    if (panel.dataset.keptHeight) {
+        panel.style.maxHeight = "";
+        panel.style.overflowY = "";
+        delete panel.dataset.keptHeight;
+    }
+    const room = innerHeight - 2 * margin;
+    if (panel.offsetHeight > room) {
+        panel.style.maxHeight = `${room}px`;
+        panel.style.overflowY = "auto";
+        panel.dataset.keptHeight = "1";
+    }
+    const box = panel.getBoundingClientRect();
+    const past = box.bottom - (innerHeight - margin);
+    if (past > 0) panel.style.translate = `0 ${-Math.round(Math.min(past, Math.max(0, box.top - margin)))}px`;
+}
+
 function emptyState(text, mark = "play") {
     const box = element("div", `empty-state is-${mark}`);
     const glyph = element("span", "empty-state-mark");

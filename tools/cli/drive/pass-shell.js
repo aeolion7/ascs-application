@@ -216,16 +216,29 @@ async function passStorage(d) {
     d.check(80, "a new image cache limit is kept in settings.ini", new RegExp(`=\\s*${choice}\\b`).test(settings), `limit ${choice} not found`);
 }
 
-// ---- 86: Push with no Switch connected
+// ---- 86: Push reaches the sender. The copy stops the sender from starting,
+// so no payload can reach a Switch, and Maestro says it didn't start. Until
+// 2.14.7 this sent payload 0, which Maestro refuses (payloads count from 1),
+// and passed on the panel's own "No Switch in RCM mode"; the check that no
+// message was rejected found it.
 
 async function passConsoles(d) {
     await d.open("games", "consoles");
     await d.wait(800);
     if (typeof consoles === "undefined" && !document.querySelector("#gamesConsolesPanel [data-payload], #gamesConsolesPanel button")) throw new Error("No consoles panel.");
-    send("PushPayload", "0");
-    await d.wait(2500);
-    const said = `${d.toastText()} ${document.getElementById("gamesConsolesPanel").textContent} ${await d.host("notices")}`;
-    d.check(86, "Push with no Switch connected says none was found", /no switch|none was found|not found|isn't connected|RCM/i.test(said), said.replace(/\s+/g, " ").slice(0, 200));
+    if (!document.querySelector("#consolesPayloads li:not(.module-empty)")) {
+        d.needsYou(86, "Push payload", "no payloads in this copy's data");
+        return;
+    }
+    const pushed = d.spy("handleConsolesMessage", ([data]) => ({ type: data?.type ?? "", message: data?.message ?? "" }));
+    send("PushPayload", "1");
+    await d.until(() => pushed.some(reply => reply.type === "payloadPushed"), 5000, "the push's result").catch(() => false);
+    const log = String(await d.host("isolog"));       // the copy's log, its latest lines; nothing else runs the sender
+    const result = pushed.find(reply => reply.type === "payloadPushed");
+    // With TegraRcmGUI installed the sender is asked for and stopped; without it, Maestro says so.
+    const reached = /isn't installed/i.test(result?.message ?? "") || (/blocked\s+Run .*TegraRcmSmash\.exe/i.test(log) && /didn't start/i.test(result?.message ?? ""));
+    d.check(86, "Push payload reaches the sender (stopped by the copy) and says how it went", reached && $("consolesPushStatus").textContent === result.message,
+        `${result ? `said "${result.message}"` : "no result"}; ${/TegraRcmSmash/i.test(log) ? "the sender was asked for" : "the sender wasn't asked for"}`);
 }
 
 // ---- 120: a frame of another origin can't reach Maestro

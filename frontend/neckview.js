@@ -793,15 +793,22 @@ function toggleConsPopover(name, open = consPopovers[name].panel.hidden) {
     pop.panel.hidden = !open;
     pop.button.setAttribute("aria-expanded", String(open));
     if (open) placeConsPopover(pop.panel);
-    // Drawn and focused in the next frame, unless closed by then (2.14.4).
+    // Drawn and focused in the next frame, unless closed by then (2.14.4),
+    // and kept in the window then (2.14.7), after what it opens with. One
+    // fixed to the window (New Exercise, Rules) places itself in it, and is
+    // left alone: while its page animates in, the page's transform is its
+    // frame of reference, so measured then it reads low and was moved up for good.
     if (open) requestAnimationFrame(() => {
         if (pop.panel.hidden) return;
         (pop.onOpen?.() ?? pop.panel.querySelector('[aria-pressed="true"], select, input'))?.focus();
+        if (getComputedStyle(pop.panel).position !== "fixed") keepInWindow(pop.panel);
     });
 }
 
 // A popover that would run past its module's right edge opens leftward,
-// from its chip's right edge (2.7.0).
+// from its chip's right edge (2.7.0). One that would run past the window's
+// bottom moves up into it in the frame after it opens (2.14.7, above;
+// Counterpoint's exercise menu did at 1600 x 1000, the smallest window).
 function placeConsPopover(panel) {
     panel.classList.remove("is-end");
     const edge = (panel.closest(".module") ?? document.body).getBoundingClientRect().right;

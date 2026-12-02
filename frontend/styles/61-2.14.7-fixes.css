@@ -1,0 +1,15 @@
+/* ==========================================================================
+   2.14.7: fixes. Nothing drawn over words.
+   ========================================================================== */
+
+/* Games › Setup: a row's button goes under its words when the module is too
+   narrow for both (RetroAchievements' sign-in at 1600 wide). The words' longest
+   ones (data\secrets.ini, retroachievements.org) can't break, so squeezed
+   beside the button they ran under it. */
+:root #games .settings-row {
+  flex-wrap: wrap;
+}
+
+:root #games .settings-row > span {
+  flex: 1 1 15em;
+}

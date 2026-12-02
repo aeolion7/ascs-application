@@ -154,9 +154,21 @@
     }
 
     // The channel. Requests are tab-separated lines; values come back as text.
-    drive.request = (kind, data = "") => new Promise(resolve => {
+    // 2.14.7: a request not answered in time fails, naming itself, so a lost
+    // answer stops one step rather than leaving the run waiting until it's
+    // cut off. Its timer is the real one, left out of the page's count.
+    drive.answerLimit = 30000;
+    drive.request = (kind, data = "") => new Promise((resolve, reject) => {
         const id = drive.nextId++;
-        drive.replies.set(id, resolve);
+        const limit = drive.answerLimit;
+        const timer = realSetTimeout(() => {
+            drive.replies.delete(id);
+            reject(new Error(`no answer to the ${kind} request in ${limit / 1000} s`));
+        }, limit);
+        drive.replies.set(id, value => {
+            clearTimeout(timer);
+            resolve(value);
+        });
         drive.requests.push(`${id}\t${kind}\t${String(data).replace(/[\t\r\n]+/g, " ")}`);
     });
     drive.send = (kind, data = "") => drive.requests.push(`0\t${kind}\t${String(data).replace(/[\t\r\n]+/g, " ")}`);

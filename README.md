@@ -2,7 +2,7 @@
 
 **Brand:** AEOLIONWARE MAESTRO (code name ASCS: the repo, folders and file names keep it)  
 **Platform:** Windows 10/11 (Windows 11 target verification)  
-**Releases:** the current version, and each release with its checks and manual results, are in [CHANGELOG.md](CHANGELOG.md).
+**Releases:** the current version, and each release with its checks, are in [CHANGELOG.md](CHANGELOG.md).
 
 Maestro is a keyboard-driven Windows utility suite. It uses AutoHotkey v2 for hotkeys and Windows automation, WebView2 for its interface, and a web frontend in plain HTML, CSS and JavaScript.
 
@@ -312,7 +312,7 @@ Every request names the client `Maestro/<version> (Aeolionware)` with no contact
 - **Each app's volume** is set through Windows' audio sessions (COM), probed with guard bytes in a separate process before use; Maestro reads them only while the tray's Apps panel is open or a routine step runs, and names apps by program name, never by a path from the page.
 - **Workspaces and launch rules** never take an app's path from the page; paths are captured by AutoHotkey from real windows and checked again at restore.
 - **Backups** hold `secrets.ini`; the folder must be on a fixed drive of this PC, outside Maestro's folder, and is checked before every backup. A test build never backs up.
-- **Upkeep commands** (`maestro doctor`, `preview`, `isolate`, `try`) use no network, listener or elevation; `isolate` copies no `data\` and runs a copy only after a scan finds nothing in it that could act outside. `drive` runs such a copy with a test hook that can run script in its page and read the results, read and write files only inside the copy's own `data\`, and switch the real virtual desktops, moving, minimizing and bringing back a window (only a test window of the copy's own; it refuses any other), while the copy brings forward no other program's window; the hook lives only in `tools\cli`, `maestro check` fails if the app's own files ever name it, and the copy of `data\` it can take leaves out `secrets.ini`.
+- **Upkeep commands** (`maestro doctor`, `preview`, `isolate`, `try`) use no network, listener or elevation; `isolate` copies no `data\` and runs a copy only after a scan finds nothing in it that could act outside. `drive` runs such a copy with a test hook that can run script in its page and read the results, read and write files only inside the copy's own `data\`, and switch the real virtual desktops, moving, minimizing and bringing back a window (only a test window of the copy's own; it refuses any other), while the copy brings forward no other program's window; the hook lives only in `tools\cli`, `maestro check` fails if the app's own files ever name it, and the copy of `data\` it can take leaves out `secrets.ini`. For the large pass's plans the hook can also start stand-in games (copies of AutoHotkey under a game's program name, in the copy's own `drive\standins`, the only programs a copy may start besides its own scripts and calendar server), answer which Steam game is running in place of Steam's registry, and end a run through Maestro's own Exit; a copy closes only processes of its own. A plan can ask for a calendar server of the copy's own, listening on 127.0.0.1:5233 with a test user, whose `secrets.ini` (that user alone) is the only one the scan lets a copy hold; one plan fetches the weather and Wikipedia's feeds for real.
 - Maestro exits or reloads on its own window messages, which any program running as the same user can send.
 - **Keys:** the Super key and the reload keys need AutoHotkey's keyboard hook, which sees every key typed; Maestro keeps only the last two key events, which a tap of Super reads, and its launcher keeps none.
 - **Minimized windows:** for Super + Shift + Up, Windows tells Maestro when any window is minimized (an event hook for minimizes alone). Maestro keeps only which windows, at most 20 groups, in memory: never written, logged or sent to the page.
@@ -348,7 +348,7 @@ Maestro runs from the folder it's in, so `C:\Maestro` stays on `master` as the c
 | `maestro backup-data` / `restore-data` | Copies `data\` to the backups folder / puts a backup back (Maestro closed) |
 | `maestro doctor` | Checks what Maestro needs and the sign-in side, changing nothing |
 | `maestro isolate` | A copy of the checkout that can't act outside itself, for probes |
-| `maestro drive` | The scripted test: such a copy run for real, off-screen, while a plan works its page and records timings, memory, CPU, errors and screenshots (one plan, `moves`, times window moves on a small test window on screen and switches desktops); `--summary` and `--compare` read the results back, release against release |
+| `maestro drive` | The scripted test: such a copy run for real, off-screen, while a plan works its page and records timings, memory, CPU, errors and screenshots (one plan, `moves`, times window moves on a small test window on screen and switches desktops); the large pass's plans (`pass-*`) check its items in the real page and backend, some with stand-in games, a test calendar or live fetches, and fail on any message Maestro rejects; the PC is kept awake while runs go; `--summary` and `--compare` read the results back, release against release |
 | `maestro preview <scene,...>` | Screenshots and layout audits of the page with stand-in data |
 
 ## 11. Testing
@@ -370,15 +370,16 @@ pwsh -File C:\Maestro\tests\run-tests.ps1
 
 `tests\preview\preview.ps1` screenshots the real page in any state, at any window and text size, and `-Audit` measures each scene (text sizes, contrast, overflow, focus rings). Its browsers run at idle priority, so a long run gives way to everything else, and a scene whose browser stalls is tried once more. The tests never touch the running Maestro or `data\` (the chords suite's key codes go to the window in front, which ignores them), and their browsers don't use Edge Sync.
 
-Hotkeys, WebView behavior and window management need the real desktop, so releases are also checked by hand. Each pass's results are in the CHANGELOG.
+Hotkeys, WebView behavior and window management need the real desktop, so releases are also checked by hand.
 
 ## 12. Development Status
 
-The current version, and each release's contents, checks and manual results, are in [CHANGELOG.md](CHANGELOG.md). Manual testing is suspended until one large pass, after more features are in.
+The current version, and each release's contents and checks, are in [CHANGELOG.md](CHANGELOG.md).
 
 ## 13. Known Limitations
 
 - **Virtual desktops:** cross-desktop focus, workspaces across desktops and desktop switching need `VirtualDesktopAccessor.dll`. The window switcher and **Add an open window…** list the current desktop only.
+- **Maestro's window:** goes no smaller than 1600 × 1000, the smallest size its pages are laid out for, so it can't take a quarter of a screen under 3200 × 2000.
 - **Windows and workspaces:** restore launches apps without arguments (except Explorer folders and Terminal) and captures up to 24 windows (48 across desktops). Launch rules act only on an app's own new process. A window that fills the usable screen counts as maximized. Dragging keeps a window on its monitor.
 - **Routines:** one runs at a time, and a step only starts once the one before it has been done, not once its app has finished opening: a Wait step gives an app time. An app's volume applies to an app that has made a sound since it started, on the default output; media keys go to whichever player Windows chooses. A game starting is noticed within about 10 seconds, not if it was already running when Maestro started, and not while another routine runs; RetroArch starts it even at its menu, and only Steam games can be named one by one.
 - **Power:** actions count down inside Maestro, so they don't happen if Maestro closes first; unsaved work is recognized only by a mark in a window's title (and VS Code's backups).
