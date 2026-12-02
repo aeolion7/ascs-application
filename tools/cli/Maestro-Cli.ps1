@@ -1615,6 +1615,18 @@ function New-IsolatedCopy([string]$source, [int]$seconds, [string]$probes, [swit
             $text = [IO.File]::ReadAllText($games)
             if ($text -notmatch '(?m)^SteamRunningAppId\(\) \{') { throw "Games.ahk no longer has SteamRunningAppId(), so maestro drive can't answer it." }
             [IO.File]::WriteAllText($games, [regex]::Replace($text, '(?m)^SteamRunningAppId\(\) \{', 'Drive_SteamFromRegistry() {'), $utf8)
+            # The Printer module (2.15.0): its settings check and helper command come
+            # from the drive hook, which plays a recording kept in the copy; a copy
+            # has no printer, and may run the helper only so (Isolate_MayRun).
+            $printer = Join-Path $copy 'lib\features\Printer.ahk'
+            $text = [IO.File]::ReadAllText($printer)
+            foreach ($name in 'PrinterSetupProblem', 'PrinterHelperCommand') {
+                if ($text -notmatch "(?m)^$name\(") { throw "Printer.ahk no longer has $name(), so maestro drive can't stand in for it." }
+                $text = [regex]::Replace($text, "(?m)^$name\(", "Drive_${name}Live(")
+            }
+            [IO.File]::WriteAllText($printer, $text, $utf8)
+            [IO.Directory]::CreateDirectory((Join-Path $copy 'drive')) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $source 'tests\fixtures\printer-printing.jsonl') -Destination (Join-Path $copy 'drive\printer-replay.jsonl')
         }
         if ($probes) { [IO.File]::WriteAllText((Join-Path $copy 'isolate-probes.ahk'), (ConvertTo-IsolatedScript ([IO.File]::ReadAllText($probes))), $utf8) }
         $hookText = [regex]::Replace([IO.File]::ReadAllText($hook), '(?m)^(global Isolate_Seconds := )\d+', "`${1}$seconds")

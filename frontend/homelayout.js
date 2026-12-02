@@ -28,7 +28,9 @@ globalThis.MaestroHomeLayout = (() => {
         // 2.3.0
         Object.freeze({ id: "metronome", label: "Metronome", width: 1, tall: 1, hidden: true }),
         // 2.12.0
-        Object.freeze({ id: "routines", label: "Routines", width: 1, tall: 3, hidden: true })
+        Object.freeze({ id: "routines", label: "Routines", width: 1, tall: 3, hidden: true }),
+        // 2.15.0
+        Object.freeze({ id: "printer", label: "Printer", width: 1, tall: 3, hidden: true })
     ]);
     const IDS = MODULES.map(module => module.id);
     const defaultWidths = () => Object.fromEntries(MODULES.map(module => [module.id, module.width]));

@@ -390,6 +390,7 @@ function renderHomeRooms() {
     globalThis.renderHomeToday?.();
     globalThis.renderHomeStats?.();
     globalThis.renderAlmanacMore?.();
+    globalThis.renderHomePrinter?.();
 }
 HEIGHTS_APPLY.addEventListener("change", renderHomeRooms);
 const sizeText = id => {
@@ -415,6 +416,7 @@ function applyHomeLayout() {
     globalThis.askHomeExtras?.(true);
     globalThis.syncMetronomeView?.();
     globalThis.renderHomeTimer?.();
+    globalThis.renderHomePrinter?.();
 }
 
 function keepHomeLayout() {

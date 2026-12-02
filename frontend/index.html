@@ -38,6 +38,7 @@
   <link rel="stylesheet" href="styles/57-2.12.0-2.13.0-features.css">
   <link rel="stylesheet" href="styles/60-2.13.1-fixes.css">
   <link rel="stylesheet" href="styles/61-2.14.7-fixes.css">
+  <link rel="stylesheet" href="styles/62-2.15.0-printer.css">
 </head>
 <body>
   <div class="app-shell">
@@ -48,7 +49,7 @@
           <span>Aeolionware</span>
           <strong>Maestro</strong>
         </span>
-        <span id="sidebarVersion" hidden>Maestro <span>2.14.7</span></span>
+        <span id="sidebarVersion" hidden>Maestro <span>2.15.0</span></span>
       </div>
 
       <nav class="primary-nav" aria-label="Pages">
@@ -359,6 +360,15 @@
               <h2 id="homeRoutinesTitle"><button class="module-link" type="button" data-pref-go="commands:routines" title="Open Commands › Routines">Routines</button></h2>
             </div>
             <ul class="module-list" id="homeRoutines"></ul>
+          </section>
+
+          <section class="module" data-module="printer" aria-labelledby="homePrinterTitle">
+            <div class="module-head">
+              <h2 id="homePrinterTitle">Printer <span class="printer-model" id="homePrinterModel"></span></h2>
+              <span class="printer-state" id="homePrinterState"></span>
+              <button class="link-button icon-action printer-care-button" type="button" id="homePrinterCareButton" aria-haspopup="dialog" aria-controls="printerCareDialog" title="Maintenance" aria-label="Maintenance"><svg data-icon="wrench"></svg></button>
+            </div>
+            <div class="home-printer" id="homePrinter"></div>
           </section>
 
           <section class="module" data-module="metronome" aria-labelledby="homeMetroTitle">
@@ -1996,6 +2006,25 @@
         </section>
       </div>
 
+      <!-- 2.15.0: the printer's maintenance log, from the wrench on the Podium's Printer module. -->
+      <div class="confirm-backdrop help-backdrop" id="printerCareDialog" hidden>
+        <section class="help-dialog printer-care" role="dialog" aria-modal="true" aria-labelledby="printerCareTitle" aria-describedby="printerCareNote">
+          <header class="help-header">
+            <div>
+              <h2 id="printerCareTitle">Printer Maintenance</h2>
+              <p class="printer-care-note" id="printerCareNote">What you do to keep the printer running, and how often. The wrench on the Printer module is marked when something's due.</p>
+            </div>
+            <button class="help-close" type="button" id="printerCareClose" aria-label="Close" title="Close (Esc)"><svg data-icon="close"></svg></button>
+          </header>
+          <ul class="printer-care-list" id="printerCareList"></ul>
+          <p class="printer-care-status" id="printerCareStatus" role="alert"></p>
+          <form class="printer-care-add" id="printerCareAdd">
+            <input type="text" id="printerCareName" maxlength="48" autocomplete="off" placeholder="Add a task, such as a cold pull" aria-label="New task">
+            <button class="secondary" type="submit">Add</button>
+          </form>
+        </section>
+      </div>
+
       <div class="confirm-backdrop help-backdrop" id="notesTrashDialog" hidden>
         <section class="help-dialog notes-trash" role="dialog" aria-modal="true" aria-labelledby="notesTrashTitle" tabindex="-1">
           <header class="help-header">
@@ -2295,6 +2324,7 @@
   <script src="sounds.js"></script>
   <script src="calendar.js"></script>
   <script src="workspaces.js"></script>
+  <script src="printer.js"></script>
   <script src="dom.js"></script>
   <script src="paletteview.js"></script>
   <script src="notesview.js"></script>

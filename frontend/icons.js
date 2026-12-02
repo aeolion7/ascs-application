@@ -81,6 +81,8 @@ const MaestroIcons = (() => {
         spark: '<path d="M12 3.5v4m0 9v4M3.5 12h4m9 0h4M6 6l2.8 2.8m6.4 6.4L18 18M6 18l2.8-2.8m6.4-6.4L18 6"/>',
         chart: '<path d="M4.5 19V5m0 14h15"/><path d="m7.5 15 3-4 3 2 5-6"/>',
         globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.6 5.4 3.6 8.5s-1.1 5.9-3.6 8.5c-2.5-2.6-3.6-5.4-3.6-8.5S9.5 6.1 12 3.5Z"/>',
+        // 2.15.0: the Printer module's maintenance log.
+        wrench: '<path d="M6.7 19.5A1.55 1.55 0 0 1 4.5 17.3L11.34 10.47A4.6 4.6 0 0 1 17 4.15L14.88 6.27L17.73 9.12L19.85 7A4.6 4.6 0 0 1 13.53 12.66Z"/>',
         download: '<path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14"/>',
         scissors: '<circle cx="6.5" cy="7" r="2.5"/><circle cx="6.5" cy="17" r="2.5"/><path d="m8.6 8.4 11 8.1m0-9-11 8.1"/>'
     };

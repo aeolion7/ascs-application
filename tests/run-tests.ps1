@@ -2,6 +2,7 @@
     Runs Maestro's automated checks:
       * core     tests\core.tests.ahk — lib\ASCS.Core.ahk (validators, workspace matching, search, activity),
                  and (2.14.2) lib\features\SavedItems.ahk on a folder of its own in %TEMP%
+      * printer  (2.15.0) tests\printer.tests.py — the Printer module's helper, with a stand-in for the printer
       * timers   no timer is set both repeating and one-shot
       * startup  hotkeys wait for the window, the start notices, the daily backup waits for start-up,
                  and no script keeps a key history
@@ -56,6 +57,23 @@ if ($warnings) { Write-Host "AutoHotkey output:`n$warnings" -ForegroundColor Yel
 $text = if (Test-Path $coreResults) { Get-Content $coreResults -Raw -Encoding utf8 } else { "" }
 if (-not (Show-Result "core" $text)) { $failed = $true }
 
+# --- 2.15.0: the Printer module's helper, lib\printer_status.py, on the Python Maestro
+# runs it with: the one the calendar server's venv was made from, else the newest in
+# %LOCALAPPDATA%\Python. No network: its connection is a stand-in.
+$python = $null
+foreach ($data in (Join-Path $root "data"), (Join-Path (Split-Path $root -Parent) "data")) {
+    $venvConfig = Join-Path $data "radicale\venv\pyvenv.cfg"
+    if ($python -or -not (Test-Path $venvConfig)) { continue }
+    $pythonHome = [regex]::Match((Get-Content $venvConfig -Raw), '(?m)^\s*home\s*=\s*(.+?)\s*$').Groups[1].Value
+    if ($pythonHome -and (Test-Path (Join-Path $pythonHome "python.exe"))) { $python = Join-Path $pythonHome "python.exe" }
+}
+if (-not $python) {
+    $python = Get-ChildItem "$env:LOCALAPPDATA\Python" -Directory -Filter "pythoncore-3.*-64" -ErrorAction SilentlyContinue |
+        Where-Object { Test-Path (Join-Path $_.FullName "python.exe") } |
+        Sort-Object { [version]($_.Name -replace '^pythoncore-|-64$', '') } | Select-Object -Last 1 | ForEach-Object { Join-Path $_.FullName "python.exe" }
+}
+$text = if ($python) { (& $python -I -B (Join-Path $PSScriptRoot "printer.tests.py") 2>&1 | ForEach-Object { "$_" }) -join "`n" } else { "Python was not found (the Printer module needs it)." }
+if (-not (Show-Result "printer" $text)) { $failed = $true }
 # --- A timer is either repeating or one-shot. SetTimer with a negative period
 # replaces a repeating timer of the same function, which silently stopped System's
 # readings for every release up to 2.0.0. Each call is read whole, past strings and

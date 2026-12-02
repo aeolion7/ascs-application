@@ -3970,3 +3970,129 @@ MinimizedPick(groups, stateOf) {
     }
     return []
 }
+
+
+; ---- Printer (2.15.0)
+
+; What's wrong with the Printer module's settings under [Printer] in
+; secrets.ini, or "" when nothing is. The same rules as check_settings in
+; lib\printer_status.py: the printer's address on the home network (10/8,
+; 172.16/12 or 192.168/16, written plainly), so its access code never leaves
+; it; its serial; its LAN access code; and its certificate's SHA-256
+; fingerprint, which the helper checks before the code is sent. No message
+; repeats what was given.
+PrinterSettingsProblem(host, serial, code, fingerprint) {
+    octet := "(0|[1-9]\d{0,2})"
+    if !RegExMatch(host, "^" octet "\." octet "\." octet "\." octet "$", &ip)
+        || Integer(ip[1]) > 255 || Integer(ip[2]) > 255 || Integer(ip[3]) > 255 || Integer(ip[4]) > 255
+        return "Host under [Printer] must be the printer's IP address, such as 192.168.1.20."
+    a := Integer(ip[1]), b := Integer(ip[2])
+    if !(a = 10 || (a = 172 && b >= 16 && b <= 31) || (a = 192 && b = 168))
+        return "Host under [Printer] must be an address on your home network."
+    if !RegExMatch(serial, "^[A-Z0-9]{8,20}$")
+        return "Serial under [Printer] must be the printer's serial number."
+    if !RegExMatch(code, "^[A-Za-z0-9]{6,16}$")
+        return "AccessCode under [Printer] must be the printer's LAN access code."
+    if !RegExMatch(RegExReplace(fingerprint, "[\s:]"), "^[0-9A-Fa-f]{64}$")
+        return "Fingerprint under [Printer] must be the printer's certificate fingerprint (SHA-256)."
+    return ""
+}
+
+; The folder of the Python a venv was made from: its pyvenv.cfg's home line.
+PythonHomeFromVenvConfig(text) {
+    return RegExMatch(text, "m)^\s*home\s*=\s*(.+?)\s*$", &found) ? found[1] : ""
+}
+
+; ---- The printer's maintenance log (2.15.0)
+; data\printer-care.txt keeps it, and the page sends the whole log in the same
+; form: a line for each task (its name, and every how many days it's due, 0
+; for no interval), each followed by the days it was done:
+;   task<TAB>Lubricate the lead screws<TAB>90
+;   done<TAB>2026-11-12
+PrinterCareLimits() => Map("tasks", 12, "dates", 20, "name", 48, "every", 730)
+
+; The log checked and made plain: an array of Map("name", "every", "done"),
+; each task's dates newest first, each once, the newest 20 kept. A date must be
+; a real day from 2000 to today. Strict (what the page sends), the first
+; problem throws, saying what's wrong; lenient (the file, perhaps edited by
+; hand), a bad line is passed over, and a bad task's dates with it.
+ParsePrinterCare(text, lenient := false, today := "") {
+    limits := PrinterCareLimits()
+    today := today != "" ? today : FormatTime(, "yyyy-MM-dd")
+    tasks := [], names := Map(), current := ""
+    names.CaseSense := false
+    for index, line in StrSplit(text, "`n", "`r") {
+        if (Trim(line, " `t") = "")
+            continue
+        fields := StrSplit(line, "`t")
+        try {
+            if (fields[1] = "task" && fields.Length = 3) {
+                current := 0   ; until this task is checked: its dates go with it
+                name := Trim(fields[2])
+                if (name = "" || StrLen(name) > limits["name"])
+                    throw Error("A task's name must be 1–" limits["name"] " characters.")
+                if RegExMatch(name, "[\x00-\x1F\x7F]")
+                    throw Error("A task's name can't hold control characters.")
+                if names.Has(name)
+                    throw Error("Two tasks are named “" name "”.")
+                if !RegExMatch(fields[3], "^\d{1,3}$") || Integer(fields[3]) > limits["every"]
+                    throw Error("“" name "” must come due every 0 to " limits["every"] " days.")
+                if (tasks.Length >= limits["tasks"])
+                    throw Error("At most " limits["tasks"] " tasks are kept.")
+                names[name] := true
+                current := Map("name", name, "every", Integer(fields[3]), "done", Map())
+                tasks.Push(current)
+            } else if (fields[1] = "done" && fields.Length = 2) {
+                if (current == 0)
+                    continue
+                if !IsObject(current)
+                    throw Error("Line " index ": a date comes before any task.")
+                if !IsPrinterCareDate(fields[2], today)
+                    throw Error("“" current["name"] "” has a date that isn't a day from 2000 to today.")
+                current["done"][fields[2]] := true
+            } else {
+                throw Error("Line " index " of the maintenance log isn't a task or a date.")
+            }
+        } catch as err {
+            if !lenient
+                throw err
+        }
+    }
+    ; Each task's days, newest first (the dates sort as text), the newest kept.
+    for task in tasks {
+        dates := ""
+        for date in task["done"]
+            dates .= date "`n"
+        task["done"] := []
+        for date in StrSplit(Sort(RTrim(dates, "`n"), "R"), "`n")
+            if (date != "" && task["done"].Length < limits["dates"])
+                task["done"].Push(date)
+    }
+    return tasks
+}
+
+IsPrinterCareDate(date, today) {
+    return RegExMatch(date, "^(\d{4})-\d\d-\d\d$", &found) && Integer(found[1]) >= 2000
+        && IsTime(StrReplace(date, "-")) && StrCompare(date, today) <= 0
+}
+
+FormatPrinterCare(tasks) {
+    text := ""
+    for task in tasks {
+        text .= "task`t" task["name"] "`t" task["every"] "`n"
+        for date in task["done"]
+            text .= "done`t" date "`n"
+    }
+    return text
+}
+
+PrinterCareJson(tasks) {
+    json := ""
+    for index, task in tasks {
+        dates := ""
+        for position, date in task["done"]
+            dates .= (position > 1 ? "," : "") JsonQuote(date)
+        json .= (index > 1 ? "," : "") '{"name":' JsonQuote(task["name"]) ',"every":' task["every"] ',"done":[' dates ']}'
+    }
+    return "[" json "]"
+}

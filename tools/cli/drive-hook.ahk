@@ -224,6 +224,11 @@ Drive_Host(detail) {
         ; answered here in a drive copy, never from Steam's registry.
         case "steam":
             return Drive_SetSteam(rest)
+        ; The Printer module (2.15.0): "on" stands in for its settings, so the
+        ; module's ask starts the helper on the copy's recording; "running"
+        ; says whether that helper is running now.
+        case "printer":
+            return Drive_Printer(rest)
         ; As a reload leaves the calendar server (2.14.7): Maestro's exit step,
         ; told it's a reload, leaves it running; then it's taken off, so the
         ; server outlives this run and the next run's start adopts it.
@@ -579,6 +584,31 @@ Drive_LogLines() {
 ; In a drive copy, Games.ahk's own SteamRunningAppId is renamed (maestro drive,
 ; 2.14.7), so Maestro asks here which Steam game is running.
 SteamRunningAppId() => Drive_SteamAppId
+
+; In a drive copy, Printer.ahk's settings check and helper command are renamed
+; (maestro drive, 2.15.0), so they're answered here: off, as a copy without a
+; printer is; on, the helper plays drive\printer-replay.jsonl, a recording
+; maestro drive copies in, at its own pace. Isolate_MayRun lets the copy run
+; the helper only so.
+global Drive_PrinterOn := false
+
+PrinterSetupProblem() => Drive_PrinterOn ? "" : Drive_PrinterSetupProblemLive()
+
+PrinterHelperCommand(python) {
+    return '"' python '" -I "' A_ScriptDir '\lib\printer_status.py" --replay "' A_ScriptDir '\drive\printer-replay.jsonl" --out "'
+        . PrinterStatusFile() '" --parent ' ProcessExist() ' --lease "' PrinterLeaseFile() '"'
+}
+
+Drive_Printer(what) {
+    global Drive_PrinterOn
+    if (what = "on" || what = "off") {
+        Drive_PrinterOn := what = "on"
+        return "ok"
+    }
+    if (what = "running")
+        return PrinterHelperRunning() ? 1 : 0
+    return "refused"
+}
 
 global Drive_ExitAsTray := false
 

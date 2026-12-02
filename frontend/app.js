@@ -597,6 +597,13 @@ function handleWebMessage(event) {
         case "routineState":
             receiveRoutineState(data);
             break;
+        // 2.15.0
+        case "printer":
+            receivePrinter(data);
+            break;
+        case "printerCare":
+            receivePrinterCare(data);
+            break;
         case "commandsSaved":
             commandsDirty = false;
             renderCommandEditor(true);
@@ -900,6 +907,7 @@ function handleWebMessage(event) {
             if (data.scope === "counterpoint") globalThis.exercisesFailed?.();
             if (data.scope === "rhythm") globalThis.rhythmsFailed?.();
             if (data.scope === "routines") routinesFailed(data.message);
+            if (data.scope === "printerCare") printerCareFailed(data.message);
             if (data.scope === "settings") {
                 globalThis.drivesSaveFailed?.(data.message);
                 quietSettingsSave = "";

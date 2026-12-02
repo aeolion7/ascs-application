@@ -808,6 +808,21 @@ Add-Check 'isolate: a stand-in in drive\standins may start, with its script ther
 Add-Check "isolate: and another program isn't closed" ($run.text -match "blocked\s+ProcessClose $($sleeper.Id)" -and -not $sleeper.HasExited) $run.text
 if (-not $sleeper.HasExited) { $sleeper.Kill() }
 
+# 2.15.0: the Printer module's helper. Python, wherever it's installed, may run the
+# copy's own helper only to play a recording kept in the copy, writing into the copy;
+# never with a printer's settings.
+$helperProbe = @(
+    'Helper(script, replay, out) => Isolate_MayRun(''"C:\Py\pythonw.exe" -I "'' script ''" --replay "'' replay ''" --out "'' out ''" --parent 1'') ? 1 : 0',
+    'HelperChecks() {',
+    '    c := Isolate_Root',
+    '    live := Isolate_MayRun(''"C:\Py\pythonw.exe" -I "'' c ''\lib\printer_status.py" --secrets "'' c ''\data\secrets.ini" --out "'' c ''\data\s.json" --parent 1'') ? 1 : 0',
+    '    Isolate_Note("printerhelper", Helper(c "\lib\printer_status.py", c "\drive\r.jsonl", c "\data\s.json") Helper(c "\lib\printer_status.py", "C:\r.jsonl", c "\data\s.json") Helper(c "\lib\printer_status.py", c "\drive\r.jsonl", "C:\s.json") Helper("C:\lib\printer_status.py", c "\drive\r.jsonl", c "\data\s.json") live)',
+    '}',
+    'SetTimer(HelperChecks, -50)'
+) -join "`r`n"
+[IO.File]::WriteAllText("$scratch\printerhelper.ahk", $helperProbe)
+$run = Invoke-Cli $r @('isolate', '--run', '--for', '3', '--hook', "$scratch\printerhelper.ahk")
+Add-Check "isolate: the printer helper may run only to play a recording in the copy, into the copy" ($run.text -match 'printerhelper\s+10000') $run.text
 # 2.14.7: the one secrets file a copy may hold is maestro drive's test calendar user.
 $secretsCopy = Join-Path $scratch 'secrets-copy'
 [IO.Directory]::CreateDirectory("$secretsCopy\data") | Out-Null

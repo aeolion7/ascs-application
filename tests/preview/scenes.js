@@ -254,6 +254,25 @@ const PreviewScenes = (() => {
     }
     const homeLive = () => live();
 
+    // 2.15.0: the Podium with the Printer module beside Today, sized as asked, and a
+    // report as the helper writes it (changes laid over a print of four named
+    // spools, one nearly out; printChanges over the print itself).
+    function printerScene(layout, changes, printChanges = {}) {
+        PreviewScenes["home-full"]();
+        const defaults = MaestroHomeLayout.defaults();
+        showHomeLayout({ ...defaults, order: ["now", "today", "printer", "system", "stack", "continue", "note", "next"],
+            hidden: [...defaults.hidden.filter(id => id !== "printer"), "next", ...(layout.hide ?? [])],
+            widths: { ...defaults.widths, ...(layout.widths ?? {}) }, heights: { ...defaults.heights, ...(layout.heights ?? {}) } });
+        if (changes === null) return;
+        const tray = (slot, color, colorName, remain, active = false) => ({ slot, type: "PLA", name: "PLA Basic", color, colorName, remain, grams: remain * 10, meters: Math.round(remain * 3.3), active });
+        const status = { format: 1, state: "connected", message: "", heard: Date.now() - 2000, model: "P2S", print: {
+            stage: "RUNNING", job: "Snowflake ornament set, plate 2 of 3", percent: 41, remaining: 87, layer: 50, layers: 120,
+            nozzle: 220, nozzleTarget: 220, bed: 55, bedTarget: 55, chamber: 32, step: 0, errors: ["0300_0100_0001_0007"],
+            trays: [tray(0, "FFFFFF", "Jade White", 92), tray(1, "9D2235", "Maroon Red", 100, true), tray(2, "000000", "Black", 8), tray(3, "3F8E43", "Mistletoe Green", 90)],
+            speed: 2, speedPercent: 100, plate: 2, plates: 3, fans: { part: 90, aux: 80, chamber: 80 }, ams: { humidity: 31, temperature: 32 },
+            nozzleSize: 0.4, light: "on", wifi: -33, ...printChanges }, ...changes };
+        say({ type: "printer", state: "helper", message: "", status: JSON.stringify(status) });
+    }
     function showHomeLayout(layout) {
         homeLayout = layout;
         applyHomeLayout();
@@ -862,6 +881,41 @@ const PreviewScenes = (() => {
             routinesData({ type: "routineState", name: "Play Zelda", step: 2, count: 4 });
             navigate("home");
             showHomeLayout({ ...MaestroHomeLayout.defaults(), order: ["now", "today", "routines", "system", "stack", "continue", "note", "next"], hidden: [...MaestroHomeLayout.defaults().hidden.filter(id => id !== "routines"), "next"], heights: { ...MaestroHomeLayout.defaults().heights, routines: 2 } });
+        },
+        // 2.15.0: the Printer module: printing with an error code (its fullest) in one
+        // square, and its widest readings (a long print); two and three tall, two and
+        // three wide, with the details; heating before a print; idle; out of date;
+        // and not set up.
+        "home-printer": () => printerScene({}, {}),
+        // The maintenance log open: a task due, one never done, one with no interval.
+        "home-printer-care": () => {
+            printerScene({}, {});
+            const day = count => MaestroPrinter.dayOf(Date.now() - count * 86400000);
+            say({ type: "printerCare", tasks: [
+                { name: "Lubricate the lead screws", every: 90, done: [day(20), day(110), day(200)] },
+                { name: "Clean the build plate", every: 7, done: [day(9)] },
+                { name: "Cold pull", every: 0, done: [day(3)] },
+                { name: "Check the belt tension", every: 180, done: [] }] });
+            togglePrinterCare(true);
+        },
+        // The wrench marked: a task due, the log closed.
+        "home-printer-due": () => {
+            printerScene({}, {});
+            say({ type: "printerCare", tasks: [{ name: "Clean the build plate", every: 7, done: [MaestroPrinter.dayOf(Date.now() - 9 * 86400000)] }] });
+        },
+        "home-printer-finished":() => printerScene({}, {}, { stage: "FINISH", job: "Snoopy Christmas Ornament", percent: 100, remaining: 0, layer: 21, layers: 21, nozzle: 27, nozzleTarget: 0, bed: 20, bedTarget: 0, chamber: 24, step: -1, errors: [], plate: 1, plates: 1, fans: { part: 0, aux: 0, chamber: 0 }, ams: { humidity: 32, temperature: 27 }, wifi: -35 }),
+        "home-printer-failed": () => printerScene({}, {}, { stage: "FAILED", percent: 37, remaining: 0, nozzle: 41, nozzleTarget: 0, bed: 38, bedTarget: 0, step: -1, fans: { part: 0, aux: 0, chamber: 0 } }),
+        "home-printer-tall": () => printerScene({ heights: { printer: 2 } }, {}),
+        "home-printer-tall3": () => printerScene({ heights: { printer: 3 } }, {}),
+        "home-printer-wide": () => printerScene({ widths: { printer: 2 }, hide: ["continue"] }, {}),
+        "home-printer-wide3": () => printerScene({ widths: { printer: 3 }, hide: ["continue"] }, {}),
+        "home-printer-long": () => printerScene({}, {}, { remaining: 687, layer: 1050, layers: 1200 }),
+        "home-printer-preparing": () => printerScene({}, {}, { stage: "PREPARE", step: 7, percent: 0, remaining: 92, layer: 0, nozzle: 184, errors: [] }),
+        "home-printer-idle": () => printerScene({ heights: { printer: 2 } }, {}, { stage: "IDLE", job: "", percent: 0, remaining: 0, layer: 0, nozzle: 31, nozzleTarget: 0, bed: 27, bedTarget: 0, errors: [] }),
+        "home-printer-stale": () => printerScene({}, { state: "unreachable", message: "The printer isn't answering at 192.168.68.66. Maestro keeps trying; if its address changed, update Host under [Printer] in secrets.ini.", heard: Date.now() - 7 * 60000 }),
+        "home-printer-setup": () => {
+            printerScene({}, null);
+            say({ type: "printer", state: "notSetUp", message: "Add your printer under [Printer] in secrets.ini: Host, Serial, AccessCode and Fingerprint." });
         },
         "home-idle": () => { baseData(); homeData(); navigate("home"); live([]); },
         "home-empty": open("home"),

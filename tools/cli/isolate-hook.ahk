@@ -98,8 +98,12 @@ Isolate_Inside(path) {
 }
 
 ; Only AutoHotkey running one of the copy's own scripts, or a pythonw inside
-; the copy (its calendar server).
+; the copy (its calendar server), or (2.15.0) Python running the copy's printer
+; helper only to play a recording kept in the copy, its file going into the copy:
+; never to reach a printer.
 Isolate_MayRun(target) {
+    if RegExMatch(target, 'i)^"([^"]+\\pythonw\.exe)" -I "([^"]+\\lib\\printer_status\.py)" --replay "([^"]+)" --out "([^"]+)" ', &helper)
+        return Isolate_Inside(helper[2]) && Isolate_Inside(helper[3]) && Isolate_Inside(helper[4])
     if !RegExMatch(target, '^"([^"]+)"(?:\s+"([^"]+)")?', &found)
         return false
     if (found[1] = A_AhkPath)

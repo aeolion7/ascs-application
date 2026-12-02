@@ -15,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.14.7
+; Version 2.15.0
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -25,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.14.7"
+global ASCS_Version := "2.15.0"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"
@@ -206,6 +206,11 @@ global ASCS_ActivityAppends := 0
 global ASCS_CustomCommands := []
 global ASCS_Routines := []             ; 2.12.0
 global ASCS_RoutineRun := ""           ; the routine running: name, steps, index
+global ASCS_PrinterPid := 0            ; 2.15.0: the printer status helper this Maestro started,
+global ASCS_PrinterPython := ""       ; the Python it runs on, when it started,
+global ASCS_PrinterStarted := 0
+global ASCS_PrinterSecretsTime := ""   ; and secrets.ini's time then: a refusal waits for it to change
+global ASCS_PrinterLogged := ""        ; the printer's state last written to the log
 global ASCS_RegisteredKeys := []
 global ASCS_SearchTemplate := "https://duckduckgo.com/?q=%s"
 ; Claude desktop app: its quick-entry shortcut (set in Preferences) and the
@@ -1230,6 +1235,11 @@ WebMessageTable() {
     table["GetWeather"] := ["none", HandleGetWeather]
     table["SetWeather"] := ["any", SetWeather]
     table["GetHomeStats"] := [32, HandleGetHomeStats]
+    ; 2.15.0: the Printer module's status, read only.
+    table["GetPrinter"] := ["empty", HandleGetPrinter, "Rejected GetPrinter payload."]
+    ; 2.15.0: its maintenance log, the whole of it with each change.
+    table["GetPrinterCare"] := ["empty", SendPrinterCare, "Rejected GetPrinterCare payload."]
+    table["SavePrinterCare"] := [8192, SavePrinterCare, "Rejected oversized printer maintenance payload."]
     table["CountdownTimer"] := ["any", CountdownTimer]
     table["SaveAlmanac"] := [2048, SaveAlmanac, "Rejected oversized almanac payload."]
     table["OpenWikipedia"] := [200, OpenWikipedia]
@@ -1454,6 +1464,7 @@ SendNotice(message) => SendToFrontend('{"type":"notice","message":' JsonQuote(me
 #Include lib\features\ActivityFeed.ahk
 #Include lib\features\Almanac.ahk
 #Include lib\features\HomeExtras.ahk
+#Include lib\features\Printer.ahk
 #Include lib\features\Logs.ahk
 #Include lib\features\Games.ahk
 #Include lib\features\Sounds.ahk

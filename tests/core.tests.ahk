@@ -1908,6 +1908,49 @@ MinimizedNote(group, [5, 6, 7])
 states := Map(5, "here", 6, "here", 7, "here")
 Equal("bring back: a group comes back whole, in its order (the first was in front)", GroupsText([MinimizedPick(group, StateOf)]), "[5,6,7]")
 
+; ---- Printer settings (2.15.0)
+fp := "8FDB209028392AD9A89D1D0637B1346BABC1D5F5A30DB55989A477DB6D713FA5"
+Equal("printer: good settings have no problem", PrinterSettingsProblem("192.168.68.66", "22E8AJ631404508", "ab12CD34", fp), "")
+Equal("printer: 10/8 and 172.16/12 are home too", PrinterSettingsProblem("10.0.0.5", "22E8AJ631404508", "ab12CD34", fp) PrinterSettingsProblem("172.31.255.1", "22E8AJ631404508", "ab12CD34", fp), "")
+Equal("printer: a fingerprint may have colons and lower case", PrinterSettingsProblem("192.168.1.2", "22E8AJ631404508", "ab12CD34", "8f:db:" SubStr(fp, 5)), "")
+for host in ["8.8.8.8", "172.32.0.1", "127.0.0.1", "169.254.1.1", "100.64.0.1", "192.168.068.66", "192.168.1.256", "printer.local", "", "192.168.1"]
+    Check("printer: refuses Host " (host = "" ? "(empty)" : host), InStr(PrinterSettingsProblem(host, "22E8AJ631404508", "ab12CD34", fp), "Host under [Printer]"))
+Check("printer: refuses a lower-case serial", InStr(PrinterSettingsProblem("192.168.1.2", "22e8aj631404508", "ab12CD34", fp), "Serial"))
+Check("printer: refuses an access code with a space", InStr(PrinterSettingsProblem("192.168.1.2", "22E8AJ631404508", "ab12 CD34", fp), "AccessCode"))
+Check("printer: refuses a short fingerprint", InStr(PrinterSettingsProblem("192.168.1.2", "22E8AJ631404508", "ab12CD34", "8FDB"), "Fingerprint"))
+Check("printer: no message repeats the access code", !InStr(PrinterSettingsProblem("192.168.1.2", "22E8AJ631404508", "secret code", fp), "secret"))
+Equal("python: a venv's home", PythonHomeFromVenvConfig("home = C:\Py\pythoncore-3.14-64`r`ninclude-system-site-packages = false`r`n"), "C:\Py\pythoncore-3.14-64")
+Equal("python: no home line", PythonHomeFromVenvConfig("version = 3.14.2`n"), "")
+; The printer's maintenance log (2.15.0).
+care := ParsePrinterCare("task`tLubricate the lead screws`t90`ndone`t2026-09-03`ndone`t2026-11-12`ndone`t2026-11-12`ntask`tCold pull`t0`n", false, "2026-12-02")
+Equal("care: tasks and their intervals", care.Length "|" care[1]["name"] "|" care[1]["every"] "|" care[2]["every"], "2|Lubricate the lead screws|90|0")
+Equal("care: days each once, newest first", care[1]["done"][1] "," care[1]["done"][2] "," care[1]["done"].Length, "2026-11-12,2026-09-03,2")
+Equal("care: written back as kept", FormatPrinterCare(care), "task`tLubricate the lead screws`t90`ndone`t2026-11-12`ndone`t2026-09-03`ntask`tCold pull`t0`n")
+Equal("care: as the page reads it", PrinterCareJson(care), '[{"name":"Lubricate the lead screws","every":90,"done":["2026-11-12","2026-09-03"]},{"name":"Cold pull","every":0,"done":[]}]')
+Equal("care: an empty log", PrinterCareJson(ParsePrinterCare("", false, "2026-12-02")) FormatPrinterCare([]), "[]")
+Check("care: a name's quotes and backslashes are sent as JSON", InStr(PrinterCareJson(ParsePrinterCare('task`tThe "Z" rod \ clean`t0', false, "2026-12-02")), '"The \"Z\" rod \\ clean"'))
+Throws("care: a day to come is refused", () => ParsePrinterCare("task`tA`t7`ndone`t2026-12-03", false, "2026-12-02"), "to today")
+Throws("care: a day that doesn't exist is refused", () => ParsePrinterCare("task`tA`t7`ndone`t2026-02-30", false, "2026-12-02"), "to today")
+Throws("care: a day before 2000 is refused", () => ParsePrinterCare("task`tA`t7`ndone`t1999-12-31", false, "2026-12-02"), "to today")
+Throws("care: two tasks of one name, whatever its case", () => ParsePrinterCare("task`tCold pull`t0`ntask`tCOLD PULL`t0", false, "2026-12-02"), "Two tasks")
+Throws("care: an interval past 730 days", () => ParsePrinterCare("task`tA`t731", false, "2026-12-02"), "every 0 to 730")
+Throws("care: an interval that isn't a whole number", () => ParsePrinterCare("task`tA`t7.5", false, "2026-12-02"), "every 0 to 730")
+Throws("care: a name too long", () => ParsePrinterCare("task`t" StrReplace(Format("{:49}", ""), " ", "x") "`t0", false, "2026-12-02"), "characters")
+Throws("care: a name with a control character", () => ParsePrinterCare("task`tA" Chr(7) "B`t0", false, "2026-12-02"), "control")
+Throws("care: a date before any task", () => ParsePrinterCare("done`t2026-11-12", false, "2026-12-02"), "before any task")
+Throws("care: a line that's neither a task nor a date", () => ParsePrinterCare("task`tA`t7`nnote`thello", false, "2026-12-02"), "a task or a date")
+tooMany := ""
+loop 13
+    tooMany .= "task`tTask " A_Index "`t0`n"
+Throws("care: at most 12 tasks", () => ParsePrinterCare(tooMany, false, "2026-12-02"), "At most 12")
+byHand := ParsePrinterCare("done`t2026-11-12`ntask`tA`t999`ndone`t2026-11-01`ntask`tB`t7`ndone`t2026-13-01`ndone`t2026-11-20`nnonsense`n", true, "2026-12-02")
+Equal("care: kept by hand, bad lines are passed over, and a bad task's days", byHand.Length "|" byHand[1]["name"] "|" byHand[1]["done"].Length "|" byHand[1]["done"][1], "1|B|1|2026-11-20")
+manyDays := "task`tA`t7`n"
+loop 25
+    manyDays .= "done`t" FormatTime(DateAdd("20261202", -A_Index, "Days"), "yyyy-MM-dd") "`n"
+keptDays := ParsePrinterCare(manyDays, false, "2026-12-02")
+Equal("care: the newest 20 days are kept", keptDays[1]["done"].Length "|" keptDays[1]["done"][1] "|" keptDays[1]["done"][20], "20|2026-12-01|2026-11-12")
+
 SameBytes(a, b) {
     if (a.Size != b.Size)
         return false

@@ -4081,7 +4081,7 @@
             checks.push(["and its button becomes Done", $("arrangeButton").textContent === "Done" && $("arrangeButton").getAttribute("aria-pressed") === "true" ? [] : [$("arrangeButton").textContent]]);
             checks.push(["a module's own controls are out of reach", $("todayOpen").closest("[inert]") && $("homeNoteInput").closest("[inert]") ? [] : ["reachable"]]);
             checks.push(["the dock says how it fits", $("arrangeFit").textContent === "This fills the window." ? [] : [$("arrangeFit").textContent]]);
-            checks.push(["and holds the modules that start hidden", ["weather", "processes", "network", "audio", "controllers", "pinned", "unlocks", "timer", "metronome", "routines"].every(id => document.querySelector(`[data-arrange="${id}-show"]`)) ? [] : [$("arrangeTray").textContent]]);
+            checks.push(["and holds the modules that start hidden", ["weather", "processes", "network", "audio", "controllers", "pinned", "unlocks", "timer", "metronome", "routines", "printer"].every(id => document.querySelector(`[data-arrange="${id}-show"]`)) ? [] : [$("arrangeTray").textContent]]);
             checks.push(["focus starts on the first tile's grip", document.activeElement === arrangeGrip("now") ? [] : [document.activeElement?.dataset.arrange]]);
             // 2.0.0 manual pass: the dock takes the sidebar's place, in one shape.
             // Measured on screen, with every animation at its end: a transform the
@@ -4267,13 +4267,15 @@
             }
             // 2.0.0: the added modules.
             changeHomeLayout({ ...MaestroHomeLayout.defaults(), hidden: [] });
-            checks.push(["every added module can show", ["weather", "processes", "network", "audio", "controllers", "pinned", "unlocks", "timer", "metronome", "routines"].every(id => !document.querySelector(`#homeFace [data-module="${id}"]`).hidden) ? [] : ["hidden"]]);
+            checks.push(["every added module can show", ["weather", "processes", "network", "audio", "controllers", "pinned", "unlocks", "timer", "metronome", "routines", "printer"].every(id => !document.querySelector(`#homeFace [data-module="${id}"]`).hidden) ? [] : ["hidden"]]);
             const wasHidden = windowIsHidden;
             windowIsHidden = false;
             messages.length = 0;
             askHomeExtras(true);
             windowIsHidden = wasHidden;
             checks.push(["they ask only for what shows", messages.includes("GetWeather\n") && messages.includes("GetHomeStats\nnetwork,processes") ? [] : [messages.join(";")]]);
+            checks.push(["the printer is asked for while it shows (2.15.0)", messages.includes("GetPrinter\n") ? [] : [messages.join(";")]]);
+            checks.push(["and its maintenance log, until it comes", messages.includes("GetPrinterCare\n") ? [] : [messages.join(";")]]);
             // 2.2.0: rates need a second reading; on opening it comes after a second.
             windowIsHidden = false;
             await new Promise(resolve => setTimeout(resolve, 1100));
@@ -4293,6 +4295,97 @@
             handleWebMessage({ data: { type: "homeStats", network: { name: "Wi-Fi", down: 2500000, up: 125000 }, processes: { cpu: [{ name: "<b>vivaldi</b>", value: 12.4 }], memory: [{ name: "Code", value: 2048 }] } } });
             checks.push(["network speeds show", /20\.0 Mb\/s/.test($("homeNetwork").textContent) && /1\.0 Mb\/s/.test($("homeNetwork").textContent) ? [] : [$("homeNetwork").textContent]]);
             checks.push(["top apps show, names as text", $("homeProcesses").textContent.includes("<b>vivaldi</b>") && /12%/.test($("homeProcesses").textContent) && /2\.0 GB/.test($("homeProcesses").textContent) ? [] : [$("homeProcesses").textContent]]);
+            // 2.15.0: the Printer module.
+            const printerState = () => $("homePrinterState");
+            const readingsText = () => [...$("homePrinter").querySelectorAll(".printer-readings .printer-cell")].map(cell => `${cell.querySelector("dt").textContent}=${cell.querySelector("dd").textContent}`).join("|");
+            handleWebMessage({ data: { type: "printer", state: "notSetUp", message: "Add your printer under [Printer] in secrets.ini: Host, Serial, AccessCode and Fingerprint." } });
+            checks.push(["the printer says how to set it up, with no state beside its name", /\[Printer\] in secrets\.ini/.test($("homePrinter").textContent) && printerState().textContent === "" ? [] : [$("homePrinter").textContent, printerState().textContent]]);
+            const printing = { format: 1, state: "connected", message: "", print: { stage: "RUNNING", job: "<b>Cube</b>", percent: 41, remaining: 87, layer: 50, layers: 120,
+                nozzle: 220, nozzleTarget: 220, bed: 55, bedTarget: 55, chamber: 32, step: 2, errors: ["0700_8000_0001_0001"],
+                trays: [{ slot: 0, type: "PLA", name: "PLA Basic", color: "FFFFFF", remain: 92, active: false }, { slot: 1, type: "PLA", name: "PLA Basic", color: "9D2235", remain: 100, active: true }] } };
+            handleWebMessage({ data: { type: "printer", state: "helper", message: "", status: JSON.stringify(printing) } });
+            const printerText = $("homePrinter").textContent;
+            checks.push(["a print's state and error sit beside the module's name", printerState().textContent === "Printing · Error 0700_8000_0001_0001" && printerState().dataset.tone === "error" ? [] : [printerState().textContent, printerState().dataset.tone]]);
+            checks.push(["its progress, and its readings as label and value", /41%/.test(printerText) && readingsText().startsWith("Left=1 h 27 m|Done") && readingsText().includes("|Layer=50 / 120|Nozzle=220°|Bed=55°|Chamber=32°") ? [] : [readingsText()]]);
+            checks.push(["its progress bar is as far along", $("homePrinter").querySelector(".printer-bar b")?.style.width === "41%" ? [] : [$("homePrinter").innerHTML]]);
+            checks.push(["the job's name is text", printerText.includes("<b>Cube</b>") && !$("homePrinter").querySelector(".printer-name b") ? [] : [$("homePrinter").innerHTML]]);
+            const swatches = [...$("homePrinter").querySelectorAll(".printer-tray")];
+            checks.push(["a row per AMS slot, the one in use marked", swatches.length === 2 && swatches[1].classList.contains("is-active") && swatches[1].title === "A2 · PLA Basic · 100% left · in use" && swatches[0].querySelector(".printer-swatch").style.backgroundColor === "rgb(255, 255, 255)" && swatches[0].querySelector(".printer-left b")?.style.width === "92%" ? [] : [swatches.map(item => item.title).join("|")]]);
+            handleWebMessage({ data: { type: "printer", state: "helper", message: "", status: JSON.stringify({ ...printing, print: { ...printing.print, errors: [] } }) } });
+            checks.push(["without an error, the state says what the print is doing", printerState().textContent === "Printing · Heating the bed" && printerState().dataset.tone === "live" ? [] : [printerState().textContent, printerState().dataset.tone]]);
+            handleWebMessage({ data: { type: "printer", state: "helper", message: "", status: JSON.stringify({ ...printing, print: { ...printing.print, stage: "FINISH", percent: 100, remaining: 0, errors: [] } }) } });
+            checks.push(["a finished print keeps its full bar, without time left or layer", printerState().textContent === "Finished" && $("homePrinter").querySelector(".printer-bar b")?.style.width === "100%" && /100%/.test($("homePrinter").querySelector(".printer-percent")?.textContent) && readingsText() === "Nozzle=220°|Bed=55°|Chamber=32°" ? [] : [printerState().textContent, readingsText(), $("homePrinter").innerHTML]]);
+            handleWebMessage({ data: { type: "printer", state: "helper", message: "", status: JSON.stringify({ ...printing, print: { ...printing.print, stage: "FAILED", percent: 37, remaining: 0 } }) } });
+            checks.push(["a failed print's bar shows where it stopped, in burgundy", $("homePrinter").querySelector(".printer-bar.is-failed b")?.style.width === "37%" ? [] : [$("homePrinter").innerHTML]]);
+            handleWebMessage({ data: { type: "printer", state: "helper", message: "", status: JSON.stringify({ ...printing, print: { ...printing.print, stage: "IDLE", job: "", percent: 0, remaining: 0, errors: [] } }) } });
+            checks.push(["an idle printer has no bar", !$("homePrinter").querySelector(".printer-bar") && !$("homePrinter").querySelector(".printer-percent") ? [] : [$("homePrinter").innerHTML]]);
+            handleWebMessage({ data: { type: "printer", state: "helper", message: "", status: JSON.stringify({ format: 1, state: "unreachable", message: "The printer isn't answering at 192.168.68.66. Maestro keeps trying.", print: null }) } });
+            checks.push(["an unreachable printer says so", /isn't answering/.test($("homePrinter").textContent) && printerState().textContent === "" ? [] : [$("homePrinter").textContent]]);
+            handleWebMessage({ data: { type: "printer", state: "helper", message: "", status: "<img src=x onerror=alert(1)>" } });
+            checks.push(["a broken status is text, not markup", !$("homePrinter").querySelector("img") && /couldn't be read/.test($("homePrinter").textContent) ? [] : [$("homePrinter").innerHTML]]);
+            // The fuller module: named colors, grams and meters, the details given room, and reports out of date.
+            const heardAgo = minutes => Date.now() - minutes * 60000;
+            const named = { ...printing, heard: heardAgo(0), model: "P2S", print: { ...printing.print, speed: 2, speedPercent: 100, fans: { part: 90, aux: 80, chamber: 80 }, ams: { humidity: 31, temperature: 32 }, wifi: -33,
+                trays: [{ slot: 0, type: "PLA", name: "PLA Basic", color: "FFFFFF", colorName: "Jade White", remain: 92, grams: 920, meters: 304, active: true },
+                    { slot: 1, type: "PLA", name: "PLA Basic", color: "000000", colorName: "Black", remain: 8, grams: 80, meters: 26, active: false }] } };
+            handleWebMessage({ data: { type: "printer", state: "helper", message: "", status: JSON.stringify(named) } });
+            const spoolText = () => [...$("homePrinter").querySelectorAll(".printer-tray")].map(item => [...item.children].map(part => part.textContent).filter(Boolean).join(" ")).join("|");
+            checks.push(["a spool is named by its color, with what's left in percent, grams and meters", spoolText() === "Jade White 92% 920 g 304 m|Black 8% 80 g 26 m" ? [] : [spoolText()]]);
+            checks.push(["a spool nearly out is marked", $("homePrinter").querySelectorAll(".printer-tray")[1]?.classList.contains("is-low") && !$("homePrinter").querySelectorAll(".printer-tray")[0]?.classList.contains("is-low") ? [] : ["not marked"]]);
+            checks.push(["in one square, no details or AMS line; the AMS's humidity is a reading", !$("homePrinter").querySelector(".printer-details") && !$("homePrinter").querySelector(".printer-spools-head") && readingsText().endsWith("|Chamber=32°|Humidity=31%") ? [] : [readingsText()]]);
+            handleWebMessage({ data: { type: "printer", state: "helper", message: "", status: JSON.stringify({ ...named, print: { ...named.print, stage: "FINISH", percent: 100, remaining: 0, errors: [], nozzleSize: 0.4, light: "on" } }) } });
+            checks.push(["in one square between prints, the nozzle size, light and Wi-Fi take the times' places", readingsText() === "Nozzle=220°|Bed=55°|Chamber=32°|Humidity=31%|Nozzle size=0.4 mm|Light=On|Wi-Fi=Strong" ? [] : [readingsText()]]);
+            handleWebMessage({ data: { type: "printer", state: "helper", message: "", status: JSON.stringify(named) } });
+            checks.push(["its model beside the module's name", $("homePrinterModel").textContent === "P2S" && $("homePrinterTitle").textContent.replace(/\s+/g, " ").trim() === "Printer P2S" ? [] : [$("homePrinterTitle").textContent]]);
+            changeHomeLayout({ ...MaestroHomeLayout.defaults(), hidden: [], widths: { ...MaestroHomeLayout.defaults().widths, printer: 2 } });
+            const detailsText = () => [...$("homePrinter").querySelectorAll(".printer-details .printer-cell")].map(cell => `${cell.querySelector("dt").textContent}=${cell.querySelector("dd").textContent}`).join("|");
+            checks.push(["two squares wide, the details and the AMS's climate show", $("homePrinter").dataset.width === "2" && detailsText() === "Speed=Standard|Part fan=90%|Aux fan=80%|Chamber fan=80%|Wi-Fi=Strong" && /31% humidity · 32°/.test($("homePrinter").querySelector(".printer-spools-head")?.textContent) && !readingsText().includes("Humidity") ? [] : [$("homePrinter").dataset.width, detailsText(), readingsText()]]);
+            changeHomeLayout({ ...MaestroHomeLayout.defaults(), hidden: [] });
+            handleWebMessage({ data: { type: "printer", state: "helper", message: "", status: JSON.stringify({ ...named, heard: heardAgo(3) }) } });
+            checks.push(["a report three minutes old is dimmed and says so", $("homePrinter").classList.contains("is-stale") && printerState().textContent === "Printing · Last heard 3 min ago" && printerState().dataset.tone === "stale" ? [] : [$("homePrinter").className, printerState().textContent]]);
+            handleWebMessage({ data: { type: "printer", state: "helper", message: "", status: JSON.stringify({ ...named, state: "unreachable", message: "The printer isn't answering at 192.168.68.66.", heard: heardAgo(7) }) } });
+            checks.push(["a printer not answering keeps its last print and layer, with since when", /^Printing · Not heard from since /.test(printerState().textContent) && /isn't answering/.test(printerState().title) && readingsText() === "Layer=50 / 120" ? [] : [printerState().textContent, readingsText()]]);
+            changeHomeLayout({ ...MaestroHomeLayout.defaults(), hidden: ["printer"] });
+            windowIsHidden = false;
+            messages.length = 0;
+            askHomeExtras(true);
+            windowIsHidden = wasHidden;
+            checks.push(["a hidden Printer module isn't asked for", !messages.includes("GetPrinter\n") ? [] : [messages.join(";")]]);
+            changeHomeLayout({ ...MaestroHomeLayout.defaults(), hidden: [] });
+            // 2.15.0: the printer's maintenance log, from the wrench beside its state.
+            const careButton = $("homePrinterCareButton");
+            const careDay = count => MaestroPrinter.dayOf(Date.now() - count * 86400000);
+            handleWebMessage({ data: { type: "printerCare", tasks: [
+                { name: "Lubricate the lead screws", every: 90, done: [careDay(20), careDay(110)] },
+                { name: "<b>Clean</b> the build plate", every: 7, done: [careDay(9)] },
+                { name: "Cold pull", every: 0, done: [] }] } });
+            checks.push(["the wrench is marked while a task is due, and says how many", careButton.classList.contains("is-due") && careButton.title === "Maintenance: 1 task due" ? [] : [careButton.className, careButton.title]]);
+            careButton.click();
+            const careRows = () => [...$("printerCareList").querySelectorAll(".printer-care-row")];
+            checks.push(["it opens the log, a row a task, each saying where it stands", !$("printerCareDialog").hidden && careRows().map(row => row.querySelector(".printer-care-line").textContent).join("|") === "Done 20 days ago · due in 70 days|Done 9 days ago · due 2 days ago|Not done yet" ? [] : [careRows().map(row => row.textContent).join("|")]]);
+            checks.push(["a due task is marked, and a name is text", careRows()[1]?.classList.contains("is-due") && careRows()[1].querySelector(".printer-care-name").value === "<b>Clean</b> the build plate" && !$("printerCareList").querySelector("b") ? [] : [careRows()[1]?.outerHTML]]);
+            checks.push(["its days in the row's hover", careRows()[0]?.title.startsWith("Done ") && careRows()[0].title.includes(" and ") ? [] : [careRows()[0]?.title]]);
+            messages.length = 0;
+            careRows()[1]?.querySelector('[data-part="done"]').click();
+            checks.push(["Done today sends the whole log, today first, and the task is no longer due", messages.length === 1 && messages[0] === `SavePrinterCare\ntask\tLubricate the lead screws\t90\ndone\t${careDay(20)}\ndone\t${careDay(110)}\ntask\t<b>Clean</b> the build plate\t7\ndone\t${careDay(0)}\ndone\t${careDay(9)}\ntask\tCold pull\t0` && !careRows()[1].classList.contains("is-due") && careButton.title === "Maintenance" ? [] : [messages.join(";"), careButton.title]]);
+            messages.length = 0;
+            const careEvery = careRows()[2]?.querySelector('[data-part="every"]');
+            careEvery.value = "30";
+            careEvery.dispatchEvent(new Event("change"));
+            checks.push(["an interval is saved, and a task with one never done is due", messages.at(-1)?.endsWith("task\tCold pull\t30") && careRows()[2].classList.contains("is-due") ? [] : [messages.join(";")]]);
+            $("printerCareName").value = "Clean the nozzle";
+            $("printerCareAdd").requestSubmit();
+            checks.push(["a task is added", careRows().length === 4 && careRows()[3].querySelector(".printer-care-name").value === "Clean the nozzle" && $("printerCareName").value === "" ? [] : [careRows().length]]);
+            $("printerCareName").value = "cold PULL";
+            $("printerCareAdd").requestSubmit();
+            checks.push(["but not twice", careRows().length === 4 && /already kept/.test($("printerCareStatus").textContent) ? [] : [$("printerCareStatus").textContent]]);
+            careRows()[3]?.querySelector('[data-part="remove"]').click();
+            checks.push(["a task never done is removed without asking", careRows().length === 3 && $("confirmDialog").hidden ? [] : [careRows().length]]);
+            handleWebMessage({ data: { type: "error", scope: "printerCare", message: "At most 12 tasks are kept." } });
+            checks.push(["a refused save says why, in the log", $("printerCareStatus").textContent === "At most 12 tasks are kept." ? [] : [$("printerCareStatus").textContent]]);
+            $("printerCareList").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            checks.push(["Escape closes it, back to the wrench", $("printerCareDialog").hidden && document.activeElement === careButton ? [] : ["still open"]]);
+
             renderHomePinned();
             const pinnedNote = notesData.notes.find(note => note.pinned);
             checks.push(["pinned notes list what's pinned", (pinnedNote ? $("homePinned").textContent.includes(noteLabel(pinnedNote)) : /Pin a note/.test($("homePinned").textContent)) ? [] : [$("homePinned").textContent]]);

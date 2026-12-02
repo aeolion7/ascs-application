@@ -41,6 +41,7 @@ Its pages, in the sidebar: **Podium**, **Quick Notes**, **Calendar**, **Workspac
 | Frontend | HTML, CSS, JavaScript | The pages; pure logic modules are tested headlessly |
 | File search | Voidtools Everything | Opened with a query; not embedded |
 | Calendar store | Radicale (CalDAV), local only | Calendars, on 127.0.0.1 |
+| Printer status | Python, standard library only | Reads a Bambu Lab printer's reports on the home network while the Podium's Printer module shows (`lib\printer_status.py`) |
 | Persistent data | `data\` | Notes, settings, arrangements, songs, exercises, rhythms, logs and the WebView2 profile |
 
 AutoHotkey does everything that touches Windows. The frontend presents and asks: it can request only the operations in the allowlist in [section 7](#7-frontend-and-backend-communication), and AutoHotkey validates every request.
@@ -75,15 +76,16 @@ C:\Maestro\
 ├── frontend\
 │   ├── index.html, app.js    The shell: navigation, messaging, shared components
 │   ├── dom.js                Loaded first: page errors, and the helpers that build elements
-│   ├── styles\               Stylesheets in cascade order, 01-foundation.css … 60-2.13.1-fixes.css
+│   ├── styles\               Stylesheets in cascade order, 01-foundation.css … 62-2.15.0-printer.css
 │   ├── assets\               Icon, fonts (with licenses), start-screen pictures
 │   ├── *.js                  Pure logic (palette, notes, charts, almanac, games, sounds, calendar,
 │   │                         workspaces, logs, keymap, metronome, music, harmony, prompts, notation,
-│   │                         counterpoint, rhythm, melody, routines) and views (*view.js, homemodules, gamenotes …)
+│   │                         counterpoint, rhythm, melody, routines, printer) and views (*view.js, homemodules, gamenotes …)
 ├── lib\
 │   ├── ASCS.Core.ahk         Pure helpers shared with the tests
 │   ├── features\             One file per feature, included by ASCS.ahk (SuperKey, Launcher, Desktops,
 │   │                         Notes, Games, Sounds, Calendar, Power, Mixer, Routines, Workspaces, …)
+│   ├── printer_status.py     The Printer module's helper: the printer's status, read only
 │   └── VirtualDesktopAccessor.dll   Optional: desktop switching and cross-desktop focus
 ├── tests\                    The runner, the suites, the smoke test and preview scenes
 ├── tools\                    Installers and the maestro command (tools\cli)
@@ -96,22 +98,22 @@ What `data\` holds:
 | Path | Contents |
 | --- | --- |
 | `notes.json` (+ `.bak`), `notes-history\` | Quick Notes; the previous save, and one copy a day for 14 days |
-| `settings.ini`, `commands.ini`, `routines.txt` | Preferences, shortcut letters, quick actions; custom commands; routines |
+| `settings.ini`, `commands.ini`, `routines.txt`, `printer-care.txt` | Preferences, shortcut letters, quick actions; custom commands; routines; the printer's maintenance log |
 | `workspace.ini`, `workspaces\`, `rules.ini` | Arrangements and launch rules |
 | `chords.ini`, `charts\`, `counterpoint\`, `rhythms\`, `exports\` | The Conservatory's saved chords, songs, exercises, rhythms and MusicXML exports |
 | `startup-sounds.ini`, `sound-origins.ini`, `sound-lengths.txt` | Sign-in and shutdown sounds, where leveled copies came from, cached lengths |
 | `radicale\` | The calendar server and its store |
 | `consoles.ini`, `consoles\` | The console hub: the chosen payload, its folder, the dates each console was last updated; copies of console SD cards' config files (five of each) |
-| `secrets.ini` | Optional: the RetroAchievements key and the calendar password. Never sent to the page or logged |
+| `secrets.ini` | Optional: the RetroAchievements key, the calendar password, and the printer's address, serial, LAN access code and certificate fingerprint. Never sent to the page or logged |
 | `activity.log`, `ASCS_Log.txt` | The activity feed; the diagnostic log (rotated at 1 MiB) |
-| `almanac\`, `ra-images\`, `weather.json` | Caches: Wikipedia feeds, RetroAchievements images (capped at the limit set in Preferences › Storage), the forecast |
+| `almanac\`, `ra-images\`, `weather.json`, `printer-status.json` | Caches: Wikipedia feeds, RetroAchievements images (capped at the limit set in Preferences › Storage), the forecast, the printer's last status (with `printer-status.lease`, which keeps its helper running) |
 | `WebView2\` | The WebView profile, including page-side settings in local storage |
 
 ## 5. Interfaces
 
 ### Podium
 
-Super shows Maestro on the last view open (the Podium after a start) and hides it when it's in front. The Podium is a three-by-three grid of modules sized to fit the window without scrolling: **Now Playing**, **Today** (the almanac: moon, sun, countdowns, seasons and a rotating line from history, quotes and, if turned on, Wikipedia), **Next Up** (calendar), **System**, **Quick Actions and Arrangements**, **Continue Playing** and **Quick Note**. **Arrange** moves, sizes (one to three squares wide, and up to three tall for a module with more to show) and hides modules, each going in the first space where it fits, and adds others: Weather, Top Apps, Network, Audio, Controllers, Pinned Notes, Recent Unlocks, Metronome, Timer and Routines. Saved **layouts**, chosen from the chip beside the title or the palette, keep different arrangements of modules; one can be used while a game runs, switching back as it closes.
+Super shows Maestro on the last view open (the Podium after a start) and hides it when it's in front. The Podium is a three-by-three grid of modules sized to fit the window without scrolling: **Now Playing**, **Today** (the almanac: moon, sun, countdowns, seasons and a rotating line from history, quotes and, if turned on, Wikipedia), **Next Up** (calendar), **System**, **Quick Actions and Arrangements**, **Continue Playing** and **Quick Note**. **Arrange** moves, sizes (one to three squares wide, and up to three tall for a module with more to show) and hides modules, each going in the first space where it fits, and adds others: Weather, Top Apps, Network, Audio, Controllers, Pinned Notes, Recent Unlocks, Metronome, Timer, Routines and Printer. **Printer** shows a Bambu Lab printer's model and state beside its name (with the step it's on, or an error code), the job and its progress, the time left, when it's done, the layer and the temperatures (between prints, the nozzle size, light and Wi-Fi), and a row per AMS spool, named by its color (from Bambu Studio's own table, when it's installed), with what's left as a bar, a percentage, grams and meters, read from the printer on the home network while the module shows. Wider, the print, the spools and the printer's details (speed, plate, fans, nozzle size, light, Wi-Fi, the AMS's humidity and temperature) stand side by side; taller, each spool adds its material and slot. A printer that stops answering keeps its last print on screen, dimmed, saying since when. It's set up under `[Printer]` in `data\secrets.ini`. The wrench beside its state opens a maintenance log you keep: tasks, every how many days each comes due, and the days you did them; the wrench is marked while one is due. Saved **layouts**, chosen from the chip beside the title or the palette, keep different arrangements of modules; one can be used while a game runs, switching back as it closes.
 
 **Power**, at the sidebar's foot, opens a tray in four named groups: **Session** (Lock, Turn off display), **Sound** (the audio output, its volume and Mute, media keys, and **Apps**: each app's volume and Mute beside the tray), **Recycle Bin** and **Power** (Sleep, Restart, Shut down, Sign out). Emptying the Recycle Bin and the four power actions need a 1.5 s press-and-hold (or holding the button's letter); the power actions then count down with Cancel. Restart, Shut down and Sign out wait while any window shows unsaved work.
 
@@ -233,6 +235,8 @@ The page sends text through `window.chrome.webview.postMessage()`: the message t
 | `GetMetrics` / `SetHistoryScale` | `home`, `dashboard` or empty / `seconds`, `tens`, `minutes` | Metrics push / the history System shows |
 | `GetWeather` / `SetWeather` | None / `on`, `off` | The forecast (cached 30 minutes) / turn it off, deleting the cache |
 | `GetHomeStats` | `network`, `processes` | Network speed and the busiest apps |
+| `GetPrinter` | None | The printer's status; the first ask starts its helper, which stops itself once the asking stops |
+| `GetPrinterCare` / `SavePrinterCare` | None / the whole log as text (≤ 8 KB): up to 12 tasks, each due every 0–730 days, with up to 20 days done | The printer's maintenance log, checked again and kept in `data\printer-care.txt` |
 | `CountdownTimer` | Seconds 1–86400, `0` cancels | The Timer module |
 | `GetAlmanac` / `SaveAlmanac` / `OpenWikipedia` | None / settings and up to 12 countdowns (≤ 2 KB) / an article title (≤ 200) | Almanac data and settings / open an article Maestro addresses itself |
 | `GetGames` / `GetGamesLive` / `GetRunning` | None | Library (no paths) / now playing and controllers / running apps |
@@ -298,6 +302,7 @@ Every request names the client `Maestro/<version> (Aeolionware)` with no contact
 - **Weather** (Open-Meteo), only while its module shows, at most every 30 minutes; the location is rounded to two decimals.
 - **Wikipedia almanac**, off until turned on; two fixed feeds a day; links are never taken from the feeds.
 - **RetroAchievements**, opt-in through `data\secrets.ini`; fixed API addresses with a validated user name and game ids; images only from `media.retroachievements.org`, by numbers Maestro checks, PNG-signature-checked and capped. The key is never sent to the page or logged.
+- **3D printer**, only while its module shows, and not a web request: one connection to the address under `[Printer]`, which must be on the home network (10/8, 172.16/12 or 192.168/16), on port 8883, MQTT over TLS. The printer's certificate must match the SHA-256 fingerprint under `[Printer]` before the access code is sent. The helper, `lib\printer_status.py` (Python's standard library only), reads `secrets.ini` itself, so the code is never on a command line, logged or sent to the page; it signs in, subscribes to the printer's own reports and keeps the connection alive, and has no code that sends the printer a request or a command. It stops itself 20 seconds after Maestro stops asking, or once Maestro exits, so Maestro never ends a process by its number, and a second helper for the same data folder exits at once (a named mutex). Filament color names come from Bambu Studio's table of Bambu's colors, and the printer's model from its printer definitions, each read once, read-only and size-capped; only the names reach the page, as text. Each change of the printer's state goes in Maestro's log, never the access code.
 - Everything else (covers, sounds, fonts, music) is local; nothing is downloaded.
 
 ### Data and actions
@@ -312,7 +317,7 @@ Every request names the client `Maestro/<version> (Aeolionware)` with no contact
 - **Each app's volume** is set through Windows' audio sessions (COM), probed with guard bytes in a separate process before use; Maestro reads them only while the tray's Apps panel is open or a routine step runs, and names apps by program name, never by a path from the page.
 - **Workspaces and launch rules** never take an app's path from the page; paths are captured by AutoHotkey from real windows and checked again at restore.
 - **Backups** hold `secrets.ini`; the folder must be on a fixed drive of this PC, outside Maestro's folder, and is checked before every backup. A test build never backs up.
-- **Upkeep commands** (`maestro doctor`, `preview`, `isolate`, `try`) use no network, listener or elevation; `isolate` copies no `data\` and runs a copy only after a scan finds nothing in it that could act outside. `drive` runs such a copy with a test hook that can run script in its page and read the results, read and write files only inside the copy's own `data\`, and switch the real virtual desktops, moving, minimizing and bringing back a window (only a test window of the copy's own; it refuses any other), while the copy brings forward no other program's window; the hook lives only in `tools\cli`, `maestro check` fails if the app's own files ever name it, and the copy of `data\` it can take leaves out `secrets.ini`. For the large pass's plans the hook can also start stand-in games (copies of AutoHotkey under a game's program name, in the copy's own `drive\standins`, the only programs a copy may start besides its own scripts and calendar server), answer which Steam game is running in place of Steam's registry, and end a run through Maestro's own Exit; a copy closes only processes of its own. A plan can ask for a calendar server of the copy's own, listening on 127.0.0.1:5233 with a test user, whose `secrets.ini` (that user alone) is the only one the scan lets a copy hold; one plan fetches the weather and Wikipedia's feeds for real.
+- **Upkeep commands** (`maestro doctor`, `preview`, `isolate`, `try`) use no network, listener or elevation; `isolate` copies no `data\` and runs a copy only after a scan finds nothing in it that could act outside. `drive` runs such a copy with a test hook that can run script in its page and read the results, read and write files only inside the copy's own `data\`, and switch the real virtual desktops, moving, minimizing and bringing back a window (only a test window of the copy's own; it refuses any other), while the copy brings forward no other program's window; the hook lives only in `tools\cli`, `maestro check` fails if the app's own files ever name it, and the copy of `data\` it can take leaves out `secrets.ini`. For the large pass's plans the hook can also start stand-in games (copies of AutoHotkey under a game's program name, in the copy's own `drive\standins`, the only programs a copy may start besides its own scripts and calendar server), answer which Steam game is running in place of Steam's registry, and end a run through Maestro's own Exit; a copy closes only processes of its own. A plan can ask for a calendar server of the copy's own, listening on 127.0.0.1:5233 with a test user, whose `secrets.ini` (that user alone) is the only one the scan lets a copy hold; one plan fetches the weather and Wikipedia's feeds for real. A copy's printer helper may only play a recording kept in the copy, never connect to a printer.
 - Maestro exits or reloads on its own window messages, which any program running as the same user can send.
 - **Keys:** the Super key and the reload keys need AutoHotkey's keyboard hook, which sees every key typed; Maestro keeps only the last two key events, which a tap of Super reads, and its launcher keeps none.
 - **Minimized windows:** for Super + Shift + Up, Windows tells Maestro when any window is minimized (an event hook for minimizes alone). Maestro keeps only which windows, at most 20 groups, in memory: never written, logged or sent to the page.
@@ -321,7 +326,7 @@ Every request names the client `Maestro/<version> (Aeolionware)` with no contact
 
 **Required:** Windows 10 or 11; AutoHotkey v2 (64-bit); the Microsoft Edge WebView2 Runtime; WebViewToo under `webview\` (vendored for now; planned to become an external dependency); and Keychron Launcher mapping the Super key to F24.
 
-**Optional:** Voidtools Everything (file search); `lib\VirtualDesktopAccessor.dll` (desktop switching, moving windows between desktops, workspaces across desktops, and bringing Vivaldi, Terminal and Explorer forward from another desktop; without it those report a failure and everything stays on the current desktop); Radicale 3.8.3, installed by `tools\Install-Radicale.ps1` (the calendar); 64-bit Python 3.14, for Radicale's private environment; Microsoft Edge (the headless tests and previews).
+**Optional:** Voidtools Everything (file search); `lib\VirtualDesktopAccessor.dll` (desktop switching, moving windows between desktops, workspaces across desktops, and bringing Vivaldi, Terminal and Explorer forward from another desktop; without it those report a failure and everything stays on the current desktop); Radicale 3.8.3, installed by `tools\Install-Radicale.ps1` (the calendar); 64-bit Python 3.14, for Radicale's private environment and the Printer module's helper; Microsoft Edge (the headless tests and previews).
 
 ## 10. Installation and Startup
 
@@ -366,6 +371,7 @@ pwsh -File C:\Maestro\tests\run-tests.ps1
 - **frontend:** `tests\frontend.tests.html`, in headless Edge, covers every pure frontend module, with hostile input.
 - **smoke:** `tests\smoke.js` runs the real page with a stand-in for WebView2: every view opens without a script error, every message is in the allowlist, every text is one of the seven sizes, every control is in the house style, and each feature's main paths work.
 - **noframes:** the smoke page again, with animation frames that never come, so no check passes only when a frame happens to arrive in time.
+- **printer:** `tests\printer.tests.py`, on the Python the helper runs on, covers the Printer module's helper against a stand-in printer: its settings, the certificate check before the access code, that it sends nothing but its sign-in, subscription and keep-alive, what it reads from the printer's reports (the extra details and named colors included) and how it writes them, how fresh it says it is, a printer that goes quiet, one helper per file, and a recording played to its end.
 - **cli:** `tests\cli.tests.ps1` covers the `maestro` command against throwaway repositories.
 
 `tests\preview\preview.ps1` screenshots the real page in any state, at any window and text size, and `-Audit` measures each scene (text sizes, contrast, overflow, focus rings). Its browsers run at idle priority, so a long run gives way to everything else, and a scene whose browser stalls is tried once more. The tests never touch the running Maestro or `data\` (the chords suite's key codes go to the window in front, which ignores them), and their browsers don't use Edge Sync.
@@ -402,18 +408,15 @@ The current version, and each release's contents and checks, are in [CHANGELOG.m
   - **Melodies and rhythms:** melodies are in 4/4 up to 32 bars; a rhythm has one time signature, up to eight rows and four bars.
   - **Library and timing:** saved chords ignore the capo, and the library holds 200. The metronome and tones play through Windows' default output.
   - **Quiz:** in a 1600 × 1000 window with the neck shown, the Quiz's taller kinds need the tab scrolled; hiding the neck gives them the room.
+- **Printer:** Bambu Lab printers on the home network, read only: no camera, no control, one printer. It needs the printer's address, serial, LAN access code and certificate fingerprint under `[Printer]` in `secrets.ini`, and the Python the calendar server uses. A step of a print is named only for the steps Maestro knows; a refused access code or a changed certificate waits for `secrets.ini` to change. Colors and the model are named only with Bambu Studio installed, and colors only for Bambu's own filaments; fans are reported in 16 steps, shown to the nearest 10%. The maintenance log is the one you keep: the printer's own maintenance data is undocumented, so Maestro doesn't read it, and the log counts days, not hours of printing (12 tasks, 20 days each).
 - **Logs:** the diagnostic log rotates at 1 MiB; the activity feed keeps 50 entries.
 - **Super:** chords work for 30 seconds of one press; after a longer hold, press Super again.
 
 ## 14. Development Roadmap
 
-**Next:** the large manual pass, which covers both the features still to be checked by hand and the code the audit consolidated.
+**Next:** **harmonization in more depth** in the Conservatory's four-part writing: phrases and periods, harmonic rhythm and other devices as settings, levels up to many chords from outside the key, goals for an exercise (a number of passing tones, a double appoggiatura), all 30 keys, and modulation to more distant keys. Then **iPhone calendar sync** (a second Radicale on the home network with a private certificate authority, after its setup guide is reviewed), then **tasks on the calendar server**.
 
-**Planned, in order:**
-
-- **Permissions:** one gate that refuses every WebView2 permission request except those named, from Maestro's own page, with its own plan first. Then a tuner that uses the microphone, and MIDI in for the Trainer, the by-ear quiz and Counterpoint.
-- **3D printer status** as a Podium module, with its own network plan, which first checks that the printer allows it.
-- **iPhone calendar sync** (a second Radicale on the home network with a private certificate authority, after its setup guide is reviewed), then **tasks on the calendar server**.
+**Held** until they can be tested here, with a microphone and a MIDI device: one gate that refuses every WebView2 permission request except those named, from Maestro's own page; a tuner that uses the microphone; and MIDI in for the Trainer, the by-ear quiz and Counterpoint.
 
 **Later:**
 
