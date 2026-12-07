@@ -17,6 +17,8 @@
         frameStarts: 0,       // 2.14.0: frames asked for outside a frame: animations started
         sent: {},
         received: {},
+        firstSent: {},
+        firstReceived: {},
         requests: [],
         replies: new Map(),
         nextId: 1
@@ -140,6 +142,8 @@
             const word = firstWord(message);
             drive.sent[word] = (drive.sent[word] ?? 0) + 1;
             if (word === "Ready" && drive.marks.ready === undefined) drive.marks.ready = performance.now();
+            // 2.16.0: when each request first went (plan "startup").
+            drive.firstSent[word] ??= performance.now();
             return realPost(message);
         };
         try {
@@ -150,6 +154,9 @@
         webview.addEventListener("message", event => {
             const word = firstWord(event.data);
             drive.received[word] = (drive.received[word] ?? 0) + 1;
+            // 2.16.0: when each kind of answer first came, by its type (plan "startup").
+            const type = typeof event.data === "string" ? /^\{"type":"([^"]{1,40})"/.exec(event.data)?.[1] ?? word : word;
+            drive.firstReceived[type] ??= performance.now();
         });
     }
 

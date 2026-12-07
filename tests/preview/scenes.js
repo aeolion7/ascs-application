@@ -282,6 +282,23 @@ const PreviewScenes = (() => {
     // 2.3.0: the Conservatory with these settings.
     // 2.5.0: the Counterpoint tab with an exercise written partway (each
     // voice's notes in order, null left unwritten), a note selected.
+    // 2.16.0: eight saved exercises, as AHK sends them, with their files' dates.
+    const cpOpenList = () => {
+        const flat = String.fromCodePoint(0x266D), sharp = String.fromCodePoint(0x266F);
+        const four = (form, tonic, mode, title) => MaestroCounterpoint.exerciseText(MaestroCounterpoint.fourPartExercise({ form, tonic, mode, title, random: () => 0.3, progression: mode === "major" ? ["I", "IV", "V", "I"] : ["i", "iv", "V", "i"] }));
+        const species = (n, index, title) => MaestroCounterpoint.exerciseText(MaestroCounterpoint.speciesExercise({ species: n, cantus: MaestroCounterpoint.fuxNotes(MaestroCounterpoint.FUX[index]), cantusBelow: true, mode: MaestroCounterpoint.FUX[index].mode, final: MaestroCounterpoint.FUX[index].final, title }));
+        const today = MaestroSavedLists.stampNow();
+        return [
+            { id: "openlist0001", text: four("figured", "F", "minor", "Figured bass in F minor"), modified: today },
+            { id: "openlist0002", text: four("numerals", `B${flat}`, "major", `From numerals in B${flat} major`), modified: "20261201190500" },
+            { id: "openlist0003", text: species(2, 0, "Second species, Fux's Dorian"), modified: "20261130101500" },
+            { id: "openlist0004", text: four("soprano", "G", "major", "Harmonizing a soprano in G major"), modified: "20261127210000" },
+            { id: "openlist0005", text: four("figured", `C${sharp}`, "minor", `Figured bass in C${sharp} minor`), modified: "20261122210600" },
+            { id: "openlist0006", text: species(4, 1, "Fourth species, Fux's Phrygian"), modified: "20261120231000" },
+            { id: "openlist0007", text: four("numerals", "A", "minor", "From numerals in A minor"), modified: "20261120090100" },
+            { id: "openlist0008", text: species(1, 5, "First species, Fux's Ionian"), modified: "20251104160000" }
+        ];
+    };
     const cpWrite = (exercise, voices) => voices.reduce((done, names, voice) => names.reduce((each, name, index) => (name ? MaestroCounterpoint.setNote(each, voice, index, MaestroNotation.parsePitch(name)) : each), done), exercise);
     // 2.11.0: four parts with non-chord tones, from a seeded model answer.
     const nctSeeded = seed => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -637,6 +654,20 @@ const PreviewScenes = (() => {
             ]);
             toggleProgPopover("songs", true);
         }),
+        "progressions-open": progScene({ song: "autumnstudy1" }, undefined, () => {
+            prog.asked = true;
+            const flat = String.fromCodePoint(0x266D);
+            const chart = (title, root, scale, meter, bars) => `Maestro chart 1\n${title}\t${root}\t${scale}\t${meter}\nA\t1\t${bars}`;
+            receiveCharts([
+                { id: "autumnstudy1", text: MaestroHarmony.chartText({ ...MaestroHarmony.cleanChart(STUDY), meter: "4/4" }), modified: MaestroSavedLists.stampNow() },
+                { id: "bluesinbflat", text: chart(`Blues in B${flat}`, `B${flat}`, "mixolydian", "4/4", `B${flat}7\tE${flat}7\tB${flat}7\t%`), modified: "20261201101500" },
+                { id: "waltzfordawn", text: chart("Waltz for Dawn", "D", "major", "3/4", "Dmaj7\tBm7\tEm7\tA7"), modified: "20261128200000" },
+                { id: "nighttrain01", text: chart("Night Train", "E", "minor", "4/4", "Em7\tAm7\tB7\tEm7"), modified: "20261115090000" },
+                { id: "riverhymn001", text: chart("River Hymn", "F", "major", "3/4", `F\tB${flat}\tC7\tF`), modified: "20261002090000" },
+                { id: "morningsong1", text: chart("Morning Song", "G", "major", "4/4", "G\tC\tD\tG"), modified: "20250612090000" }
+            ]);
+            toggleProgPopover("songs", true);
+        }),
         "progressions-repeat": progScene({}, { section: 1, bar: 1, slot: 0 }, () => {
             progSketch().sections[1].bars.splice(1, 1, [MaestroHarmony.REPEAT_BAR]);
             progSketch().sections[1].repeat = 2;
@@ -748,6 +779,60 @@ const PreviewScenes = (() => {
         "counterpoint-soprano": cpScene(() => MaestroCounterpoint.fourPartExercise({ form: "soprano", tonic: "G", mode: "major", progression: ["I", "IV", "ii6", "V7", "I", "vi", "ii65", "V", "I"], random: () => 0.6, title: "Harmonizing a soprano in G major" }), { voice: 1, index: 0 }),
         "counterpoint-numerals": cpScene(() => cpWrite(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "C", mode: "major", progression: ["I", "IV", "V", "I"], title: "From numerals in C major" }),
             [["C5", "C5", "B4", "G4"], ["E4", "F4", "D4", "E4"], ["G3", "C4", "B3", "C4"], ["C3", "F3", "G3", "C3"]]), { voice: 0, index: 2 }),
+        // 2.16.0: every key. Model answers in the far keys (seven sharps, with a
+        // double-sharp leading tone in minor; seven flats), and New Exercise's keys.
+        "counterpoint-key-sharps": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "C#", mode: "major", progression: ["I", "vi", "ii6", "V/V", "V", "I"], random: nctSeeded(5), title: `From numerals in C${String.fromCodePoint(0x266F)} major` }), { random: nctSeeded(6) })),
+        "counterpoint-key-minor": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "A#", mode: "minor", progression: ["i", "iio6", "V7", "VI", "iv", "V", "i"], random: nctSeeded(7), title: `From numerals in A${String.fromCodePoint(0x266F)} minor` }), { random: nctSeeded(8) })),
+        "counterpoint-key-flats": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "Cb", mode: "major", progression: ["I", "IV", "V7/V", "V", "I"], random: nctSeeded(9), title: `From numerals in C${String.fromCodePoint(0x266D)} major` }), { random: nctSeeded(10) })),
+        "counterpoint-new-keys": cpScene(() => null, null, () => { cpNew.kind = "fourpart"; cpNew.form = "numerals"; cpNew.key = `minor:D${String.fromCodePoint(0x266F)}`; renderCpNewPanel(); toggleConsPopover("cpNew", true); }),
+        "counterpoint-new-made": cpScene(() => null, null, () => { Object.assign(cpNew, { kind: "species", cantus: "made-minor", madeKey: `A${String.fromCodePoint(0x266F)}` }); renderCpNewPanel(); toggleConsPopover("cpNew", true); }),
+        // 2.16.0: harmonic rhythm. A model answer with whole, half and quarter-note
+        // chords; a figured bass in quarters, partly written; New Exercise at its
+        // tallest for four parts.
+        "counterpoint-rhythm-mixed": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "D", mode: "major", progression: ["I", "V65", "I", "IV", "V42", "I6", "V", "I"], rhythm: ["w", "h", "q", "q", "q", "q", "h", "w"], random: nctSeeded(11), title: "From numerals in D major" }), { random: nctSeeded(12), embellish: true })),
+        "counterpoint-rhythm-quarter": cpScene(() => cpWrite(MaestroCounterpoint.fourPartExercise({ form: "figured", tonic: "A", mode: "minor", progression: ["i", "iv6", "V7", "i", "VI", "iio6", "V", "i"], rhythm: ["q", "q", "q", "q", "h", "q", "q", "w"], random: () => 0.4, title: "Figured bass in A minor" }),
+            [["E5", "D5", "D5"], ["C5", "A4", "G#4"], ["E4", "F4", "E4"]]), { voice: 0, index: 3 }),
+        "counterpoint-new-harmonic": cpScene(() => null, null, () => { Object.assign(cpNew, { kind: "fourpart", form: "soprano", embellished: true, harmonic: "mixed" }); renderCpNewPanel(); toggleConsPopover("cpNew", true); }),
+        // 2.16.0: phrases and periods, each phrase's cadence in a row under the last;
+        // New Exercise with one phrase's cadence to choose, and with a period.
+        "counterpoint-period": cpScene(() => MaestroCounterpoint.fourPartExercise({ form: "figured", tonic: "G", mode: "major", phrases: "parallel", harmonic: "half", random: nctSeeded(21), title: "Figured bass in G major" }), { voice: 0, index: 0 }),
+        "counterpoint-period-answer": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "E" + String.fromCodePoint(0x266D), mode: "major", phrases: "contrasting", harmonic: "quarter", random: nctSeeded(23), title: "From numerals in E" + String.fromCodePoint(0x266D) + " major" }), { random: nctSeeded(24) })),
+        "counterpoint-phrase-soprano": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "soprano", tonic: "D", mode: "minor", phrases: "phrase", cadence: "HC", harmonic: "mixed", random: nctSeeded(25), title: "Harmonizing a soprano in D minor" }), { random: nctSeeded(26) })),
+        // 2.16.0: secondary dominants, answered in numerals; a figured bass with them; a soprano harmonized with them.
+        "counterpoint-secondary": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "F", mode: "major", phrases: "parallel", harmonic: "half", chords: ["secondary"], random: nctSeeded(31), title: "From numerals in F major" }), { random: nctSeeded(32) })),
+        "counterpoint-secondary-figured": cpScene(() => MaestroCounterpoint.fourPartExercise({ form: "figured", tonic: "E", mode: "minor", phrases: "phrase", cadence: "PAC", harmonic: "mixed", chords: ["secondary"], random: nctSeeded(33), title: "Figured bass in E minor" }), { voice: 0, index: 0 }),
+        "counterpoint-secondary-soprano": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "soprano", tonic: "B" + String.fromCodePoint(0x266D), mode: "major", phrases: "phrase", cadence: "HC", harmonic: "quarter", chords: ["secondary"], random: nctSeeded(35), title: "Harmonizing a soprano in B" + String.fromCodePoint(0x266D) + " major" }), { random: nctSeeded(36) })),
+        "counterpoint-mixture": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "D", mode: "major", phrases: "parallel", harmonic: "half", chords: ["mixture"], random: nctSeeded(41), title: "From numerals in D major" }), { random: nctSeeded(42) })),
+        "counterpoint-picardy": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "figured", tonic: "G", mode: "minor", phrases: "phrase", cadence: "PAC", harmonic: "mixed", chords: ["picardy", "leading"], random: nctSeeded(43), title: "Figured bass in G minor" }), { random: nctSeeded(44) })),
+        "counterpoint-neapolitan": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "C", mode: "minor", phrases: "phrase", cadence: "PAC", harmonic: "half", chords: ["neapolitan"], random: nctSeeded(45), title: "From numerals in C minor" }), { random: nctSeeded(46) })),
+        "counterpoint-augmented": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "figured", tonic: "F", mode: "major", phrases: "parallel", harmonic: "mixed", chords: ["augmented"], random: nctSeeded(47), title: "Figured bass in F major" }), { random: nctSeeded(48) })),
+        "counterpoint-mediant": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "E" + String.fromCodePoint(0x266D), mode: "major", phrases: "contrasting", harmonic: "half", chords: ["mediant", "commonTone"], random: nctSeeded(51), title: "From numerals in E" + String.fromCodePoint(0x266D) + " major" }), { random: nctSeeded(52) })),
+        "counterpoint-altered": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "soprano", tonic: "A", mode: "major", phrases: "phrase", cadence: "PAC", harmonic: "quarter", chords: ["altered"], random: nctSeeded(53), title: "Harmonizing a soprano in A major" }), { random: nctSeeded(54) })),
+        "counterpoint-new-chords-major": cpScene(() => null, null, () => { Object.assign(cpNew, { kind: "fourpart", form: "figured", embellished: false, harmonic: "half", phrases: "phrase", cadence: "any", key: "major:any", chords: "chosen", families: ["mediant", "altered"] }); renderCpNewPanel(); toggleConsPopover("cpNew", true); }),
+        // 2.16.0: goals, one met and one not, over the checker; New Exercise asking for them.
+        "counterpoint-goals": cpScene(() => {
+            const made = MaestroCounterpoint.fourPartExercise({ form: "figured", tonic: "D", mode: "major", phrases: "parallel", goals: ["passing", "suspension"], random: nctSeeded(61), title: "Figured bass in D major" });
+            const plain = MaestroCounterpoint.modelAnswer({ ...made, goals: null }, { random: nctSeeded(62) });
+            return MaestroCounterpoint.meetGoals({ ...plain, goals: made.goals }, made.goals.slice(0, 1), nctSeeded(63));
+        }),
+        // An answer with the later kinds: two appoggiaturas, a retardation, a double suspension.
+        "counterpoint-goals-later": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "soprano", tonic: "B" + String.fromCodePoint(0x266D), mode: "major", phrases: "parallel", goals: ["appoggiatura", "retardation", "twosuspension"], random: nctSeeded(66), title: "Harmonizing a soprano in B" + String.fromCodePoint(0x266D) + " major" }))),
+        "counterpoint-goals-groups": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "D", mode: "major", phrases: "parallel", goals: ["passing", "neighborgroup", "pedal"], random: nctSeeded(61), title: "From numerals in D major" }))),
+        "counterpoint-goals-basspedal": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "soprano", tonic: "B♭", mode: "major", phrases: "parallel", goals: ["passing", "basspedal"], random: nctSeeded(64), title: "Harmonizing a soprano in B♭ major" }))),
+        "counterpoint-new-goals": cpScene(() => null, null, () => { Object.assign(cpNew, { kind: "fourpart", form: "figured", embellished: false, harmonic: "half", phrases: "parallel", cadence: "any", key: "major:any", chords: "chosen", families: ["secondary"], goals: "chosen", goalKinds: ["accented", "sus43", "twosuspension"] }); renderCpNewPanel(); toggleConsPopover("cpNew", true); }),
+        // 2.16.0: a modulation. Its numerals asked for, the new key's in a second
+        // row from the pivot; a figured bass's answer, the pivot read in both keys;
+        // and New Exercise with Closely related chosen.
+        "counterpoint-modulation": cpScene(() => MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "D", mode: "major", phrases: "parallel", modulation: "close", random: nctSeeded(71), title: "From numerals in D major" })),
+        "counterpoint-modulation-answer": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "figured", tonic: "G", mode: "minor", phrases: "contrasting", harmonic: "mixed", modulation: "close", random: nctSeeded(72), title: "Figured bass in G minor" }), { random: nctSeeded(73) })),
+        "counterpoint-new-modulation": cpScene(() => null, null, () => { Object.assign(cpNew, { kind: "fourpart", form: "figured", embellished: false, harmonic: "half", phrases: "phrase", cadence: "any", modulation: "chosen", modulationKinds: ["close", "common"], key: "major:any", chords: "key", goals: "none" }); renderCpNewPanel(); toggleConsPopover("cpNew", true); }),
+        // A borrowed pivot read in both keys, and a common tone (2.16.0).
+        "counterpoint-modulation-borrowed": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "C", mode: "major", phrases: "phrase", harmonic: "mixed", modulation: "altered", random: nctSeeded(74), title: "From numerals in C major" }), { random: nctSeeded(75) })),
+        "counterpoint-modulation-common": cpScene(() => MaestroCounterpoint.fourPartExercise({ form: "soprano", tonic: "E" + String.fromCodePoint(0x266D), mode: "major", phrases: "parallel", modulation: "common", random: nctSeeded(76), title: "Harmonize the soprano in E" + String.fromCodePoint(0x266D) + " major" })),
+        "counterpoint-modulation-enharmonic": cpScene(() => MaestroCounterpoint.modelAnswer(MaestroCounterpoint.fourPartExercise({ form: "numerals", tonic: "C", mode: "major", phrases: "phrase", harmonic: "mixed", modulation: "enharmonic", random: nctSeeded(77), title: "From numerals in C major" }), { random: nctSeeded(78) })),
+        "counterpoint-new-chords": cpScene(() => null, null, () => { Object.assign(cpNew, { kind: "fourpart", form: "numerals", embellished: false, harmonic: "half", phrases: "phrase", cadence: "any", key: "minor:any", chords: "chosen", families: ["leading", "picardy"] }); renderCpNewPanel(); toggleConsPopover("cpNew", true); }),
+        "counterpoint-new-phrases": cpScene(() => null, null, () => { Object.assign(cpNew, { kind: "fourpart", form: "figured", embellished: false, harmonic: "half", phrases: "phrase", cadence: "HC", chords: "chosen", families: ["secondary", "mixture"] }); renderCpNewPanel(); toggleConsPopover("cpNew", true); }),
+        "counterpoint-new-period": cpScene(() => null, null, () => { Object.assign(cpNew, { kind: "fourpart", form: "soprano", embellished: true, harmonic: "mixed", phrases: "parallel", cadence: "any" }); renderCpNewPanel(); toggleConsPopover("cpNew", true); }),
         // 2.11.0: non-chord tones labeled by their notes; a voice's Length; the
         // checker's problems with them; a given line with them; New Exercise and Rules.
         "counterpoint-nct": cpScene(nctAnswer, { voice: 0, index: 2 }),
@@ -804,6 +889,20 @@ const PreviewScenes = (() => {
         "counterpoint-menu": cpScene(() => null, null, () => {
             receiveExercises([{ id: "fuxdorian01", text: MaestroCounterpoint.exerciseText(cp.exercise) }]);
             toggleConsPopover("cpMenu", true);
+        }),
+        // 2.16.0: the Open list, the newest first with dates and a filter past five;
+        // then filtered, and Progressions' songs the same way.
+        "counterpoint-open": cpScene(() => null, null, () => {
+            receiveExercises(cpOpenList());
+            toggleConsPopover("cpMenu", true);
+        }),
+        "counterpoint-open-filtered": cpScene(() => null, null, () => {
+            receiveExercises(cpOpenList());
+            toggleConsPopover("cpMenu", true);
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                $("cpExercisesFilter").value = "minor";
+                $("cpExercisesFilter").dispatchEvent(new Event("input"));
+            }));
         }),
         "conservatory-finder": consScene({ tab: "finder" }, () => { finder.picked = [[1, 3, 48], [2, 2, 52], [3, 0, 55], [4, 0, 59], [5, 0, 64]].map(([string, fret, midi]) => ({ string, fret, midi })); renderFinder(); renderConsNeck(); }),
         // 2.3.0: the Chords tab, with a library of saved chords.

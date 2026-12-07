@@ -203,10 +203,10 @@ DoRoutineStep(step) {
                 WriteLog("Routine: " parsed["app"] " has no sound yet; its volume wasn't set.")
         case "launch":
             switch arg {
-                ; No dialog to hold the routine, but a notice (2.14.6).
-                case "everything": LaunchEverything("", false)
-                case "claude": LaunchClaude("", false)
-                case "vivaldi": LaunchVivaldi(false)
+                ; No dialog to hold the routine, but a notice (2.14.6; every launch's since 2.16.0).
+                case "everything": LaunchEverything()
+                case "claude": LaunchClaude()
+                case "vivaldi": LaunchVivaldi()
                 default: LaunchCommand(arg)
             }
         case "command":

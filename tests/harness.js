@@ -4,7 +4,11 @@
 globalThis.TestHarness = (() => {
     let passed = 0;
     const failures = [];
-    const check = (name, condition) => (condition ? passed++ : failures.push(name));
+    // A list given in place of a yes or no is a list of what's wrong (2.16.0:
+    // any list passed before, even one with something in it): empty passes.
+    const check = (name, condition) => (Array.isArray(condition)
+        ? (condition.length ? failures.push(`${name} (${JSON.stringify(condition).slice(0, 200)})`) : passed++)
+        : condition ? passed++ : failures.push(name));
     const equal = (name, actual, expected) =>
         check(`${name} (expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)})`, Object.is(actual, expected));
     const close = (name, actual, expected) =>

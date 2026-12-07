@@ -383,16 +383,21 @@ function askForProgSongs() {
 
 // The songs, as AHK sent them; any that don't read as a chart are left out.
 function receiveCharts(items) {
+    // Sent as the page loads (2.16.0), so not asked for again.
+    prog.asked = true;
     prog.songs = (Array.isArray(items) ? items : []).flatMap(item => {
         if (!item || typeof item.id !== "string" || !PROG_SONG_ID.test(item.id)) return [];
         const chart = MaestroHarmony.readChartText(item.text);
-        return chart ? [{ id: item.id, chart, text: MaestroHarmony.chartText(chart) }] : [];
-    }).slice(0, PROG_SONGS_MAX).sort(byProgTitle);
+        return chart ? [{ id: item.id, chart, text: MaestroHarmony.chartText(chart), modified: MaestroSavedLists.stampOf(item.modified) }] : [];
+    }).slice(0, PROG_SONGS_MAX).sort(progSongOrder);
+    // Save waits for the list, so it's updated even off screen (2.16.0).
     if (progIsShown()) renderProgressions();
+    else renderProgSaveButton();
     globalThis.resolveMusicLink?.();
 }
 
-const byProgTitle = (a, b) => a.chart.title.localeCompare(b.chart.title, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id);
+// The songs, the newest first (2.16.0, each with its file's date), then by title.
+const progSongOrder = (a, b) => MaestroSavedLists.newestFirst(a, b) || a.chart.title.localeCompare(b.chart.title, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id);
 
 function sendProgSong(id, text) {
     prog.saving.set(id, text);
@@ -442,7 +447,7 @@ function chartSaved(id) {
     prog.saving.delete(id);
     const chart = text ? MaestroHarmony.readChartText(text) : null;
     if (!chart || prog.songs === null) return;
-    prog.songs = [...prog.songs.filter(song => song.id !== id), { id, chart, text }].sort(byProgTitle);
+    prog.songs = [...prog.songs.filter(song => song.id !== id), { id, chart, text, modified: MaestroSavedLists.stampNow() }].sort(progSongOrder);
     if (prog.settings.song === id) showToast(`Saved ${chart.title}.`);
     if (progIsShown()) renderProgressions();
 }
@@ -1163,6 +1168,14 @@ function renderProgBar() {
     $("progCapo").hidden = !capoText;
 }
 
+// Saved reads as a word; with changes, it's a button (2.4.1).
+function renderProgSaveButton() {
+    const saved = progIsSaved();
+    $("progSave").textContent = saved ? "Saved" : progSavedSong() ? "Save changes" : "Save song";
+    $("progSave").disabled = saved || prog.songs === null;
+    $("progSave").classList.toggle("is-saved", saved);
+}
+
 function renderProgSheet() {
     const sketch = progSketch();
     const playing = metro.running && prog.settings.loop ? prog.playing : null;
@@ -1170,11 +1183,7 @@ function renderProgSheet() {
     if (document.activeElement !== $("progTitle")) $("progTitle").value = sketch.title;
     const played = sketch.sections.reduce((sum, section) => sum + section.bars.length * section.repeat, 0);
     $("progFacts").textContent = `${MaestroMetronome.meterLabel(metro.settings.meter)} · ${played} ${played === 1 ? "bar" : "bars"} as played`;
-    // Saved reads as a word; with changes, it's a button (2.4.1).
-    const saved = progIsSaved();
-    $("progSave").textContent = saved ? "Saved" : progSavedSong() ? "Save changes" : "Save song";
-    $("progSave").disabled = saved || prog.songs === null;
-    $("progSave").classList.toggle("is-saved", saved);
+    renderProgSaveButton();
     // What's focused in the drawer or a section's heading keeps the focus as they move.
     const focused = $("progDrawer").contains(document.activeElement) || $("progSectionEdit").contains(document.activeElement) ? document.activeElement : null;
     // Both wait at the module's end until placed, so they're never out of the page.
@@ -1322,7 +1331,9 @@ function renderProgSide() {
     else renderProgDetail();
 }
 
-// The title's menu (2.4.1): new, a copy, rename, print, and the songs to open.
+// The title's menu (2.4.1): new, a copy, rename, print, and the songs to open,
+// the newest first with their dates; past five, a filter over them (2.16.0).
+const PROG_FILTER_FROM = 6;
 function renderProgSongs() {
     const songs = prog.songs;
     $("progSongCount").textContent = songs?.length ? `${songs.length} of ${PROG_SONGS_MAX}` : "";
@@ -1330,23 +1341,30 @@ function renderProgSongs() {
     $("progSaveCopy").disabled = songs === null;
     // A link for Quick Notes (2.6.0), to a song as it's saved.
     $("progCopyLink").disabled = !prog.settings.song;
+    $("progSongsFilter").hidden = !songs || songs.length < PROG_FILTER_FROM;
     if (songs === null) {
         $("progSongs").replaceChildren(placeholderItem("list", 3));
         $("progSongsNote").textContent = "";
+        placeConsOverPage($("progSongMenu"), $("progSongButton"), "start");
         return;
     }
-    $("progSongs").replaceChildren(...songs.map(song => {
+    const query = $("progSongsFilter").hidden ? "" : $("progSongsFilter").value;
+    const rows = MaestroSavedLists.filtered(songs.map(song => {
+        const current = song.id === prog.settings.song;
+        const bars = song.chart.sections.reduce((sum, section) => sum + section.bars.length * section.repeat, 0);
+        const meter = song.chart.meter ? MaestroMetronome.meterLabel(song.chart.meter) : `${song.chart.beats}/4`;
+        const key = `${song.chart.root} ${MaestroMusic.SCALES[song.chart.scale].label.replace(/ \(.*\)$/, "").toLowerCase()}`;
+        const facts = [key, meter, `${bars} ${bars === 1 ? "bar" : "bars"}`, MaestroSavedLists.dateLabel(song.modified), current && !progIsSaved() ? "changed" : ""].filter(Boolean).join(" · ");
+        return { song, current, facts };
+    }), row => `${row.song.chart.title} ${row.facts}`, query);
+    $("progSongs").replaceChildren(...rows.map(({ song, current, facts }) => {
         const item = element("li", "prog-song");
         const open = element("button", "prog-song-open");
         open.type = "button";
         open.dataset.songOpen = song.id;
-        const current = song.id === prog.settings.song;
         if (current) open.setAttribute("aria-current", "true");
         open.title = current ? (progIsSaved() ? "The song on the sheet" : "The song on the sheet, with changes: click to go back to the saved one") : `Open ${song.chart.title}`;
-        const bars = song.chart.sections.reduce((sum, section) => sum + section.bars.length * section.repeat, 0);
-        const meter = song.chart.meter ? MaestroMetronome.meterLabel(song.chart.meter) : `${song.chart.beats}/4`;
-        const key = `${song.chart.root} ${MaestroMusic.SCALES[song.chart.scale].label.replace(/ \(.*\)$/, "").toLowerCase()}`;
-        open.append(element("strong", "", song.chart.title), element("span", "", `${key} · ${meter} · ${bars} ${bars === 1 ? "bar" : "bars"}${current && !progIsSaved() ? " · changed" : ""}`));
+        open.append(element("strong", "", song.chart.title), element("span", "", facts));
         const remove = element("button", "prog-song-delete");
         remove.type = "button";
         remove.dataset.songDelete = song.id;
@@ -1356,7 +1374,10 @@ function renderProgSongs() {
         item.append(open, remove);
         return item;
     }));
-    $("progSongsNote").textContent = songs.length ? "" : "No songs yet. Save song keeps the sheet here, in Maestro's data folder.";
+    $("progSongsNote").textContent = !songs.length ? "No songs yet. Save song keeps the sheet here, in Maestro's data folder."
+        : rows.length ? "" : `No song matches \u201C${query.trim()}\u201D.`;
+    // Over the page (2.16.0), as the other title menus are.
+    placeConsOverPage($("progSongMenu"), $("progSongButton"), "start");
 }
 
 function renderProgDetail() {
@@ -1449,10 +1470,16 @@ $("progScale").replaceChildren(...MaestroMusic.FAMILIES.map(family => {
 // 2.4.1: the popovers. The key and the song menu in the sheet's heading, Print
 // from the menu, and the bass beside Loop.
 wireProgPopover("key", $("progKeyButton"), $("progKeyPanel"), { onOpen: () => requestAnimationFrame(() => $("progRoot").focus()) });
+// Opened, the songs are drawn unfiltered; the filter takes the keys when it
+// shows (2.16.0), New song otherwise.
 wireProgPopover("songs", $("progSongButton"), $("progSongMenu"), { onOpen: () => {
+    $("progSongsFilter").value = "";
     renderProgSongs();
-    requestAnimationFrame(() => $("progNewSong").focus());
+    requestAnimationFrame(() => ($("progSongsFilter").hidden ? $("progNewSong") : $("progSongsFilter")).focus());
 } });
+$("progSongsFilter").addEventListener("input", renderProgSongs);
+addEventListener("resize", () => placeConsOverPage($("progSongMenu"), $("progSongButton"), "start"));
+filterListKeys($("progSongsFilter"), $("progSongs"), ".prog-song-open");
 wireProgPopover("form", $("progMenuForm"), $("progFormPanel"), { returnTo: $("progSongButton"), onOpen: () => {
     renderProgForm();
     // As tall as the module leaves room for; the forms scroll inside it.

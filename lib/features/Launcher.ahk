@@ -2,7 +2,17 @@
 ; APPLICATION LAUNCHER
 ; ==========================================
 
+; 2.16.0: a launch waits up to 30 s for its window (8 s before, which an app
+; starting cold just after sign-in could take longer than), and while it waits
+; it isn't started again: a second press brings the window forward when it's
+; up. A window Windows won't bring forward is tried again, three times in all.
+global ASCS_LaunchesPending := Map()        ; target -> when its wait ends
+global ASCS_LaunchWait := 30000
+
 RunAndActivate(target, fallbackWindow := "") {
+    global ASCS_LaunchesPending, ASCS_LaunchWait
+    if LaunchPending(ASCS_LaunchesPending, target, A_TickCount)
+        return true
     foregroundAtLaunch := DllCall("GetForegroundWindow", "Ptr")
     pid := 0
     Run(target,,, &pid)
@@ -12,17 +22,9 @@ RunAndActivate(target, fallbackWindow := "") {
         return false
     }
 
-    deadline := A_TickCount + 8000
-    SetTimer(
-        WaitForApplicationWindow.Bind(
-            pid,
-            fallbackWindow,
-            foregroundAtLaunch,
-            deadline,
-            target
-        ),
-        -100
-    )
+    deadline := A_TickCount + ASCS_LaunchWait
+    ASCS_LaunchesPending[target] := deadline
+    SetTimer(WaitForApplicationWindow.Bind(pid, fallbackWindow, foregroundAtLaunch, deadline, target, 1), -100)
     return true
 }
 
@@ -32,40 +34,34 @@ WaitForApplicationWindow(
     foregroundAtLaunch,
     deadline,
     target,
+    tries,
     *
 ) {
-    try {
-        if pid {
-            processWindow := "ahk_pid " pid
-            if WinExist(processWindow) {
-                ActivateLaunchedWindow(processWindow, foregroundAtLaunch)
-                return
-            }
-        }
-
-        if (fallbackWindow != "" && WinExist(fallbackWindow)) {
-            ActivateLaunchedWindow(fallbackWindow, foregroundAtLaunch)
-            return
-        }
-
+    global ASCS_LaunchesPending
+    window := ""
+    if (pid && WinExist("ahk_pid " pid))
+        window := "ahk_pid " pid
+    else if (fallbackWindow != "" && WinExist(fallbackWindow))
+        window := fallbackWindow
+    if (window = "") {
         if (A_TickCount >= deadline) {
+            ASCS_LaunchesPending.Delete(target)
             WriteLog("Launched application window did not appear: " target)
             return
         }
-
-        SetTimer(
-            WaitForApplicationWindow.Bind(
-                pid,
-                fallbackWindow,
-                foregroundAtLaunch,
-                deadline,
-                target
-            ),
-            -100
-        )
+        SetTimer(WaitForApplicationWindow.Bind(pid, fallbackWindow, foregroundAtLaunch, deadline, target, tries), -100)
+        return
+    }
+    try {
+        ActivateLaunchedWindow(window, foregroundAtLaunch)
     } catch as err {
+        if LaunchRetry(tries, A_TickCount, deadline) {
+            SetTimer(WaitForApplicationWindow.Bind(pid, fallbackWindow, foregroundAtLaunch, deadline, target, tries + 1), -250)
+            return
+        }
         WriteLog("Launched application activation failed: " target " | " err.Message)
     }
+    ASCS_LaunchesPending.Delete(target)
 }
 
 GetExplorerWindows() {
@@ -241,8 +237,9 @@ ActivateLaunchedWindow(window, foregroundAtLaunch) {
 ; shortcut is set, it starts the app, which brings its window forward. The
 ; app is matched by its window class as well as its process name, so the
 ; Claude Code command-line tool (also claude.exe) is never mistaken for it.
-; dialog: false for a routine (2.14.6), as LaunchVivaldi.
-LaunchClaude(thisHotkey := "", dialog := true, *) {
+; What goes wrong is said in a notice (2.16.0: a dialog before, but for a
+; routine's step), as LaunchVivaldi.
+LaunchClaude(thisHotkey := "", *) {
     global ASCS_ClaudeShortcut
     global ASCS_ClaudeAppId
 
@@ -264,11 +261,7 @@ LaunchClaude(thisHotkey := "", dialog := true, *) {
     } catch as err {
         WriteLog("Claude launch failed: " err.Message)
         RecordActivity("error", "Claude: " err.Message)
-        if !dialog {
-            ShowNotice("Unable to open Claude. Is the Claude desktop app installed?")
-            return
-        }
-        MsgBox("Unable to open Claude. Is the Claude desktop app installed?`n`n" err.Message, "Claude", "Iconx T15")
+        ShowNotice("Unable to open Claude. Is the Claude desktop app installed?")
     }
 }
 
@@ -370,10 +363,17 @@ LaunchCommand(command, thisHotkey := "", forceNew := false, *) {
     }
 }
 
-; dialog: false for a routine (2.14.6), which a dialog would hold until it was
-; closed; a notice says what went wrong instead, and the routine carries on.
-LaunchVivaldi(dialog := true) {
+; What goes wrong is said in a notice (2.16.0: a dialog before, but for a
+; routine's step, which it held until it was closed).
+LaunchVivaldi() {
+    global ASCS_LaunchesPending
     try {
+        target := '"' FindVivaldi() '"'
+        ; Pressed again while it's still opening (2.16.0): it comes forward when it's up.
+        if LaunchPending(ASCS_LaunchesPending, target, A_TickCount) {
+            ShowNotice("Vivaldi is still opening.")
+            return true
+        }
         ; With no main window left (Vivaldi running in the background, say),
         ; a new one is opened (2.10.0).
         if FocusVivaldiWindow(GetVivaldiWindows()) {
@@ -381,10 +381,7 @@ LaunchVivaldi(dialog := true) {
             return true
         }
 
-        launched := RunAndActivate(
-            '"' FindVivaldi() '"',
-            "ahk_exe vivaldi.exe"
-        )
+        launched := RunAndActivate(target, "ahk_exe vivaldi.exe")
         if !launched
             throw Error("Vivaldi did not open or could not be activated.")
         RecordActivity("launch", "Vivaldi")
@@ -392,15 +389,7 @@ LaunchVivaldi(dialog := true) {
     } catch as err {
         WriteLog("Vivaldi focus or launch failed: " err.Message)
         RecordActivity("error", "Vivaldi: " err.Message)
-        if !dialog {
-            ShowNotice("Unable to focus or open Vivaldi.")
-            return false
-        }
-        MsgBox(
-            "Unable to focus or open Vivaldi.`n`n" err.Message,
-            "Vivaldi",
-            "Iconx"
-        )
+        ShowNotice("Unable to focus or open Vivaldi.")
         return false
     }
 }

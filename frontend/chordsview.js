@@ -583,6 +583,8 @@ function deleteSavedChord(index) {
 // The library, as AHK sent it. A chord with no name (one whose old name was
 // words, now its label) is named from its notes, kept at the next save.
 function receiveChords(items) {
+    // Sent as the page loads (2.16.0), so not asked for again.
+    chords.asked = true;
     chords.library = (Array.isArray(items) ? items : []).map(MaestroMusic.cleanSavedChord).filter(Boolean).slice(0, MaestroMusic.CHORDS_MAX)
         .map(chord => chord.name ? chord : { ...chord, name: MaestroMusic.findChords([...new Set(MaestroMusic.savedChordNotes(chord).map(midi => midi % 12))])[0]?.name ?? "" });
     if (chords.editing >= chords.library.length) chords.editing = -1;

@@ -267,4 +267,12 @@
     const twelve = N.engrave(one([n("C5", "h", { dot: true }), n("C5", "h", { dot: true })], { beats: 12, unit: 8 }));
     const digits = twelve.items.filter(item => N.GLYPHS.digits.includes(item.text));
     check("meter: 12/8 written, its 8 centered under the 12", digits.map(item => N.GLYPHS.digits.indexOf(item.text)).join("") === "128" && Math.abs(digits[2].x - (digits[0].x + digits[1].x) / 2) < 1e-6);
+    // 2.16.0: a letter's alteration in a key is its signature's, and past seven sharps or flats, doubles.
+    let signatureAgrees = true;
+    for (let fifths = -7; fifths <= 7; fifths++) {
+        const marked = N.signature(fifths).map(each => each.letter);
+        for (let letter = 0; letter < 7; letter++) if (N.keyAlter(letter, fifths) !== (marked.includes(letter) ? Math.sign(fifths) : 0)) signatureAgrees = false;
+    }
+    check("keys: each letter's alteration is its signature's, in every key", signatureAgrees);
+    equal("keys: past seven, doubles: G-sharp major's F and C, F-flat major's B", [N.keyAlter(3, 8), N.keyAlter(0, 8), N.keyAlter(6, -8)].join(), "2,1,-2");
 })();

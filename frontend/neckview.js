@@ -771,8 +771,11 @@ function renderConsToolbar() {
 
 const consPopovers = {};
 
-function wireConsPopover(name, button, panel, { onOpen = null } = {}) {
-    consPopovers[name] = { button, panel, onOpen };
+// `overPage` ("start" or "end", 2.16.0): the popover opens over the page,
+// fixed to the window under its button (see placeConsOverPage), as the title
+// menus do; it's placed as it opens, and again when the window changes size.
+function wireConsPopover(name, button, panel, { onOpen = null, overPage = null } = {}) {
+    consPopovers[name] = { button, panel, onOpen, overPage };
     closeConsOnOutside(name);
     button.addEventListener("click", () => toggleConsPopover(name));
     panel.addEventListener("keydown", event => {
@@ -792,7 +795,8 @@ function toggleConsPopover(name, open = consPopovers[name].panel.hidden) {
     }
     pop.panel.hidden = !open;
     pop.button.setAttribute("aria-expanded", String(open));
-    if (open) placeConsPopover(pop.panel);
+    if (open && pop.overPage) placeConsOverPage(pop.panel, pop.button, pop.overPage);
+    else if (open) placeConsPopover(pop.panel);
     // Drawn and focused in the next frame, unless closed by then (2.14.4),
     // and kept in the window then (2.14.7), after what it opens with. One
     // fixed to the window (New Exercise, Rules) places itself in it, and is
@@ -814,6 +818,30 @@ function placeConsPopover(panel) {
     const edge = (panel.closest(".module") ?? document.body).getBoundingClientRect().right;
     if (panel.getBoundingClientRect().right > edge) panel.classList.add("is-end");
 }
+
+// A popover fixed to the window (New Exercise and Rules since 2.11.0; the
+// title menus since 2.16.0, which their modules cut off below, and at 1600 x
+// 1000 hid their Open lists): under its anchor, from its left or right edge,
+// kept 16 px inside the window, moved up when it would run past the bottom.
+function placeConsOverPage(panel, anchor, align) {
+    if (panel.hidden) return;
+    // Measured at its own width (2.14.4). The leftward class every Conservatory
+    // popover gets when it runs past its module set Rules' right edge to the
+    // window's, and Rules' width follows its left: each placement measured the
+    // width the last one left it, so it moved and changed width every time.
+    panel.classList.remove("is-end");
+    panel.style.left = "0px";
+    const chip = anchor.getBoundingClientRect();
+    const from = align === "end" ? chip.right - panel.offsetWidth : chip.left;
+    const left = Math.max(16, Math.min(from, innerWidth - panel.offsetWidth - 16));
+    const below = chip.bottom + 10;
+    const top = below + panel.offsetHeight <= innerHeight - 16 ? below : Math.max(16, innerHeight - 16 - panel.offsetHeight);
+    panel.style.left = `${Math.round(left)}px`;
+    panel.style.top = `${Math.round(top)}px`;
+}
+addEventListener("resize", () => Object.values(consPopovers).forEach(pop => {
+    if (pop.overPage) placeConsOverPage(pop.panel, pop.button, pop.overPage);
+}));
 
 // A press outside a popover and its button closes it. The button is read at
 // the press: Spread evenly's is whichever row's button opened it.

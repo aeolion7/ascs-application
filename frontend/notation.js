@@ -63,13 +63,15 @@ globalThis.MaestroNotation = (() => {
         return pitchLetterName(pitch(letter, keyAlter(letter, fifths)));
     }
 
-    // The signature's alteration of a letter (0 to 6, C to B).
+    // The signature's alteration of a letter (0 to 6, C to B): a key's notes
+    // are the seven fifths from its fourth degree up, so a letter is altered
+    // as often as it must be to land among them. Past seven sharps or flats
+    // (2.16.0: a secondary chord's key, as G♯ major's for V/V in C♯ major),
+    // letters take double sharps or flats; within them, the signature's own.
     const SHARP_ORDER = [3, 0, 4, 1, 5, 2, 6];   // F C G D A E B
     const FLAT_ORDER = [6, 2, 5, 1, 4, 0, 3];    // B E A D G C F
     function keyAlter(letter, fifths) {
-        if (fifths > 0) return SHARP_ORDER.indexOf(letter) < fifths ? 1 : 0;
-        if (fifths < 0) return FLAT_ORDER.indexOf(letter) < -fifths ? -1 : 0;
-        return 0;
+        return Math.floor((fifths + 5 - FIFTHS_OF_LETTER[letter]) / 7);
     }
 
     // Where a signature's sharps or flats sit, in half spaces up from the

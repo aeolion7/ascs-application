@@ -354,12 +354,18 @@ function askForRhythms() {
 const rhSort = list => list.sort((a, b) => a.rhythm.title.localeCompare(b.rhythm.title, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id));
 
 function receiveRhythms(items) {
+    // Sent as the page loads (2.16.0), so not asked for again.
+    rh.asked = true;
     rh.saved = rhSort((Array.isArray(items) ? items : []).flatMap(item => {
         if (!item || typeof item.id !== "string" || !RH_ID.test(item.id)) return [];
         const rhythm = MaestroRhythm.readRhythm(item.text);
         return rhythm ? [{ id: item.id, rhythm, text: MaestroRhythm.rhythmText(rhythm) }] : [];
     }).slice(0, RH_MAX));
+    // Save waits for the list, so it's updated even off screen, and the menu
+    // draws its list as it opens (2.16.0: one that came while another page
+    // showed stayed loading until something else drew Rhythm).
     if (rhIsShown()) renderRhythm();
+    else renderRhSaveButton();
     globalThis.renderProgDrums?.();
     globalThis.resolveMusicLink?.();
 }
@@ -539,6 +545,12 @@ function renderRhythmPlay() {
     button.title = playing ? "Stop the rhythm and the metronome" : "Play the rhythm with the metronome, at its tempo";
 }
 
+function renderRhSaveButton() {
+    const saved = rhIsSaved();
+    $("rhSave").textContent = saved ? "Saved" : rh.id ? "Save changes" : "Save rhythm";
+    $("rhSave").disabled = saved || rh.saved === null;
+}
+
 function renderRhythmMenu() {
     $("rhCopyLink").disabled = !rh.id;
     $("rhGrooves").replaceChildren(...MaestroRhythm.GROOVES.map(groove => {
@@ -555,6 +567,7 @@ function renderRhythmMenu() {
     if (items === null) {
         $("rhRhythms").replaceChildren(placeholderItem("list", 2));
         $("rhRhythmsNote").textContent = "";
+        placeConsOverPage($("rhMenu"), $("rhTitleButton"), "start");
         return;
     }
     $("rhRhythms").replaceChildren(...items.map(item => {
@@ -575,6 +588,7 @@ function renderRhythmMenu() {
         return row;
     }));
     $("rhRhythmsNote").textContent = items.length ? "" : "No rhythms yet. Save rhythm keeps one here, in Maestro's data folder.";
+    placeConsOverPage($("rhMenu"), $("rhTitleButton"), "start");
 }
 
 function renderRhythmTools() {
@@ -661,9 +675,7 @@ function renderRhythm() {
     if (!rh.renaming) $("rhTitle").textContent = rh.rhythm.title;
     $("rhFacts").textContent = rhFacts(rh.rhythm);
     $("rhFacts").title = $("rhFacts").textContent;
-    const saved = rhIsSaved();
-    $("rhSave").textContent = saved ? "Saved" : rh.id ? "Save changes" : "Save rhythm";
-    $("rhSave").disabled = saved || rh.saved === null;
+    renderRhSaveButton();
     renderRhythmTools();
     renderRhythmRows();
     renderRhythmMenu();
@@ -1013,7 +1025,10 @@ for (const id of ["rhTrainSoundA", "rhTrainSoundB"]) {
     }));
 }
 
-wireConsPopover("rhMenu", $("rhTitleButton"), $("rhMenu"));
+wireConsPopover("rhMenu", $("rhTitleButton"), $("rhMenu"), { overPage: "start", onOpen: () => {
+    renderRhythmMenu();
+    return null;
+} });
 // Spread evenly opens from whichever row's button was clicked, so it's
 // registered with the popovers without a button of its own to wire.
 consPopovers.rhEven = { button: $("rhRows"), panel: $("rhEvenPanel"), onOpen: () => $("rhEvenHits") };

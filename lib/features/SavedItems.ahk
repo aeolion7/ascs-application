@@ -14,7 +14,9 @@
 
 SavedItemsMax() => 100
 
-; Every valid item, in one message to the page; one that isn't is logged and skipped.
+; Every valid item, in one message to the page, with when its file last
+; changed (2.16.0: local time, YYYYMMDDHHMMSS, for the Open lists' dates and
+; order); one that isn't valid is logged and skipped.
 SendSavedItems(collection) {
     json := ""
     count := 0
@@ -27,7 +29,7 @@ SendSavedItems(collection) {
                 if (A_LoopFileSize > collection["maxBytes"])
                     throw Error("It's too large.")
                 text := collection["text"](FileRead(A_LoopFileFullPath, "UTF-8"))
-                json .= (count ? "," : "") '{"id":' JsonQuote(id) ',"text":' JsonQuote(text) '}'
+                json .= (count ? "," : "") '{"id":' JsonQuote(id) ',"text":' JsonQuote(text) ',"modified":"' A_LoopFileTimeModified '"}'
                 count++
             } catch as err {
                 WriteLog("Skipped " collection["ext"] " " A_LoopFileName ": " err.Message)

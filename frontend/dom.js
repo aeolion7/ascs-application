@@ -225,6 +225,30 @@ function menuKeys(menu, items, close) {
     });
 }
 
+// A list under a filter field (2.16.0, the Open lists): Down in the field
+// goes to the first row shown, and Enter there opens it; Up and Down move
+// between the rows, and Up from the first goes back to the field.
+function filterListKeys(field, list, rows) {
+    field.addEventListener("keydown", event => {
+        if (event.key !== "ArrowDown" && event.key !== "Enter") return;
+        const first = list.querySelector(rows);
+        if (!first) return;
+        event.preventDefault();
+        if (event.key === "Enter") first.click();
+        else first.focus();
+    });
+    list.addEventListener("keydown", event => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        const all = [...list.querySelectorAll(rows)];
+        const at = all.indexOf(document.activeElement);
+        if (at < 0) return;
+        event.preventDefault();
+        const next = at + (event.key === "ArrowDown" ? 1 : -1);
+        if (next >= 0) all[Math.min(next, all.length - 1)].focus();
+        else if (!field.closest("[hidden]")) field.focus();
+    });
+}
+
 // Menus and panels that a press outside closes (2.14.3). Each says whether
 // it's open, what counts as inside it and how it closes. One listener for each
 // kind of press, added with the first of them, checks them in the order they

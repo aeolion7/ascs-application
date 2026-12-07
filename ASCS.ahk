@@ -15,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.15.0
+; Version 2.16.0
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -25,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.15.0"
+global ASCS_Version := "2.16.0"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"
@@ -917,6 +917,8 @@ HandleWebMessage(sender, args) {
     global ASCS_PendingLauncher
     global ASCS_PendingLauncherMode
 
+    ; 2.16.0: a request that holds Maestro a second or more is logged by name.
+    started := A_TickCount, messageType := ""
     try {
         if !IsTrustedWebViewUrl(args.Source) {
             WriteLog("Rejected a WebView message from an untrusted origin.")
@@ -992,6 +994,12 @@ HandleWebMessage(sender, args) {
                 SendActivity()
                 SendQuickActions()
                 SendBackups()
+                ; The saved lists at once (2.16.0), before any request can keep
+                ; them waiting: after a restart they came eight seconds late.
+                SendExercises()
+                SendRhythms()
+                SendCharts()
+                SendChords()
                 if FileExist(ASCS_DataDir "\test-build.txt")   ; made by the Maestro command's `try`
                     SendToFrontend('{"type":"testBuild"}')
                 if ASCS_PendingLauncher {
@@ -1212,7 +1220,17 @@ HandleWebMessage(sender, args) {
 
     } catch as err {
         WriteLog("Frontend message error: " err.Message)
+    } finally {
+        NoteSlowMessage(messageType, A_TickCount - started)
     }
+}
+
+; At most 20 a run, so a slow request asked for often can't fill the log.
+NoteSlowMessage(messageType, ms) {
+    global ASCS_StartedAt
+    static noted := 0
+    if (ms >= 1000 && ++noted <= 20)
+        WriteLog(SlowMessageLine(messageType, ms, A_TickCount - ASCS_StartedAt))
 }
 
 ; The messages whose whole check is one rule before their handler (2.14.2:

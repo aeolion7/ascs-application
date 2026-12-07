@@ -13,8 +13,19 @@ const CP_SCALE = 1.25;                      // on the page, each unit of the eng
 const CP_MIN_SCALE = 0.8;                   // and at least, when the room is short
 // Units under each system for what's written beneath: a line of intervals or
 // numerals, or a figured bass's stacked figures with the analysis under them.
-// Room under each line for what's written beneath it: a melody's chords take a second row (2.6.0).
-const cpRoom = exercise => (exercise.kind === "melody" && cpMelody.chords !== "off" ? 41 : exercise.kind !== "fourpart" ? 22 : (exercise.form === "figured" ? 56 : 30) + cpNctRoom(exercise));
+// Room under each line for what's written beneath it: a melody's chords take a second row (2.6.0),
+// and so do four parts' cadences, made as a phrase or period, and a
+// modulation's numerals in the new key (2.16.0).
+// A figured bass's figures take two rows, or more for a taller stack (2.16.0:
+// ♯6 4 3 under Fr+6 ran into the analysis), 16 units a figure past two.
+const cpRoom = exercise => (exercise.kind === "melody" && cpMelody.chords !== "off" ? 41 : exercise.kind !== "fourpart" ? 22
+    : (exercise.form === "figured" ? 56 + 16 * (cpFigureRows(exercise) - 2) : 30) + (exercise.phrases ? 19 : 0) + (exercise.modulation ? 19 : 0) + cpNctRoom(exercise));
+const cpFigureRowsKept = new WeakMap();
+function cpFigureRows(exercise) {
+    if (exercise.form !== "figured") return 0;
+    if (!cpFigureRowsKept.has(exercise)) cpFigureRowsKept.set(exercise, Math.max(2, ...MaestroCounterpoint.figuredBassMarks(exercise).map(mark => mark.figures.length)));
+    return cpFigureRowsKept.get(exercise);
+}
 
 // ---- Non-chord tones (2.11.0), labeled as Kostka and Payne label them, by
 // their notes: over the soprano (above the top staff), under the alto and
@@ -30,6 +41,8 @@ const CP_GLYPH = {
 };
 const CP_SPECIES_WORDS = ["", "First species", "Second species", "Third species", "Fourth species", "Fifth species"];
 const CP_FORM_WORDS = { numerals: "From numerals", figured: "Figured bass", soprano: "Harmonizing a soprano" };
+const CP_CADENCE_WORDS = { PAC: "Perfect authentic cadence", IAC: "Imperfect authentic cadence", HC: "Half cadence", DC: "Deceptive cadence", PC: "Plagal cadence" };
+const CP_PERIOD_WORDS = { parallel: "Parallel period", contrasting: "Contrasting period" };
 
 const cp = {
     exercise: null,
@@ -571,17 +584,23 @@ function finishCpTap(sound) {
     else showToast("Tapped as it was written.");
 }
 
+// A note entered on a line or space (2.16.0): spelled as the chord there has
+// it, or the key there (a modulation's new key past its pivot); harmonizing a
+// soprano, as the given line last spelled the letter. Before, always by the
+// signature.
+const cpOnsetAt = (voice, index) => MaestroNotation.timed(cpVoices()[voice]?.notes ?? [])[index]?.onset ?? 0;
+const cpEntryPitch = (step, voice = cp.at.voice, index = cp.at.index) => MaestroNotation.pitch(step, MaestroCounterpoint.entryAlter(cp.exercise, step, cpOnsetAt(voice, index)));
+
 // The selected note moved a step (or, chromatically, a half step), from where
 // it is, or from the note before it, or from the middle of its staff.
 function stepCpNote(steps, chromatic) {
     const voices = cpVoices();
     const voice = voices[cp.at.voice];
     const current = voice.notes[cp.at.index]?.p;
-    const key = cp.exercise.score.key;
     if (!current) {
         const before = voice.notes.slice(0, cp.at.index).reverse().find(note => note.p)?.p;
         const start = before ?? cpMiddleLine(voice.clef);
-        setCpNote(MaestroNotation.pitch(start.step, MaestroNotation.keyAlter(start.step % 7, key.fifths)));
+        setCpNote(cpEntryPitch(start.step));
         return;
     }
     if (chromatic) {
@@ -589,8 +608,7 @@ function stepCpNote(steps, chromatic) {
         setCpNote(MaestroNotation.pitch(current.step, alter));
         return;
     }
-    const step = current.step + steps;
-    const p = MaestroNotation.pitch(step, MaestroNotation.keyAlter(((step % 7) + 7) % 7, key.fifths));
+    const p = cpEntryPitch(current.step + steps);
     if (MaestroNotation.isPitch(p)) setCpNote(p);
 }
 
@@ -604,7 +622,7 @@ function letterCpNote(letter) {
         const step = index + 7 * (Math.floor(near.step / 7) + octave);
         if (best === null || Math.abs(step - near.step) < Math.abs(best - near.step)) best = step;
     }
-    const p = MaestroNotation.pitch(best, MaestroNotation.keyAlter(index, cp.exercise.score.key.fifths));
+    const p = cpEntryPitch(best);
     if (MaestroNotation.isPitch(p)) setCpNote(p);
 }
 
@@ -619,7 +637,7 @@ function cpEngrave(scale) {
     // chord's start kept as a column; the heads and rests then name the notes
     // they stand for (`indices`), `index` the first.
     const shown = MaestroCounterpoint.drawnFourPart(cp.exercise);
-    const times = shown ? MaestroCounterpoint.chordSpans(cp.exercise.numerals.length).map(span => span.onset) : [];
+    const times = shown ? MaestroCounterpoint.chordSpans(cp.exercise.harmonicRhythm).map(span => span.onset) : [];
     const drawn = MaestroNotation.engrave(shown?.score ?? cpShownScore(), { maxWidth: width, room: cpRoom(cp.exercise), justify: true, headroom: labels ? CP_NCT_ROOM.headroom : 0, between: labels ? CP_NCT_ROOM.between : 0, times });
     if (!shown) return drawn;
     const named = item => {
@@ -700,10 +718,16 @@ function drawCpBeneath(svg, drawn, timed) {
         node.textContent = text;
         svg.append(node);
     };
-    const writeNumeral = (onset, parts, row, cls) => {
+    // A modulation's new key is named before its first numeral (2.16.0), G:.
+    const writeNumeral = (onset, parts, row, cls, key = "") => {
         const column = xAt(onset);
         if (!column || !parts) return;
         const x = column.x + 0.8 * space, y = lineY(column.system, row) + space;
+        if (key) {
+            const label = svgElement("text", { class: `${cls} cp-key`, x: x - 0.35 * space, y, "text-anchor": "end" });
+            label.textContent = key;
+            svg.append(label);
+        }
         const node = svgElement("text", { class: cls, x, y });
         node.textContent = parts.numeral;
         svg.append(node);
@@ -735,27 +759,37 @@ function drawCpBeneath(svg, drawn, timed) {
         }
         return;
     }
-    // Each chord's start (2.11.0: not the soprano's notes, which may be shorter).
-    const onsets = MaestroCounterpoint.chordSpans(exercise.numerals.length).map(span => span.onset);
+    // Each phrase's cadence, in a row under the last (2.16.0).
+    const cadences = row => {
+        const marks = MaestroCounterpoint.cadenceMarks(exercise);
+        if (!marks.length) return;
+        nameRow(row, "Cadences");
+        marks.forEach(mark => write(mark.onset, mark.cadence, row, "cp-beneath cp-cadence"));
+    };
     if (exercise.form === "numerals") {
         nameRow(0, "Numerals");
-        exercise.numerals.forEach((text, k) => writeNumeral(onsets[k], MaestroCounterpoint.numeralParts(text), 0, "cp-beneath"));
+        // A modulation's from its pivot on in a second row (2.16.0).
+        MaestroCounterpoint.numeralLine(exercise).forEach(each => writeNumeral(each.onset, each.parts, each.row, "cp-beneath", each.key));
+        cadences(exercise.modulation ? 2 : 1);
         return;
     }
     let row = 0;
     if (exercise.form === "figured") {
-        MaestroCounterpoint.figuredBass(exercise).forEach((figures, k) => figures.forEach((figure, at) => {
-            const column = xAt(onsets[k]);
+        // 2.16.0: a suspension in the bass figured by itself, the chord's figures under its resolution.
+        MaestroCounterpoint.figuredBassMarks(exercise).forEach(({ onset, figures }) => figures.forEach((figure, at) => {
+            const column = xAt(onset);
             if (!column) return;
             const node = svgElement("text", { class: "cp-beneath cp-figure", x: column.x + 0.8 * space, y: drawn.systems[column.system].bottom + below + space * (1.2 + at * 1.6) + space });
             node.textContent = figure;
             svg.append(node);
         }));
         name(drawn.systems[0].bottom + below + space * 2.2, "Figures");
-        row = 2;
+        // Under the tallest stack: 1.6 spaces a figure past two (2.16.0).
+        row = 2 + ((cpFigureRows(exercise) - 2) * 1.6) / 1.9;
     }
     nameRow(row, "Analysis");
-    MaestroCounterpoint.analysisLine(exercise).forEach(each => writeNumeral(each.onset, each.parts, row, "cp-beneath cp-analysis"));
+    MaestroCounterpoint.analysisLine(exercise).forEach(each => writeNumeral(each.onset, each.parts, row + each.row, "cp-beneath cp-analysis", each.key));
+    cadences(row + (exercise.modulation ? 2 : 1));
 }
 
 // Each non-chord tone's label by its note, in its voice's band.
@@ -880,7 +914,7 @@ function cpStaffClick(event) {
     const entry = noteAt(voice);
     if (!entry) return;
     cp.at = { voice, index: entry.index };
-    const p = MaestroNotation.pitch(step, MaestroNotation.keyAlter(((step % 7) + 7) % 7, cp.exercise.score.key.fifths));
+    const p = cpEntryPitch(step);
     if (MaestroNotation.isPitch(p)) setCpNote(p);
     $("cpStaff").focus({ preventScroll: true });
 }
@@ -993,7 +1027,7 @@ function drawCpGhost() {
     if (!hit) return;
     const voice = cpTargetVoice(hit);
     const entry = hit.noteAt(voice);
-    const p = MaestroNotation.pitch(hit.step, MaestroNotation.keyAlter(((hit.step % 7) + 7) % 7, cp.exercise.score.key.fifths));
+    const p = entry ? cpEntryPitch(hit.step, voice, entry.index) : null;
     const column = entry && cp.drawn.columns.find(each => each.time === entry.onset);
     if (!column || !MaestroNotation.isPitch(p)) return;
     drawStaffGhost(svg, cp.drawn, { x: column.x, staffY: cp.drawn.systems[column.system].staffY[hit.staff], clef: cpVoices()[voice].clef, step: hit.step, d: entry.note.d });
@@ -1139,10 +1173,7 @@ function renderCounterpoint() {
     $("cpTitleText").textContent = exercise.title || "Untitled";
     $("cpFacts").textContent = cpFacts(exercise);
     $("cpFacts").title = $("cpFacts").textContent;
-    const saved = cpIsSaved();
-    $("cpSave").textContent = saved ? "Saved" : cp.id ? "Save changes" : "Save exercise";
-    $("cpSave").classList.toggle("is-saved", saved);
-    $("cpSave").disabled = saved || cp.saved === null;
+    renderCpSaveButton();
     renderCpVoices();
     renderCpTools();
     drawCpStaff();
@@ -1161,7 +1192,16 @@ function cpFacts(exercise) {
         return `Melody \u00B7 ${cpKeyName(key)}${instrument.id === "concert" ? "" : ` \u00B7 ${instrument.label}`} \u00B7 ${bars === 1 ? "1 bar" : `${bars} bars`}`;
     }
     if (exercise.kind === "species") return `${CP_SPECIES_WORDS[exercise.species]} \u00B7 ${cpKeyName(key)} \u00B7 the cantus ${exercise.cantusBelow ? "below" : "above"}`;
-    return `Four parts \u00B7 ${CP_FORM_WORDS[exercise.form]} \u00B7 ${cpKeyName(key)}`;
+    // A phrase by its cadence, a period by its kind (2.16.0).
+    const shape = exercise.phrases;
+    const phrases = !shape ? "" : ` \u00B7 ${shape.form === "phrase" ? CP_CADENCE_WORDS[shape.ends[0].cadence] : CP_PERIOD_WORDS[shape.form]}`;
+    // A modulation by its keys (2.16.0): C major to G major, and by a common
+    // tone, whose checker asks that it be held, or through an enharmonic
+    // pivot, spelled in the new key, when it is one.
+    const change = exercise.modulation;
+    const way = { common: " by a common tone", enharmonic: " through an enharmonic pivot" }[change?.how] ?? "";
+    const keys = change ? `${cpKeyName(key)} to ${cpKeyName(change.key)}${way}` : cpKeyName(key);
+    return `Four parts \u00B7 ${CP_FORM_WORDS[exercise.form]} \u00B7 ${keys}${phrases}`;
 }
 
 function renderCpVoices() {
@@ -1283,7 +1323,22 @@ function renderCpProblems() {
         }
         return item;
     }));
+    renderCpGoals();
     renderCpRules();
+}
+
+// An exercise's goals (2.16.0): each kind with how many of its tones the
+// voices written have, filled once there are enough.
+const cpGoalList = goals => goals.map(goal => MaestroCounterpoint.goalWords(goal)).join(", ").replace(/, ([^,]*)$/, " and $1");
+function renderCpGoals() {
+    const progress = MaestroCounterpoint.goalProgress(cp.exercise);
+    $("cpGoals").hidden = !progress.length;
+    $("cpGoals").replaceChildren(...(progress.length ? [element("span", "cp-goals-label", "Goals")] : []), ...progress.map(goal => {
+        const kind = MaestroCounterpoint.GOAL_KINDS.find(each => each.id === goal.kind);
+        const chip = element("span", `cp-goal${goal.met ? " is-met" : ""}`, `${goal.found}/${goal.count} ${goal.count === 1 ? kind.one : kind.many}`);
+        chip.title = `Asked for ${MaestroCounterpoint.goalWords(goal)} in the voices you write; ${goal.found || "none"} so far`;
+        return chip;
+    }));
 }
 
 // Rules opened at one rule (2.11.0), from a problem's chip: scrolled to it and marked a moment.
@@ -1409,30 +1464,13 @@ function chooseCpStyle(style) {
 // The rules open over the page, not inside the Checker, which is too short
 // for them: under the chip, ending at its right edge, kept on screen.
 function placeCpRules() {
-    placeCpOverPage($("cpRulesPanel"), $("cpRulesButton"), "end");
+    placeConsOverPage($("cpRulesPanel"), $("cpRulesButton"), "end");
 }
 
 // New Exercise likewise (2.11.0): under the title, from its left edge; it
 // was cut off by its module when the module was short (1600 wide, the neck shown).
 function placeCpNew() {
-    placeCpOverPage($("cpNewPanel"), $("cpTitleButton"), "start");
-}
-
-function placeCpOverPage(panel, anchor, align) {
-    if (panel.hidden) return;
-    // Measured at its own width (2.14.4). The leftward class every Conservatory
-    // popover gets when it runs past its module set Rules' right edge to the
-    // window's, and Rules' width follows its left: each placement measured the
-    // width the last one left it, so it moved and changed width every time.
-    panel.classList.remove("is-end");
-    panel.style.left = "0px";
-    const chip = anchor.getBoundingClientRect();
-    const from = align === "end" ? chip.right - panel.offsetWidth : chip.left;
-    const left = Math.max(16, Math.min(from, innerWidth - panel.offsetWidth - 16));
-    const below = chip.bottom + 10;
-    const top = below + panel.offsetHeight <= innerHeight - 16 ? below : Math.max(16, innerHeight - 16 - panel.offsetHeight);
-    panel.style.left = `${Math.round(left)}px`;
-    panel.style.top = `${Math.round(top)}px`;
+    placeConsOverPage($("cpNewPanel"), $("cpTitleButton"), "start");
 }
 
 function setCpRulesOff(list) {
@@ -1442,23 +1480,43 @@ function setCpRulesOff(list) {
     drawCpStaff();
 }
 
+// Save, which waits for the saved list (it counts toward the limit); nothing
+// before Counterpoint is first drawn, which loads the exercise.
+function renderCpSaveButton() {
+    if (!cp.exercise) return;
+    const saved = cpIsSaved();
+    $("cpSave").textContent = saved ? "Saved" : cp.id ? "Save changes" : "Save exercise";
+    $("cpSave").classList.toggle("is-saved", saved);
+    $("cpSave").disabled = saved || cp.saved === null;
+}
+
+// The title's menu: its commands, and the saved exercises to open, the
+// newest first with their dates; past five, a filter over them (2.16.0).
+const CP_FILTER_FROM = 6;
 function renderCpMenu() {
     const items = cp.saved;
     $("cpSaveCopy").disabled = items === null;
     $("cpCopyLink").disabled = !cp.id;
+    $("cpExercisesFilter").hidden = !items || items.length < CP_FILTER_FROM;
     if (items === null) {
         $("cpExercises").replaceChildren(placeholderItem("list", 3));
         $("cpExercisesNote").textContent = "";
+        placeConsOverPage($("cpMenu"), $("cpTitleButton"), "start");
         return;
     }
-    $("cpExercises").replaceChildren(...items.map(item => {
+    const query = $("cpExercisesFilter").hidden ? "" : $("cpExercisesFilter").value;
+    const rows = MaestroSavedLists.filtered(items.map(item => {
+        const current = item.id === cp.id;
+        const facts = [cpFacts(item.exercise), MaestroSavedLists.dateLabel(item.modified), current && !cpIsSaved() ? "changed" : ""].filter(Boolean).join(" \u00B7 ");
+        return { item, current, facts };
+    }), row => `${row.item.exercise.title} ${row.facts}`, query);
+    $("cpExercises").replaceChildren(...rows.map(({ item, current, facts }) => {
         const row = element("li", "prog-song");
         const open = element("button", "prog-song-open");
         open.type = "button";
         open.dataset.exerciseOpen = item.id;
-        const current = item.id === cp.id;
         if (current) open.setAttribute("aria-current", "true");
-        open.append(element("strong", "", item.exercise.title || "Untitled"), element("span", "", `${cpFacts(item.exercise)}${current && !cpIsSaved() ? " \u00B7 changed" : ""}`));
+        open.append(element("strong", "", item.exercise.title || "Untitled"), element("span", "", facts));
         const remove = element("button", "prog-song-delete");
         remove.type = "button";
         remove.dataset.exerciseDelete = item.id;
@@ -1468,12 +1526,14 @@ function renderCpMenu() {
         row.append(open, remove);
         return row;
     }));
-    $("cpExercisesNote").textContent = items.length ? "" : "No exercises yet. Save exercise keeps one here, in Maestro's data folder.";
+    $("cpExercisesNote").textContent = !items.length ? "No exercises yet. Save exercise keeps one here, in Maestro's data folder."
+        : rows.length ? "" : `No exercise matches \u201C${query.trim()}\u201D.`;
+    placeConsOverPage($("cpMenu"), $("cpTitleButton"), "start");
 }
 
 // ---- A new exercise
 
-const cpNew = { kind: "species", species: 1, cantus: "fux-dorian", below: true, form: "figured", key: "0", mode: "dorian", final: "D", clef: "treble", length: MaestroCounterpoint.CANTUS_LENGTH.usual, instrument: "concert", bars: MaestroCounterpoint.MELODY_BARS.usual, embellished: false };
+const cpNew = { kind: "species", species: 1, cantus: "fux-dorian", below: true, form: "figured", key: "major:C", madeKey: "any", mode: "dorian", final: "D", clef: "treble", length: MaestroCounterpoint.CANTUS_LENGTH.usual, instrument: "concert", bars: MaestroCounterpoint.MELODY_BARS.usual, embellished: false, harmonic: "half", phrases: "phrase", cadence: "any", modulation: "none", modulationKinds: ["close"], chords: "key", families: ["secondary"], goals: "none", goalKinds: ["passing"] };
 const CP_MELODY_BARS = Object.freeze([2, 4, 8, 12, 16]);
 const CP_MODE_WORDS = { dorian: "Dorian", phrygian: "Phrygian", lydian: "Lydian", mixolydian: "Mixolydian", aeolian: "Aeolian", ionian: "Ionian", major: "Major", minor: "Minor" };
 
@@ -1516,13 +1576,73 @@ function cpChosenCantus() {
     return whole ? { ...whole, name: exercise.title || "your cantus" } : null;
 }
 
+// New Exercise's modulation as fourPartExercise takes it (2.16.0): "none",
+// or the kinds to draw from, those that fit the phrases chosen.
+function cpModulations() {
+    const fitting = kinds => kinds.filter(id => !MaestroCounterpoint.MODULATION_KINDS.find(kind => kind.id === id)?.period || cpNew.phrases !== "phrase");
+    const kinds = cpNew.modulation === "random" ? fitting(MaestroCounterpoint.MODULATIONS) : cpNew.modulation === "chosen" ? fitting(cpNew.modulationKinds) : [];
+    return kinds.length ? kinds : "none";
+}
+
 function renderCpNewPanel() {
     document.querySelectorAll("#cpNewKind [data-kind]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.kind === cpNew.kind)));
     document.querySelectorAll("#cpNewSpecies [data-species]").forEach(button => button.setAttribute("aria-pressed", String(Number(button.dataset.species) === cpNew.species)));
     document.querySelectorAll("#cpNewPlace [data-below]").forEach(button => button.setAttribute("aria-pressed", String((button.dataset.below === "true") === cpNew.below)));
     document.querySelectorAll("#cpNewForm [data-form]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.form === cpNew.form)));
     document.querySelectorAll("#cpNewTones [data-tones]").forEach(button => button.setAttribute("aria-pressed", String((button.dataset.tones === "given") === cpNew.embellished)));
+    document.querySelectorAll("#cpNewHarmonic [data-harmonic]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.harmonic === cpNew.harmonic)));
     $("cpNewTonesField").hidden = cpNew.form === "numerals";
+    // A cadence for one phrase; a period's are a weaker one, then a perfect authentic one (2.16.0).
+    // Chords beyond the key (2.16.0): none, the kinds chosen (those of the
+    // key's mode shown), or one or two kinds drawn for each exercise.
+    document.querySelectorAll("#cpNewChords [data-chords]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.chords === cpNew.chords)));
+    const keyMode = cpNew.key.startsWith("minor:") ? "minor" : "major";
+    $("cpNewFamilies").hidden = cpNew.chords !== "chosen";
+    $("cpNewFamilies").replaceChildren(...MaestroCounterpoint.CHORD_FAMILIES.filter(family => family.modes.includes(keyMode)).map(family => {
+        const button = Object.assign(element("button", "cp-family", family.label), { type: "button", title: family.title });
+        button.dataset.family = family.id;
+        button.setAttribute("aria-pressed", String(cpNew.families.includes(family.id)));
+        return button;
+    }));
+    // Goals (2.16.0): none, the kinds of non-chord tones chosen (three at
+    // most, in rows by group), or one or two drawn.
+    document.querySelectorAll("#cpNewGoals [data-goals]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.goals === cpNew.goals)));
+    $("cpNewGoalKinds").hidden = cpNew.goals !== "chosen";
+    const goalsFull = cpNew.goalKinds.length >= MaestroCounterpoint.GOALS_MAX;
+    $("cpNewGoalKinds").replaceChildren(...MaestroCounterpoint.GOAL_GROUPS.map(group => {
+        const row = element("div", "cp-goal-group");
+        row.setAttribute("role", "group");
+        row.setAttribute("aria-label", group.label);
+        const chips = element("div", "cp-goal-chips");
+        row.append(element("span", "cp-goal-group-label", group.label), chips);
+        chips.append(...MaestroCounterpoint.GOAL_KINDS.filter(kind => kind.group === group.id).map(kind => {
+            const pressed = cpNew.goalKinds.includes(kind.id), suits = MaestroCounterpoint.goalSuits(kind.id, cpNew.form);
+            const button = Object.assign(element("button", "cp-family", kind.label), { type: "button", disabled: !suits || (goalsFull && !pressed), title: !suits ? "Figured bass gives the bass" : goalsFull && !pressed ? "Three kinds at most" : `Some ${kind.many} in the voices you write` });
+            button.dataset.goal = kind.id;
+            button.setAttribute("aria-pressed", String(pressed));
+            return button;
+        }));
+        return row;
+    }));
+    $("cpNewPhrases").value = cpNew.phrases;
+    // A modulation (2.16.0): none, of the kinds chosen (at the second phrase
+    // only in a period), or of one drawn; it ends with an authentic cadence
+    // in the new key.
+    document.querySelectorAll("#cpNewModulation [data-modulation]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.modulation === cpNew.modulation)));
+    $("cpNewModulations").hidden = cpNew.modulation !== "chosen";
+    $("cpNewModulations").replaceChildren(...MaestroCounterpoint.MODULATION_KINDS.map(kind => {
+        const fits = !kind.period || cpNew.phrases !== "phrase";
+        const button = Object.assign(element("button", "cp-family", kind.label), { type: "button", disabled: !fits, title: fits ? kind.title : "In a period" });
+        button.dataset.modulationKind = kind.id;
+        button.setAttribute("aria-pressed", String(cpNew.modulationKinds.includes(kind.id)));
+        return button;
+    }));
+    const modulating = cpModulations() !== "none";
+    const authentic = ["any", "PAC", "IAC"];
+    if (modulating && !authentic.includes(cpNew.cadence)) cpNew.cadence = "any";
+    [...$("cpNewCadence").options].forEach(option => { option.disabled = modulating && !authentic.includes(option.value); });
+    $("cpNewCadence").value = cpNew.cadence;
+    $("cpNewCadenceField").hidden = cpNew.phrases !== "phrase";
     document.querySelectorAll("#cpNewClef [data-clef]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.clef === cpNew.clef)));
     $("cpNewSpeciesFields").hidden = cpNew.kind !== "species";
     $("cpNewFourFields").hidden = cpNew.kind !== "fourpart";
@@ -1538,6 +1658,14 @@ function renderCpNewPanel() {
     const choosable = [...$("cpNewCantus").options].some(option => option.value === cpNew.cantus && !option.disabled);
     if (!choosable) cpNew.cantus = "fux-dorian";
     $("cpNewCantus").value = cpNew.cantus;
+    // A cantus made to the rules: its key, of the mode it's made in (2.16.0).
+    const made = cpNew.cantus.startsWith("made-") ? (cpNew.cantus === "made-minor" ? "minor" : "major") : null;
+    $("cpNewMadeKeyField").hidden = !made;
+    if (made) {
+        if (!MaestroCounterpoint.FOURPART_KEYS[made].includes(cpNew.madeKey)) cpNew.madeKey = "any";
+        $("cpNewMadeKey").replaceChildren(cpKeyOption("any", "Any key"), ...MaestroCounterpoint.FOURPART_KEYS[made].map(tonic => cpKeyOption(tonic, cpKeyLabel(tonic, made))));
+        $("cpNewMadeKey").value = cpNew.madeKey;
+    }
     $("cpNewKey").value = cpNew.key;
     const finals = MaestroCounterpoint.cantusFinals(cpNew.mode);
     if (!finals.includes(cpNew.final)) cpNew.final = finals.includes("D") ? "D" : finals[0];
@@ -1559,29 +1687,59 @@ function startCpExercise() {
         if (chosen) {
             exercise = MaestroCounterpoint.speciesExercise({ species: cpNew.species, cantus: chosen.pitches, cantusBelow: cpNew.below, mode: chosen.mode, final: chosen.final, title: `${CP_SPECIES_WORDS[cpNew.species]}, ${chosen.name}`.slice(0, MaestroNotation.TITLE_MAX), style: cp.styles.species });
         } else if (cpNew.cantus.startsWith("made-")) {
-            // A cantus made to the rules (fixed in 2.6.0: this read a Fux cantus that wasn't there).
+            // A cantus made to the rules (fixed in 2.6.0: this read a Fux cantus
+            // that wasn't there), in the key chosen or any (2.16.0).
             const mode = cpNew.cantus === "made-minor" ? "minor" : "major";
-            const tonics = MaestroCounterpoint.FOURPART_KEYS[mode];
-            const tonic = tonics[Math.floor(Math.random() * tonics.length)];
+            const tonic = cpPickTonic(mode, cpNew.madeKey);
             const key = { fifths: MaestroNotation.keyFifths(tonic, mode), mode };
             const cantus = MaestroCounterpoint.makeCantus(key, 8 + Math.floor(Math.random() * 5));
             exercise = MaestroCounterpoint.speciesExercise({ species: cpNew.species, cantus, cantusBelow: cpNew.below, mode, final: tonic, title: `${CP_SPECIES_WORDS[cpNew.species]}, a cantus in ${tonic} ${mode}`, style: cp.styles.species });
         }
     } else if (cpNew.kind === "fourpart") {
-        const [tonic, mode] = cpNewKeys()[Number(cpNew.key)] ?? cpNewKeys()[0];
-        exercise = MaestroCounterpoint.fourPartExercise({ form: cpNew.form, tonic, mode, embellished: cpNew.embellished, title: `${CP_FORM_WORDS[cpNew.form]} in ${tonic} ${mode}`, style: cp.styles.fourpart });
+        const mode = cpNew.key.startsWith("minor:") ? "minor" : "major";
+        const tonic = cpPickTonic(mode, cpNew.key.slice(mode.length + 1));
+        const chords = cpNew.chords === "random" ? MaestroCounterpoint.drawFamilies(mode) : cpNew.chords === "chosen" ? cpNew.families : [];
+        const goals = cpNew.goals === "random" ? MaestroCounterpoint.drawGoalKinds() : cpNew.goals === "chosen" ? cpNew.goalKinds.filter(id => MaestroCounterpoint.goalSuits(id, cpNew.form)) : [];
+        exercise = MaestroCounterpoint.fourPartExercise({ form: cpNew.form, tonic, mode, embellished: cpNew.embellished, harmonic: cpNew.harmonic, phrases: cpNew.phrases, cadence: cpNew.cadence, modulation: cpModulations(), chords, goals, title: `${CP_FORM_WORDS[cpNew.form]} in ${tonic} ${mode}`, style: cp.styles.fourpart });
+        // A short phrase may have room for fewer kinds than asked.
+        const fitted = exercise?.goals ?? [];
+        if (exercise && fitted.length < goals.length) {
+            showToast(fitted.length ? `Only ${cpGoalList(fitted)} fit this exercise.` : "No goal fits this exercise; a period has more room.");
+        }
     }
-    if (!exercise) return;
+    // Rarely, nothing fits the choices (a modulation in a short period, say).
+    if (!exercise) {
+        if (cpNew.kind === "fourpart") showToast("No exercise fit these choices. Try again.");
+        return;
+    }
     toggleConsPopover("cpNew", false);
     const replaced = cp.exercise && cpVoices().some((voice, index) => index !== cp.exercise.given && voice.notes.some(note => note.p)) && !cpIsSaved();
     setCpExercise(exercise, { undo: replaced ? "A new exercise." : null });
     $("cpStaff").focus({ preventScroll: true });
 }
 
-function cpNewKeys() {
-    const major = MaestroCounterpoint.FOURPART_KEYS.major.map(tonic => [tonic, "major"]);
-    const minor = MaestroCounterpoint.FOURPART_KEYS.minor.map(tonic => [tonic, "minor"]);
-    return [...major, ...minor];
+// Keys to choose from (2.16.0: every one), each named with its signature:
+// D major (2♯). "any" draws one of the mode's as the exercise starts.
+function cpKeyLabel(tonic, mode) {
+    const fifths = MaestroNotation.keyFifths(tonic, mode) ?? 0;
+    return `${tonic} ${mode}${fifths ? ` (${Math.abs(fifths)}${String.fromCodePoint(fifths > 0 ? 0x266F : 0x266D)})` : ""}`;
+}
+
+function cpPickTonic(mode, chosen) {
+    const tonics = MaestroCounterpoint.FOURPART_KEYS[mode];
+    return tonics.includes(chosen) ? chosen : tonics[Math.floor(Math.random() * tonics.length)];
+}
+
+const cpKeyOption = (value, text) => Object.assign(element("option", "", text), { value });
+
+// Four parts: the major keys, then the minor, each led by any of them.
+function cpFourKeyOptions() {
+    return ["major", "minor"].map(mode => {
+        const group = element("optgroup");
+        group.label = CP_MODE_WORDS[mode];
+        group.append(cpKeyOption(`${mode}:any`, `Any ${mode} key`), ...MaestroCounterpoint.FOURPART_KEYS[mode].map(tonic => cpKeyOption(`${mode}:${tonic}`, cpKeyLabel(tonic, mode))));
+        return group;
+    });
 }
 
 // ---- Saving, through AHK (data\counterpoint, a file each)
@@ -1592,13 +1750,23 @@ function askForCpExercises() {
     send("GetExercises");
 }
 
+// The saved exercises, the newest first (2.16.0), then by title.
+const cpSavedOrder = (a, b) => MaestroSavedLists.newestFirst(a, b) || (a.exercise.title || "").localeCompare(b.exercise.title || "", undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id);
+
+// The list as AHK sent it, each with its file's date (2.16.0). Drawn when
+// Counterpoint shows; Save is updated either way, and the menu draws its list
+// as it opens (2.16.0: one that came while another page showed stayed loading,
+// and Save stayed off, until something else drew Counterpoint).
 function receiveExercises(items) {
+    // Sent as the page loads (2.16.0), so not asked for again.
+    cp.asked = true;
     cp.saved = (Array.isArray(items) ? items : []).flatMap(item => {
         if (!item || typeof item.id !== "string" || !CP_ID.test(item.id)) return [];
         const exercise = MaestroCounterpoint.readExercise(item.text);
-        return exercise ? [{ id: item.id, exercise, text: MaestroCounterpoint.exerciseText(exercise) }] : [];
-    }).slice(0, CP_MAX).sort((a, b) => (a.exercise.title || "").localeCompare(b.exercise.title || "", undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id));
+        return exercise ? [{ id: item.id, exercise, text: MaestroCounterpoint.exerciseText(exercise), modified: MaestroSavedLists.stampOf(item.modified) }] : [];
+    }).slice(0, CP_MAX).sort(cpSavedOrder);
     if (cpIsShown()) renderCounterpoint();
+    else renderCpSaveButton();
     globalThis.resolveMusicLink?.();
 }
 
@@ -1627,7 +1795,7 @@ function exerciseSaved(id) {
     cp.saving.delete(id);
     const exercise = MaestroCounterpoint.readExercise(text);
     if (!exercise || cp.saved === null) return;
-    cp.saved = [...cp.saved.filter(item => item.id !== id), { id, exercise, text }].sort((a, b) => (a.exercise.title || "").localeCompare(b.exercise.title || "", undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id));
+    cp.saved = [...cp.saved.filter(item => item.id !== id), { id, exercise, text, modified: MaestroSavedLists.stampNow() }].sort(cpSavedOrder);
     if (cp.id === id) cp.savedText = text;
     saveCounterpoint();
     if (cpIsShown()) renderCounterpoint();
@@ -1653,6 +1821,7 @@ function exercisesFailed() {
     cp.saving.clear();
     if (cp.saved === null) cp.saved = [];
     if (cpIsShown()) renderCounterpoint();
+    else renderCpSaveButton();
 }
 
 function openCpExercise(id) {
@@ -1696,6 +1865,7 @@ function printCpExercise() {
     if (!page) return;
     const head = element("header", "print-head");
     head.append(element("h1", "", cp.exercise.title || "Untitled"), element("p", "", cpFacts(cp.exercise)));
+    if (cp.exercise.goals) head.append(element("p", "", `Goals: ${cpGoalList(cp.exercise.goals)}.`));
     const holder = element("div", "print-exercise");
     const saved = cp.drawn;
     const staff = $("cpStaff");
@@ -1798,10 +1968,7 @@ consNeckModes.counterpoint = {
     mark: midi => cpNeckMarks().get(midi) ?? null,
     key: midi => cpNeckMarks().get(midi) ?? null,
     nameOf: midi => cpNeckMarks().get(midi)?.label ?? MaestroMusic.PLAIN_NAMES[((midi % 12) + 12) % 12],
-    click: midi => {
-        const key = cp.exercise.score.key;
-        setCpNote(MaestroNotation.pitchFromMidi(midi, key.fifths, key.mode));
-    },
+    click: midi => setCpNote(MaestroCounterpoint.entryPitch(cp.exercise, midi, cpOnsetAt(cp.at.voice, cp.at.index))),
     render: () => {
         askForCpExercises();
         renderCounterpoint();
@@ -1810,7 +1977,15 @@ consNeckModes.counterpoint = {
 
 // ---- Wiring
 
-wireConsPopover("cpMenu", $("cpTitleButton"), $("cpMenu"));
+// Opened, the list is drawn as it is now, unfiltered, and its filter takes the
+// keys when it shows (2.16.0).
+wireConsPopover("cpMenu", $("cpTitleButton"), $("cpMenu"), { overPage: "start", onOpen: () => {
+    $("cpExercisesFilter").value = "";
+    renderCpMenu();
+    return $("cpExercisesFilter").hidden ? null : $("cpExercisesFilter");
+} });
+$("cpExercisesFilter").addEventListener("input", renderCpMenu);
+filterListKeys($("cpExercisesFilter"), $("cpExercises"), ".prog-song-open");
 wireConsPopover("cpNew", $("cpMenuNew"), $("cpNewPanel"), { onOpen: () => {
     placeCpNew();
     return $("cpNewKind").querySelector('[aria-pressed="true"]');
@@ -1951,6 +2126,12 @@ $("cpNewTones").addEventListener("click", event => {
     cpNew.embellished = button.dataset.tones === "given";
     renderCpNewPanel();
 });
+$("cpNewHarmonic").addEventListener("click", event => {
+    const button = event.target.closest("[data-harmonic]");
+    if (!button) return;
+    cpNew.harmonic = button.dataset.harmonic;
+    renderCpNewPanel();
+});
 $("cpNctLabels").addEventListener("change", event => {
     cp.nctLabels = event.target.checked;
     saveCounterpoint();
@@ -2050,8 +2231,64 @@ $("cpNewForm").addEventListener("click", event => {
     cpNew.form = button.dataset.form;
     renderCpNewPanel();
 });
-$("cpNewCantus").addEventListener("change", () => { cpNew.cantus = $("cpNewCantus").value; });
-$("cpNewKey").addEventListener("change", () => { cpNew.key = $("cpNewKey").value; });
+$("cpNewCantus").addEventListener("change", () => {
+    cpNew.cantus = $("cpNewCantus").value;
+    renderCpNewPanel();
+});
+$("cpNewMadeKey").addEventListener("change", () => { cpNew.madeKey = $("cpNewMadeKey").value; });
+$("cpNewKey").addEventListener("change", () => {
+    cpNew.key = $("cpNewKey").value;
+    // The kinds of chords shown are the key's mode's (2.16.0).
+    renderCpNewPanel();
+});
+$("cpNewPhrases").addEventListener("change", () => {
+    cpNew.phrases = $("cpNewPhrases").value;
+    renderCpNewPanel();
+});
+$("cpNewCadence").addEventListener("change", () => { cpNew.cadence = $("cpNewCadence").value; });
+$("cpNewModulation").addEventListener("click", event => {
+    const button = event.target.closest("[data-modulation]");
+    if (!button) return;
+    cpNew.modulation = button.dataset.modulation;
+    renderCpNewPanel();
+});
+$("cpNewModulations").addEventListener("click", event => {
+    const button = event.target.closest("[data-modulation-kind]");
+    if (!button || button.disabled) return;
+    const id = button.dataset.modulationKind;
+    cpNew.modulationKinds = cpNew.modulationKinds.includes(id) ? cpNew.modulationKinds.filter(each => each !== id) : [...cpNew.modulationKinds, id];
+    renderCpNewPanel();
+    $("cpNewModulations").querySelector(`[data-modulation-kind="${id}"]`)?.focus();
+});
+$("cpNewChords").addEventListener("click", event => {
+    const button = event.target.closest("[data-chords]");
+    if (!button) return;
+    cpNew.chords = button.dataset.chords;
+    renderCpNewPanel();
+});
+$("cpNewFamilies").addEventListener("click", event => {
+    const button = event.target.closest("[data-family]");
+    if (!button) return;
+    const id = button.dataset.family;
+    cpNew.families = cpNew.families.includes(id) ? cpNew.families.filter(each => each !== id) : [...cpNew.families, id];
+    renderCpNewPanel();
+    $("cpNewFamilies").querySelector(`[data-family="${id}"]`)?.focus();
+});
+$("cpNewGoals").addEventListener("click", event => {
+    const button = event.target.closest("[data-goals]");
+    if (!button) return;
+    cpNew.goals = button.dataset.goals;
+    renderCpNewPanel();
+});
+$("cpNewGoalKinds").addEventListener("click", event => {
+    const button = event.target.closest("[data-goal]");
+    if (!button) return;
+    const id = button.dataset.goal;
+    if (!cpNew.goalKinds.includes(id) && cpNew.goalKinds.length >= MaestroCounterpoint.GOALS_MAX) return;
+    cpNew.goalKinds = cpNew.goalKinds.includes(id) ? cpNew.goalKinds.filter(each => each !== id) : [...cpNew.goalKinds, id];
+    renderCpNewPanel();
+    $("cpNewGoalKinds").querySelector(`[data-goal="${id}"]`)?.focus();
+});
 $("cpNewStart").addEventListener("click", startCpExercise);
 
 $("cpNewMode").addEventListener("change", () => {
@@ -2107,11 +2344,7 @@ $("cpView").addEventListener("click", event => {
 });
 const { shortest, longest } = MaestroCounterpoint.CANTUS_LENGTH;
 $("cpNewLength").replaceChildren(...Array.from({ length: longest - shortest + 1 }, (_, at) => Object.assign(element("option", "", String(shortest + at)), { value: String(shortest + at) })));
-$("cpNewKey").replaceChildren(...cpNewKeys().map(([tonic, mode], index) => {
-    const option = element("option", "", `${tonic} ${mode}`);
-    option.value = String(index);
-    return option;
-}));
+$("cpNewKey").replaceChildren(...cpFourKeyOptions());
 // The staff's own size: wider or narrower, the lines are laid out again;
 // taller or shorter (the window, or the neck hidden), the lines shown are
 // fitted again. Nothing is done while the tab isn't shown.

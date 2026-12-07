@@ -1637,6 +1637,39 @@
                             checks.push(["and Undo saves it again under its id", chartMessage("SaveChart", undoFrom)?.split("\n")[1] === songId ? [] : ["not sent"]]);
                             handleWebMessage({ data: { type: "error", scope: "charts", message: "Maestro keeps up to 100 songs." } });
                             checks.push(["a save AHK refuses is forgotten", prog.saving.size === 0 ? [] : [prog.saving.size]]);
+                            // 2.16.0: a list that comes while another page shows still turns Save on, and the
+                            // menu draws it as it opens: the newest first, with dates; past five, a filter.
+                            toggleProgPopover("songs", false);
+                            const keptSongs = prog.songs;
+                            prog.songs = null;
+                            renderProgressions();
+                            const songsWaiting = $("progSave").disabled;
+                            navigate("home");
+                            const chartOf = (title, root, scale) => `Maestro chart 1\n${title}\t${root}\t${scale}\t4/4\nA\t1\t${root}\t${root}`;
+                            const flat = String.fromCodePoint(0x266D);
+                            receiveCharts([
+                                { id: "songolder01", text: chartOf("Autumn Study", "G", "major"), modified: "20250105120000" },
+                                { id: "songnewest1", text: chartOf(`Blues in B${flat}`, `B${flat}`, "mixolydian"), modified: MaestroSavedLists.stampNow() },
+                                { id: "songnodate1", text: chartOf("Morning Song", "C", "major"), modified: "garbage" },
+                                { id: "songmiddle1", text: chartOf("Waltz for Dawn", "D", "major"), modified: "20261101090000" },
+                                { id: "songmiddle2", text: chartOf("Night Train", "E", "minor"), modified: "20261102090000" },
+                                { id: "songmiddle3", text: chartOf("River Hymn", "F", "major"), modified: "20261103090000" }
+                            ]);
+                            const songsSaveOn = !$("progSave").disabled;
+                            navigate("conservatory");
+                            progPopovers.songs.onOpen();
+                            const songRows = () => [...$("progSongs").querySelectorAll("[data-song-open]")];
+                            const songOrder = songRows().map(row => row.dataset.songOpen).join();
+                            checks.push(["2.16.0: songs that came while another page showed turn Save on, and the menu draws them as it opens, the newest first, with dates, those without last", songsWaiting && songsSaveOn && songOrder === "songnewest1,songmiddle3,songmiddle2,songmiddle1,songolder01,songnodate1" && songRows()[0].textContent.includes("Today") && songRows()[4].textContent.includes("Jan 5, 2025") && !$("progSongsFilter").hidden ? [] : [songsWaiting, songsSaveOn, songOrder, songRows()[0]?.textContent]]);
+                            $("progSongsFilter").value = "bb blues";
+                            $("progSongsFilter").dispatchEvent(new Event("input"));
+                            const bluesOnly = songRows().map(row => row.dataset.songOpen).join();
+                            $("progSongsFilter").value = "zzz";
+                            $("progSongsFilter").dispatchEvent(new Event("input"));
+                            checks.push(["the filter finds a flat typed as b, and says when nothing matches", bluesOnly === "songnewest1" && !songRows().length && $("progSongsNote").textContent === "No song matches \u201Czzz\u201D." ? [] : [bluesOnly, $("progSongsNote").textContent]]);
+                            $("progSongsFilter").value = "";
+                            prog.songs = keptSongs;
+                            renderProgressions();
                             // 2.4.1: Save as a new song keeps the sheet under a new id; the one it came from stays.
                             const copyFrom = messages.length;
                             const copiedFrom = prog.settings.song;
@@ -2080,6 +2113,189 @@
                             $("cpNewStart").click();
                             checks.push(["Start makes a soprano exercise, its line read as written", cp.exercise.kind === "fourpart" && cp.exercise.form === "soprano" && MaestroCounterpoint.readExercise(cpText()) !== null ? [] : [cp.exercise.form]]);
                             $("cpNewTones").querySelector('[data-tones="none"]').click();
+                            // 2.16.0: every key, the major then the minor, each led by any of them and named with its signature.
+                            const keyGroups = [...$("cpNewKey").querySelectorAll("optgroup")];
+                            checks.push(["the key is any of 30, by mode, each named with its signature", keyGroups.map(group => `${group.label}:${group.children.length}`).join() === "Major:16,Minor:16" && $("cpNewKey").querySelector('option[value="major:D"]')?.textContent === `D major (2${String.fromCodePoint(0x266F)})` && keyGroups[1].children[0].value === "minor:any" ? [] : [keyGroups.map(group => group.textContent).join(" | ")]]);
+                            toggleConsPopover("cpMenu", true);
+                            $("cpMenuNew").click();
+                            $("cpNewForm").querySelector('[data-form="numerals"]').click();
+                            $("cpNewKey").value = `major:C${String.fromCodePoint(0x266F)}`;
+                            $("cpNewKey").dispatchEvent(new Event("change"));
+                            $("cpNewStart").click();
+                            checks.push(["Start makes it in the key chosen: C-sharp major, seven sharps", cp.exercise.kind === "fourpart" && cp.exercise.score.key.fifths === 7 && cp.exercise.score.key.mode === "major" && cp.exercise.title.endsWith(`C${String.fromCodePoint(0x266F)} major`) ? [] : [JSON.stringify(cp.exercise.score.key), cp.exercise.title]]);
+                            toggleConsPopover("cpMenu", true);
+                            $("cpMenuNew").click();
+                            $("cpNewKey").value = "minor:any";
+                            $("cpNewKey").dispatchEvent(new Event("change"));
+                            $("cpNewStart").click();
+                            checks.push(["any minor key draws one of the fifteen", cp.exercise.score.key.mode === "minor" && MaestroCounterpoint.FOURPART_KEYS.minor.some(tonic => cp.exercise.title.endsWith(`${tonic} minor`)) ? [] : [cp.exercise.title]]);
+                            cpNew.key = "major:C";
+                            // 2.16.0: the harmonic rhythm. Drawn at random, so what's checked is what every draw has.
+                            toggleConsPopover("cpMenu", true);
+                            $("cpMenuNew").click();
+                            const harmonicFirst = $("cpNewHarmonic").querySelector('[aria-pressed="true"]')?.dataset.harmonic;
+                            $("cpNewHarmonic").querySelector('[data-harmonic="quarter"]').click();
+                            $("cpNewStart").click();
+                            const quarterLengths = cp.exercise.harmonicRhythm;
+                            const quarterFits = MaestroCounterpoint.rhythmFits(quarterLengths, cp.exercise.numerals.length) && quarterLengths.at(-1) === "w";
+                            checks.push(["2.16.0: harmonic rhythm, half notes first; Quarter notes chosen, the chords' lengths fit their bars and are kept", harmonicFirst === "half" && cpNew.harmonic === "quarter" && quarterFits && MaestroCounterpoint.readExercise(cpText())?.harmonicRhythm.join(" ") === quarterLengths.join(" ") ? [] : [harmonicFirst, cpNew.harmonic, quarterLengths.join(" ")]]);
+                            const quarterX = MaestroCounterpoint.chordSpans(quarterLengths).map(span => cp.drawn.columns.find(column => column.time === span.onset)?.x + 0.8 * cp.drawn.space);
+                            const quarterNumeralX = [...$("cpStaff").querySelectorAll(".cp-beneath:not(.cp-row-label):not(.cp-figure-small)")].map(node => Number(node.getAttribute("x")));
+                            checks.push(["and each numeral under its chord's start", cp.exercise.form === "numerals" && quarterX.every(x => quarterNumeralX.some(each => Math.abs(each - x) < 0.01)) ? [] : [cp.exercise.form, quarterX.join(), quarterNumeralX.join()]]);
+                            cpNew.harmonic = "half";
+                            // 2.16.0: phrases and periods. A cadence is chosen for one phrase; a period has its own two.
+                            toggleConsPopover("cpMenu", true);
+                            $("cpMenuNew").click();
+                            const phrasesFirst = $("cpNewPhrases").value, cadenceFirst = $("cpNewCadence").value, cadenceOffered = !$("cpNewCadenceField").hidden;
+                            $("cpNewCadence").value = "HC";
+                            $("cpNewCadence").dispatchEvent(new Event("change"));
+                            $("cpNewStart").click();
+                            const halfShape = cp.exercise.phrases;
+                            const halfLabels = [...$("cpStaff").querySelectorAll(".cp-cadence")].map(node => node.textContent).join();
+                            checks.push(["2.16.0: one phrase, any cadence, first; Half makes a phrase ending on V, labeled HC under it, kept and named in its facts", phrasesFirst === "phrase" && cadenceFirst === "any" && cadenceOffered && halfShape?.ends.length === 1 && halfShape.ends[0].cadence === "HC" && cp.exercise.numerals.at(-1) === "V" && halfLabels === "HC" && MaestroCounterpoint.readExercise(cpText())?.phrases?.ends[0].cadence === "HC" && cpFacts(cp.exercise).endsWith("Half cadence") ? [] : [phrasesFirst, cadenceFirst, cadenceOffered, JSON.stringify(halfShape), halfLabels, cpFacts(cp.exercise)]]);
+                            toggleConsPopover("cpMenu", true);
+                            $("cpMenuNew").click();
+                            $("cpNewPhrases").value = "parallel";
+                            $("cpNewPhrases").dispatchEvent(new Event("change"));
+                            const cadenceHidden = $("cpNewCadenceField").hidden;
+                            $("cpNewStart").click();
+                            const periodLabels = [...$("cpStaff").querySelectorAll(".cp-cadence")].map(node => node.textContent);
+                            checks.push(["a parallel period: no cadence to choose, two phrases labeled, the second a perfect authentic cadence", cadenceHidden && cp.exercise.phrases?.form === "parallel" && periodLabels.length === 2 && ["HC", "IAC"].includes(periodLabels[0]) && periodLabels[1] === "PAC" && cpFacts(cp.exercise).endsWith("Parallel period") ? [] : [cadenceHidden, JSON.stringify(cp.exercise.phrases), periodLabels.join()]]);
+                            cpNew.phrases = "phrase";
+                            cpNew.cadence = "any";
+                            // 2.16.0: chords beyond the key. In the key first; Choose shows the kinds of the key's mode,
+                            // secondary dominants pressed; with Mixture too, any cadence makes a phrase with both, kept.
+                            toggleConsPopover("cpMenu", true);
+                            $("cpMenuNew").click();
+                            const chordsFirst = $("cpNewChords").querySelector('[aria-pressed="true"]')?.dataset.chords;
+                            const familiesHidden = $("cpNewFamilies").hidden;
+                            cpNew.key = "major:C";
+                            renderCpNewPanel();
+                            $("cpNewChords").querySelector('[data-chords="chosen"]').click();
+                            const majorKinds = [...$("cpNewFamilies").querySelectorAll("[data-family]")].map(button => button.dataset.family + (button.getAttribute("aria-pressed") === "true" ? "*" : "")).join();
+                            $("cpNewFamilies").querySelector('[data-family="mixture"]').click();
+                            const mixtureFocused = document.activeElement?.dataset?.family === "mixture";
+                            $("cpNewStart").click();
+                            const kindsMade = cp.exercise.numerals.map(text => MaestroCounterpoint.familyOf(text, "major"));
+                            checks.push(["2.16.0: chords in the key first, no kinds shown; Choose shows major's kinds, secondary dominants pressed; with Mixture, a phrase with both, kept",
+                                chordsFirst === "key" && familiesHidden && majorKinds === "secondary*,leading,mixture,neapolitan,augmented,mediant,commonTone,altered" && mixtureFocused && cp.exercise.phrases?.form === "phrase" && kindsMade.includes("secondary") && kindsMade.includes("mixture") && MaestroCounterpoint.readExercise(cpText())?.numerals.join(" ") === cp.exercise.numerals.join(" ")
+                                    ? [] : [chordsFirst, familiesHidden, majorKinds, mixtureFocused, cp.exercise.numerals.join(" ")]]);
+                            // A minor key shows the Picardy third, not mixture; Random draws a phrase with something beyond the key.
+                            toggleConsPopover("cpMenu", true);
+                            $("cpMenuNew").click();
+                            $("cpNewKey").value = "minor:A";
+                            $("cpNewKey").dispatchEvent(new Event("change"));
+                            const minorKinds = [...$("cpNewFamilies").querySelectorAll("[data-family]")].map(button => button.dataset.family).join();
+                            $("cpNewChords").querySelector('[data-chords="random"]').click();
+                            const randomHidden = $("cpNewFamilies").hidden;
+                            $("cpNewStart").click();
+                            const drawnKinds = cp.exercise.numerals.map(text => MaestroCounterpoint.familyOf(text, "minor")).filter(Boolean);
+                            checks.push(["and a minor key's kinds; Random hides them and draws a phrase with chords beyond the key", minorKinds === "secondary,leading,picardy,neapolitan,augmented" && randomHidden && cp.exercise.phrases?.form === "phrase" && drawnKinds.length >= 1 ? [] : [minorKinds, randomHidden, cp.exercise.numerals.join(" ")]]);
+                            Object.assign(cpNew, { chords: "key", families: ["secondary"], key: "major:C" });
+                            // 2.16.0: a figured bass with a three-figure stack (Fr+6's ♯6 4 3) gets a third row of room for it.
+                            const twoRows = MaestroCounterpoint.fourPartExercise({ form: "figured", tonic: "C", mode: "major", progression: ["I", "IV", "V", "I"], random: () => 0.5 });
+                            const threeRows = MaestroCounterpoint.fourPartExercise({ form: "figured", tonic: "C", mode: "major", progression: ["I", "IV6", "Fr6", "V", "I"], random: () => 0.5 });
+                            checks.push(["and a figured bass with ♯6 4 3 has room for a third row of figures", twoRows && threeRows && cpFigureRows(twoRows) === 2 && cpFigureRows(threeRows) === 3 && cpRoom(threeRows) - cpRoom(twoRows) === 16 ? [] : [twoRows && cpRoom(twoRows), threeRows && cpRoom(threeRows)]]);
+                            // 2.16.0: goals. None first; Choose shows the kinds, passing tones pressed; with suspensions
+                            // too, a period asking for them, their progress over the checker, kept in the file.
+                            toggleConsPopover("cpMenu", true);
+                            $("cpMenuNew").click();
+                            const goalsFirst = $("cpNewGoals").querySelector('[aria-pressed="true"]')?.dataset.goals;
+                            const goalKindsHidden = $("cpNewGoalKinds").hidden;
+                            $("cpNewGoals").querySelector('[data-goals="chosen"]').click();
+                            const goalKinds = [...$("cpNewGoalKinds").querySelectorAll("[data-goal]")].map(button => button.dataset.goal + (button.getAttribute("aria-pressed") === "true" ? "*" : "")).join();
+                            $("cpNewGoalKinds").querySelector('[data-goal="suspension"]').click();
+                            const suspensionFocused = document.activeElement?.dataset?.goal === "suspension";
+                            // The kinds in three rows; a third pressed turns the rest off (another can't be added);
+                            // a figured bass's bass suspension is off.
+                            const goalRows = [...$("cpNewGoalKinds").querySelectorAll(".cp-goal-group-label")].map(label => label.textContent).join();
+                            $("cpNewGoalKinds").querySelector('[data-goal="escape"]').click();
+                            const offAtThree = [...$("cpNewGoalKinds").querySelectorAll("[data-goal]")].filter(button => button.disabled).length;
+                            $("cpNewGoalKinds").querySelector('[data-goal="neighbor"]').click();
+                            const keptThree = cpNew.goalKinds.join();
+                            $("cpNewGoalKinds").querySelector('[data-goal="escape"]').click();
+                            const bassOff = $("cpNewGoalKinds").querySelector('[data-goal="sus23"]').disabled === (cpNew.form === "figured");
+                            checks.push(["2.16.0: goals' kinds in three rows; three at most; the bass suspension off for a figured bass",
+                                goalRows === "Single,Held,Two voices" && offAtThree === 15 && keptThree === "passing,suspension,escape" && bassOff ? [] : [goalRows, offAtThree, keptThree, bassOff]]);
+                            $("cpNewPhrases").value = "parallel";
+                            $("cpNewPhrases").dispatchEvent(new Event("change"));
+                            $("cpNewStart").click();
+                            const askedKinds = (cp.exercise.goals ?? []).map(goal => goal.kind).join();
+                            const goalChips = [...$("cpGoals").querySelectorAll(".cp-goal")].map(chip => chip.textContent);
+                            checks.push(["2.16.0: goals none first, no kinds shown; Choose shows the kinds, passing tones pressed; with suspensions, a period asking for them (a kind may not fit), their progress shown and kept",
+                                goalsFirst === "none" && goalKindsHidden && goalKinds === "passing*,accented,neighbor,appoggiatura,escape,neighborgroup,anticipation,suspension,sus43,sus76,sus98,sus23,retardation,pedal,basspedal,twopassing,twosuspension,twoappoggiatura" && suspensionFocused && ["passing", "passing,suspension", "suspension"].includes(askedKinds) && !$("cpGoals").hidden && goalChips.length === cp.exercise.goals.length && goalChips.every(text => text.startsWith("0/")) && JSON.stringify(MaestroCounterpoint.readExercise(cpText())?.goals) === JSON.stringify(cp.exercise.goals)
+                                    ? [] : [goalsFirst, goalKindsHidden, goalKinds, suspensionFocused, askedKinds, goalChips.join("|")]]);
+                            Object.assign(cpNew, { goals: "none", goalKinds: ["passing"], phrases: "phrase" });
+                            // 2.16.0: a modulation. None first, its kinds hidden; Choose shows them, Closely related
+                            // pressed and Phrase off for one phrase, and turns the half, deceptive and plagal cadences
+                            // off (one chosen goes back to Any). Common tone alone makes an exercise that modulates
+                            // that way: named by its keys, the new key named under the staff before its numerals,
+                            // kept in the file.
+                            const formBefore = cpNew.form;
+                            toggleConsPopover("cpMenu", true);
+                            $("cpMenuNew").click();
+                            $("cpNewForm").querySelector('[data-form="numerals"]').click();
+                            const modulationFirst = $("cpNewModulation").querySelector('[aria-pressed="true"]')?.dataset.modulation;
+                            const kindsHidden = $("cpNewModulations").hidden;
+                            $("cpNewCadence").value = "HC";
+                            $("cpNewCadence").dispatchEvent(new Event("change"));
+                            $("cpNewModulation").querySelector('[data-modulation="chosen"]').click();
+                            const modulationKinds = [...$("cpNewModulations").querySelectorAll("[data-modulation-kind]")].map(button => `${button.dataset.modulationKind}${button.getAttribute("aria-pressed") === "true" ? "*" : ""}${button.disabled ? "-" : ""}`).join();
+                            const cadencesOff = [...$("cpNewCadence").options].filter(option => option.disabled).map(option => option.value).join();
+                            const cadenceBack = cpNew.cadence;
+                            $("cpNewModulations").querySelector('[data-modulation-kind="close"]').click();
+                            $("cpNewModulations").querySelector('[data-modulation-kind="common"]').click();
+                            $("cpNewStart").click();
+                            const modulated = cp.exercise.modulation;
+                            const keyLabels = [...$("cpStaff").querySelectorAll(".cp-key")].map(node => node.textContent);
+                            checks.push(["2.16.0: modulation none first, its kinds hidden; Choose shows them (Phrase off for one phrase) and turns HC, DC and PC off; Common tone makes an exercise that modulates so, named by its keys, the new key under the staff, kept",
+                                modulationFirst === "none" && kindsHidden && !$("cpNewModulations").hidden && modulationKinds === "close*,altered,phrase-,common,enharmonic" && cadencesOff === "HC,DC,PC" && cadenceBack === "any" && modulated?.how === "common" && $("cpFacts").textContent.includes(" to ") && $("cpFacts").textContent.includes("by a common tone") && keyLabels.join() === MaestroCounterpoint.keyLabel(modulated.key) && JSON.stringify(MaestroCounterpoint.readExercise(cpText())?.modulation) === JSON.stringify(modulated)
+                                    ? [] : [modulationFirst, kindsHidden, modulationKinds, cadencesOff, cadenceBack, JSON.stringify(modulated), $("cpFacts").textContent, keyLabels.join()]]);
+                            Object.assign(cpNew, { modulation: "none", modulationKinds: ["close"], cadence: "any", form: formBefore });
+                            // 2.16.0: the Open list. One that comes while another page shows still turns Save on,
+                            // and the menu draws it as it opens: the newest first, with dates; past five, a filter;
+                            // Down from the filter to the rows, Enter there opens the first.
+                            const keptExercises = cp.saved;
+                            cp.saved = null;
+                            renderCounterpoint();
+                            const exercisesWaiting = $("cpSave").disabled;
+                            navigate("home");
+                            const flatSign = String.fromCodePoint(0x266D);
+                            const exerciseOf = (title, tonic, mode, form) => MaestroCounterpoint.exerciseText(MaestroCounterpoint.fourPartExercise({ form, tonic, mode, title, progression: mode === "major" ? ["I", "IV", "V", "I"] : ["i", "iv", "V", "i"] }));
+                            receiveExercises([
+                                { id: "openolder001", text: exerciseOf("From numerals in C major", "C", "major", "numerals"), modified: "20250105120000" },
+                                { id: "opennewest01", text: exerciseOf("Figured bass in F minor", "F", "minor", "figured"), modified: MaestroSavedLists.stampNow() },
+                                { id: "opennodate01", text: exerciseOf("Harmonizing a soprano in G major", "G", "major", "soprano"), modified: "garbage" },
+                                { id: "openmiddle01", text: exerciseOf("From numerals in D major", "D", "major", "numerals"), modified: "20261101090000" },
+                                { id: "openmiddle02", text: exerciseOf("Figured bass in A minor", "A", "minor", "figured"), modified: "20261102090000" },
+                                { id: "openmiddle03", text: exerciseOf(`From numerals in B${flatSign} major`, `B${flatSign}`, "major", "numerals"), modified: "20261103090000" }
+                            ]);
+                            const exercisesSaveOn = !$("cpSave").disabled;
+                            navigate("conservatory");
+                            toggleConsPopover("cpMenu", true);
+                            consPopovers.cpMenu.onOpen();
+                            const exerciseRows = () => [...$("cpExercises").querySelectorAll("[data-exercise-open]")];
+                            const exerciseOrder = exerciseRows().map(row => row.dataset.exerciseOpen).join();
+                            checks.push(["2.16.0: exercises that came while another page showed turn Save on, and the menu draws them as it opens, the newest first, with dates, those without last", exercisesWaiting && exercisesSaveOn && exerciseOrder === "opennewest01,openmiddle03,openmiddle02,openmiddle01,openolder001,opennodate01" && exerciseRows()[0].textContent.includes("Today") && exerciseRows()[4].textContent.includes("Jan 5, 2025") && !$("cpExercisesFilter").hidden ? [] : [exercisesWaiting, exercisesSaveOn, exerciseOrder, exerciseRows()[0]?.textContent]]);
+                            const filterExercises = text => {
+                                $("cpExercisesFilter").value = text;
+                                $("cpExercisesFilter").dispatchEvent(new Event("input"));
+                                return exerciseRows().map(row => row.dataset.exerciseOpen).join();
+                            };
+                            const fMinorOnly = filterExercises("f minor"), flatOnly = filterExercises("bb"), figuredOnes = filterExercises("figured");
+                            const noneFound = filterExercises("zzz");
+                            checks.push(["the filter narrows by title, kind and key (a flat typed as b), and says when nothing matches", fMinorOnly === "opennewest01" && flatOnly === "openmiddle03" && figuredOnes === "opennewest01,openmiddle02" && noneFound === "" && $("cpExercisesNote").textContent === "No exercise matches \u201Czzz\u201D." ? [] : [fMinorOnly, flatOnly, figuredOnes, $("cpExercisesNote").textContent]]);
+                            filterExercises("a minor");
+                            // Cancelable, as a key pressed is: the page's arrow keys between controls leave one alone that's handled.
+                            $("cpExercisesFilter").focus();
+                            $("cpExercisesFilter").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+                            const downToRow = document.activeElement === exerciseRows()[0];
+                            const focusedRow = document.activeElement?.dataset.exerciseOpen ?? document.activeElement?.id;
+                            $("cpExercisesFilter").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+                            checks.push(["Down goes from the filter to the first row, and Enter there opens it", downToRow && cp.id === "openmiddle02" && cp.exercise.title === "Figured bass in A minor" && $("cpMenu").hidden ? [] : [focusedRow, cp.id, cp.exercise.title]]);
+                            $("cpExercisesFilter").value = "";
+                            cp.saved = keptExercises;
+                            renderCounterpoint();
                             // An answer with non-chord tones, from a seeded model answer.
                             let nctSeed = 9;
                             const nctRandom = () => ((nctSeed = (nctSeed * 16807) % 2147483647) / 2147483647);
@@ -2093,7 +2309,7 @@
                             const nctTitles = nctLabels().map(label => label.querySelector("title").textContent);
                             const nctUndefined = nctTitles.filter(title => !/^[A-Z][^:]+: [A-Z].{30,}\.$/.test(title));
                             checks.push(["2.12.1: each label's tooltip names the tone and defines it", !nctUndefined.length && Object.keys(CP_NCT_DEFINITIONS).every(kind => MaestroCounterpoint.NCT_KINDS.includes(kind)) && MaestroCounterpoint.NCT_KINDS.every(kind => CP_NCT_DEFINITIONS[kind]) ? [] : nctUndefined.slice(0, 3)]);
-                            const spans = MaestroCounterpoint.chordSpans(cp.exercise.numerals.length);
+                            const spans = MaestroCounterpoint.chordSpans(cp.exercise.harmonicRhythm);
                             const numeralX = [...$("cpStaff").querySelectorAll(".cp-beneath:not(.cp-row-label):not(.cp-figure-small)")].map(node => Number(node.getAttribute("x")));
                             const chordX = spans.map(span => cp.drawn.columns.find(column => column.time === span.onset)?.x + 0.8 * cp.drawn.space);
                             checks.push(["the numerals under each chord's start, not under the soprano's notes", chordX.every(x => numeralX.some(each => Math.abs(each - x) < 0.01)) ? [] : [chordX.join(), numeralX.join()]]);
@@ -2216,7 +2432,12 @@
                             $("cpMenuNew").click();
                             $("cpNewCantus").value = "made-minor";
                             $("cpNewCantus").dispatchEvent(new Event("change"));
+                            // 2.16.0: its key, any or one of the fifteen.
+                            checks.push(["a cantus made to the rules offers its mode's keys, any first", !$("cpNewMadeKeyField").hidden && $("cpNewMadeKey").options.length === 16 && $("cpNewMadeKey").value === "any" ? [] : [$("cpNewMadeKey").options.length, $("cpNewMadeKey").value]]);
+                            $("cpNewMadeKey").value = `A${String.fromCodePoint(0x266F)}`;
+                            $("cpNewMadeKey").dispatchEvent(new Event("change"));
                             $("cpNewStart").click();
+                            checks.push(["and is made in the key chosen: A-sharp minor, seven sharps", cp.exercise.score.key.fifths === 7 && cp.exercise.score.key.mode === "minor" ? [] : [JSON.stringify(cp.exercise.score.key)]]);
                             checks.push(["2.6.0: a new cantus in a minor key, made to the rules", cp.exercise.kind === "species" && cp.exercise.score.key.mode === "minor" && / minor$/.test(cp.exercise.title) && !cpNotes(1).includes("-") ? [] : [cp.exercise.title]]);
                             // 2.6.0: a melody for B flat trumpet: written, developed, harmonized, shown as written.
                             toggleConsPopover("cpMenu", true);
@@ -2394,6 +2615,19 @@
                             $("rhTitleButton").click();
                             $("rhGrooves").querySelector('[data-groove-open="funk"]').click();
                             checks.push(["a groove opens from the menu", rh.rhythm.title === "Funk sixteenths" && rh.id === null && $("rhMenu").hidden ? [] : [rh.rhythm.title]]);
+                            // 2.16.0: a list that comes while another page shows still turns Save on, and the menu draws it as it opens.
+                            const keptRhythms = rh.saved;
+                            rh.saved = null;
+                            renderRhythm();
+                            const rhythmsWaiting = $("rhSave").disabled;
+                            navigate("home");
+                            receiveRhythms([{ id: "rhythmopen01", text: MaestroRhythm.rhythmText({ ...rh.rhythm, title: "Smoke open" }) }]);
+                            const rhythmsSaveOn = !$("rhSave").disabled;
+                            navigate("conservatory");
+                            consPopovers.rhMenu.onOpen();
+                            checks.push(["2.16.0: rhythms that came while another page showed turn Save on, and the menu draws them as it opens", rhythmsWaiting && rhythmsSaveOn && $("rhRhythms").textContent.includes("Smoke open") ? [] : [rhythmsWaiting, rhythmsSaveOn, $("rhRhythms").textContent]]);
+                            rh.saved = keptRhythms;
+                            renderRhythm();
                             // Played with the metronome: each beat books its steps, without the clicks.
                             await toggleRhythmPlay();
                             const playingNow = metro.running && rh.playing && $("rhPlay").getAttribute("aria-pressed") === "true";

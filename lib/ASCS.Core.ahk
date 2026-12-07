@@ -416,14 +416,15 @@ ValidateExerciseId(id) {
 ; kind (species 1 to 5 with the cantus below or above, four parts from
 ; numerals, a figured bass or a soprano, or a cantus firmus to write); its
 ; key (fifths and mode); for four parts, its numerals (2 to 32, each a
-; numeral with its quality, figure and target); then a line a voice (two for
+; numeral with its quality, figure and target) and (2.16.0) perhaps each
+; chord's length (w, h., h or q, one a numeral); then a line a voice (two for
 ; species, four for four parts, one for a cantus firmus): its
 ; staff, clef (treble or bass; since 2.7.0 also alto or tenor), whether it's given, a name of up to 24 characters, and up to
 ; 512 notes, each a step, an alteration, a duration, a dot and a tie. Fields
 ; are separated by tabs. Returns the text with plain line breaks.
 ValidateExerciseText(text) {
     lines := StrSplit(Trim(StrReplace(text, "`r`n", "`n"), "`n"), "`n")
-    if (lines.Length < 5 || lines.Length > 10 || lines[1] !== "Maestro exercise 1")
+    if (lines.Length < 5 || lines.Length > 14 || lines[1] !== "Maestro exercise 1")
         throw Error("An exercise is malformed.")
     title := lines[2]
     if (title = "" || Trim(title) !== title || StrLen(title) > 60 || RegExMatch(title, '[\x00-\x1F\x7F"]'))
@@ -452,6 +453,10 @@ ValidateExerciseText(text) {
     ; A style other than the kind's first (2.11.0): the Renaissance style for
     ; species, Bach's chorales for four parts. The lines after it move down one.
     styleLine := ""
+    rhythmLine := ""
+    phrasesLine := ""
+    modulationLine := ""
+    goalsLine := ""
     if (lines.Length >= 5 && SubStr(lines[5], 1, 6) == "style`t") {
         if !((kind[2] == "species" && lines[5] == "style`trenaissance") || (kind[2] == "fourpart" && lines[5] == "style`tbach"))
             throw Error("An exercise's style isn't one Maestro knows.")
@@ -466,8 +471,67 @@ ValidateExerciseText(text) {
             throw Error("An exercise has 2 to 32 chords.")
         roman := "(VII|VI|V|IV|III|II|I|vii|vi|v|iv|iii|ii|i)"
         for numeral in numerals {
-            if !RegExMatch(numeral, "^" roman "(o|h|\+)?(7|65|43|42|64|6)?(/" roman ")?$")
+            ; A flat or sharp before a numeral or its target (2.16.0): bVI, V7/bVI;
+            ; the augmented sixths, Italian, French and German, and the
+            ; common-tone diminished seventh (2.16.0).
+            if !RegExMatch(numeral, "^[b#]?" roman "(o|h|\+)?(7|65|43|42|64|6)?(/[b#]?" roman ")?$") && !RegExMatch(numeral, "^((It|Fr|Ger)6|cto7)$")
                 throw Error("An exercise's numerals must be Roman numerals.")
+        }
+        ; The chords' lengths (2.16.0), on the line after the numerals when
+        ; they aren't a half note each. The voices' lines move down one.
+        if (lines.Length >= 6 && SubStr(lines[6], 1, 7) == "rhythm`t") {
+            lengths := StrSplit(SubStr(lines[6], 8), " ")
+            if (lengths.Length != numerals.Length)
+                throw Error("An exercise's rhythm needs a length a chord.")
+            for chordLength in lengths {
+                if !RegExMatch(chordLength, "^(w|h\.?|q)$")
+                    throw Error("An exercise's rhythm is malformed.")
+            }
+            rhythmLine := lines.RemoveAt(6)
+        }
+        ; Its phrases (2.16.0), after those: one phrase or a period's two, each
+        ; by its last chord's number and its cadence, the last on the last chord.
+        if (lines.Length >= 6 && SubStr(lines[6], 1, 8) == "phrases`t") {
+            fields := StrSplit(lines[6], "`t")
+            if (fields.Length != 3 || !RegExMatch(fields[2], "^(phrase|parallel|contrasting)$"))
+                throw Error("An exercise's phrases are malformed.")
+            ends := StrSplit(fields[3], " ")
+            if (ends.Length != (fields[2] == "phrase" ? 1 : 2))
+                throw Error("An exercise's phrases are malformed.")
+            last := 0
+            for phraseEnd in ends {
+                if !RegExMatch(phraseEnd, "^(\d{1,2}):(PAC|IAC|HC|DC|PC)$", &found) || Integer(found[1]) <= last || Integer(found[1]) > numerals.Length
+                    throw Error("An exercise's phrases are malformed.")
+                last := Integer(found[1])
+            }
+            if (last != numerals.Length)
+                throw Error("An exercise's last phrase ends on its last chord.")
+            phrasesLine := lines.RemoveAt(6)
+        }
+        ; A modulation (2.16.0), after those: the pivot chord's number, after
+        ; the first chord and before the last, and the new key, major or minor;
+        ; without a pivot, how the new key is reached: directly, by a common tone
+        ; or through an enharmonic pivot.
+        if (lines.Length >= 6 && SubStr(lines[6], 1, 11) == "modulation`t") {
+            if !RegExMatch(lines[6], "^modulation\t(\d{1,2})\t(-?[0-7])\t(major|minor)(\t(direct|common|enharmonic))?$", &found) || Integer(found[1]) < 2 || Integer(found[1]) > numerals.Length - 1
+                throw Error("An exercise's modulation is malformed.")
+            if (lines[4] == "key`t" found[2] "`t" found[3])
+                throw Error("An exercise modulates to another key.")
+            modulationLine := lines.RemoveAt(6)
+        }
+        ; Its goals (2.16.0), after those: one to three kinds of non-chord
+        ; tones, each once, with how many: passing:3 suspension:1.
+        if (lines.Length >= 6 && SubStr(lines[6], 1, 6) == "goals`t") {
+            goals := StrSplit(SubStr(lines[6], 7), " ")
+            if (goals.Length < 1 || goals.Length > 3)
+                throw Error("An exercise's goals are malformed.")
+            seen := Map()
+            for goal in goals {
+                if !RegExMatch(goal, "^(passing|accented|neighbor|appoggiatura|escape|neighborgroup|suspension|sus43|sus76|sus98|sus23|retardation|pedal|basspedal|anticipation|twopassing|twosuspension|twoappoggiatura):[1-9]$", &found) || seen.Has(found[1])
+                    throw Error("An exercise's goals are malformed.")
+                seen[found[1]] := true
+            }
+            goalsLine := lines.RemoveAt(6)
         }
     }
     if (lines.Length != first - 1 + voices)
@@ -488,6 +552,14 @@ ValidateExerciseText(text) {
                 throw Error("An exercise's note is malformed.")
         }
     }
+    if (goalsLine != "")
+        lines.InsertAt(6, goalsLine)
+    if (modulationLine != "")
+        lines.InsertAt(6, modulationLine)
+    if (phrasesLine != "")
+        lines.InsertAt(6, phrasesLine)
+    if (rhythmLine != "")
+        lines.InsertAt(6, rhythmLine)
     if (styleLine != "")
         lines.InsertAt(5, styleLine)
     return JoinArray(lines, "`n")
@@ -4096,3 +4168,19 @@ PrinterCareJson(tasks) {
     }
     return "[" json "]"
 }
+
+; ---- A slow request (2.16.0)
+; The log's line for a request from the page that held Maestro: its name when
+; it's a plain word, how long, and whether in the first two minutes of a start.
+SlowMessageLine(messageType, ms, sinceStart) {
+    name := RegExMatch(messageType, "^[A-Za-z]{1,32}$") ? messageType : "A request"
+    return "Slow: " name " took " ms " ms" (sinceStart < 120000 ? ", " Round(sinceStart / 1000) " s after the start." : ".")
+}
+
+; ---- A launch waiting for its window (2.16.0)
+; Whether a launch of `target` is still waiting: `pending` maps each to when
+; its wait ends.
+LaunchPending(pending, target, now) => pending.Has(target) && now < pending[target]
+; Whether to try again to bring a launched window forward, after try number
+; `tries` failed: three tries in all, each with a second to spare before the wait ends.
+LaunchRetry(tries, now, deadline) => tries < 3 && now + 1000 < deadline

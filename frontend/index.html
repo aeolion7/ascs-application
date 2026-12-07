@@ -39,6 +39,7 @@
   <link rel="stylesheet" href="styles/60-2.13.1-fixes.css">
   <link rel="stylesheet" href="styles/61-2.14.7-fixes.css">
   <link rel="stylesheet" href="styles/62-2.15.0-printer.css">
+  <link rel="stylesheet" href="styles/63-2.16.0-conservatory.css">
 </head>
 <body>
   <div class="app-shell">
@@ -49,7 +50,7 @@
           <span>Aeolionware</span>
           <strong>Maestro</strong>
         </span>
-        <span id="sidebarVersion" hidden>Maestro <span>2.15.0</span></span>
+        <span id="sidebarVersion" hidden>Maestro <span>2.16.0</span></span>
       </div>
 
       <nav class="primary-nav" aria-label="Pages">
@@ -1201,6 +1202,7 @@
                           <span class="cons-choice-label" id="progSongsLabel">Open</span>
                           <span class="prog-menu-note" id="progSongCount"></span>
                         </div>
+                        <input class="logs-search saved-filter" id="progSongsFilter" type="search" placeholder="Filter by title or key" aria-label="Filter the songs" autocomplete="off" spellcheck="false" title="Down goes to the songs, Enter opens the first" hidden>
                         <ul class="prog-songs" id="progSongs" aria-labelledby="progSongsLabel"></ul>
                         <p class="cons-note" id="progSongsNote"></p>
                       </div>
@@ -1388,6 +1390,7 @@
                         <div class="prog-menu-head">
                           <span class="cons-choice-label" id="cpExercisesLabel">Open</span>
                         </div>
+                        <input class="logs-search saved-filter" id="cpExercisesFilter" type="search" placeholder="Filter by title, kind or key" aria-label="Filter the exercises" autocomplete="off" spellcheck="false" title="Down goes to the exercises, Enter opens the first" hidden>
                         <ul class="prog-songs" id="cpExercises" aria-labelledby="cpExercisesLabel"></ul>
                         <p class="cons-note" id="cpExercisesNote"></p>
                       </div>
@@ -1413,6 +1416,7 @@
                             </div>
                           </div>
                           <label class="metro-field" for="cpNewCantus"><span>Cantus firmus</span><select id="cpNewCantus"></select></label>
+                          <label class="metro-field" for="cpNewMadeKey" id="cpNewMadeKeyField" hidden><span>Key</span><select id="cpNewMadeKey"></select></label>
                           <div class="cons-choice">
                             <span class="cons-choice-label" id="cpNewPlaceLabel">The cantus</span>
                             <div class="cal-modes" id="cpNewPlace" role="group" aria-labelledby="cpNewPlaceLabel">
@@ -1428,6 +1432,45 @@
                             <button type="button" data-form="soprano" title="Harmonize a soprano: choose the chords, write the lower voices">Soprano</button>
                           </div>
                           <label class="metro-field" for="cpNewKey"><span>Key</span><select id="cpNewKey"></select></label>
+                          <div class="cons-choice">
+                            <span class="cons-choice-label" id="cpNewChordsLabel">Chords</span>
+                            <div class="cal-modes" id="cpNewChords" role="group" aria-labelledby="cpNewChordsLabel">
+                              <button type="button" data-chords="key" title="The key's own chords">In the key</button>
+                              <button type="button" data-chords="chosen" title="Chords beyond the key, of the kinds chosen below">Choose</button>
+                              <button type="button" data-chords="random" title="One or two kinds of chords beyond the key, drawn for each exercise">Random</button>
+                            </div>
+                          </div>
+                          <div class="cp-families" id="cpNewFamilies" role="group" aria-label="Kinds of chords beyond the key" hidden></div>
+                          <label class="metro-field" for="cpNewPhrases"><span>Phrases</span><select id="cpNewPhrases">
+                            <option value="phrase">One phrase</option>
+                            <option value="parallel">Parallel period</option>
+                            <option value="contrasting">Contrasting period</option>
+                          </select></label>
+                          <label class="metro-field" for="cpNewCadence" id="cpNewCadenceField"><span>Cadence</span><select id="cpNewCadence">
+                            <option value="any">Any</option>
+                            <option value="PAC">Perfect authentic</option>
+                            <option value="IAC">Imperfect authentic</option>
+                            <option value="HC">Half</option>
+                            <option value="DC">Deceptive</option>
+                            <option value="PC">Plagal</option>
+                          </select></label>
+                          <div class="cons-choice">
+                            <span class="cons-choice-label" id="cpNewModulationLabel">Modulation</span>
+                            <div class="cal-modes" id="cpNewModulation" role="group" aria-labelledby="cpNewModulationLabel">
+                              <button type="button" data-modulation="none" title="The exercise stays in its key">None</button>
+                              <button type="button" data-modulation="chosen" title="To another key by a kind of modulation chosen below, closing there with an authentic cadence">Choose</button>
+                              <button type="button" data-modulation="random" title="To another key by a kind of modulation drawn for each exercise, closing there with an authentic cadence">Random</button>
+                            </div>
+                          </div>
+                          <div class="cp-families" id="cpNewModulations" role="group" aria-label="Kinds of modulation" hidden></div>
+                          <div class="cons-choice">
+                            <span class="cons-choice-label" id="cpNewHarmonicLabel">Harmonic rhythm</span>
+                            <div class="cal-modes" id="cpNewHarmonic" role="group" aria-labelledby="cpNewHarmonicLabel">
+                              <button type="button" data-harmonic="half" title="A chord each half note">Halves</button>
+                              <button type="button" data-harmonic="mixed" title="Whole, half and quarter-note chords, moving faster toward the cadence">Mixed</button>
+                              <button type="button" data-harmonic="quarter" title="Mostly a chord each quarter note, as in Bach's chorales">Quarters</button>
+                            </div>
+                          </div>
                           <div class="cons-choice" id="cpNewTonesField">
                             <span class="cons-choice-label" id="cpNewTonesLabel">Non-chord tones</span>
                             <div class="cal-modes" id="cpNewTones" role="group" aria-labelledby="cpNewTonesLabel">
@@ -1435,6 +1478,15 @@
                               <button type="button" data-tones="given" title="The given line has passing tones, neighbors, suspensions or an anticipation">In the given line</button>
                             </div>
                           </div>
+                          <div class="cons-choice">
+                            <span class="cons-choice-label" id="cpNewGoalsLabel">Goals</span>
+                            <div class="cal-modes" id="cpNewGoals" role="group" aria-labelledby="cpNewGoalsLabel">
+                              <button type="button" data-goals="none" title="No non-chord tones asked for">None</button>
+                              <button type="button" data-goals="chosen" title="Non-chord tones of the kinds chosen below, a few of each, in the voices you write">Choose</button>
+                              <button type="button" data-goals="random" title="One or two kinds of non-chord tones, drawn for each exercise">Random</button>
+                            </div>
+                          </div>
+                          <div class="cp-families cp-goal-kinds" id="cpNewGoalKinds" role="group" aria-label="Kinds of non-chord tones asked for" hidden></div>
                         </div>
                         <div class="cp-new-fields" id="cpNewCantusFields" hidden>
                           <label class="metro-field" for="cpNewMode"><span>Mode</span><select id="cpNewMode"></select></label>
@@ -1562,6 +1614,7 @@
                       </div>
                     </div>
                   </div>
+                  <div class="cp-goals" id="cpGoals" role="status" hidden></div>
                   <ul class="cp-problems" id="cpProblems"></ul>
                 </section>
               </div>
@@ -2356,6 +2409,7 @@
   <script src="counterpoint.js"></script>
   <script src="rhythm.js"></script>
   <script src="prompts.js"></script>
+  <script src="savedlists.js"></script>
   <script src="neckview.js"></script>
   <script src="practiceview.js"></script>
   <script src="chordsview.js"></script>

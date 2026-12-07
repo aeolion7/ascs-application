@@ -1,0 +1,155 @@
+/* 2.16.0, the Conservatory's title menus (Progressions', Counterpoint's and
+   Rhythm's). They open over the page, fixed to the window as New Exercise is,
+   since their modules cut them off below (at 1600 x 1000, before their Open
+   lists began); only the lists shrink to fit, and scroll. */
+
+:root .prog-song-menu {
+  position: fixed;
+  right: auto;
+  max-height: min(640px, calc(100vh - 32px));
+}
+
+:root .prog-song-menu > :not(.prog-songs) {
+  flex: none;
+}
+
+/* The Open lists' filter, in Counterpoint's and Progressions' menus, between
+   the Open heading and the list. */
+
+:root .prog-song-menu .saved-filter {
+  flex: none;
+  align-self: stretch;
+  min-height: 36px;
+  margin: 2px 14px 6px;
+}
+
+/* The songs: the title over its facts, as exercises and rhythms have them,
+   now that each says when it was saved. */
+:root .prog-song-menu #progSongs .prog-song-open {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+/* Four parts made as a phrase or period: each phrase's cadence (PAC, HC) in
+   a row under the numerals or the analysis, smaller than they are. */
+:root .cp-cadence {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  fill: var(--text-soft);
+}
+
+@media print {
+  :root .print-exercise .cp-cadence {
+    fill: #000000;
+  }
+}
+
+/* New Exercise's kinds of chords beyond the key, under Chords' Choose: a
+   wrapping row of toggles, pressed in the indigo the switches use. */
+:root .cp-new-fields > .cp-families {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -6px;
+}
+
+:root .cp-new-fields > .cp-families[hidden] {
+  display: none;
+}
+
+:root .cp-family {
+  min-height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-field);
+  color: var(--text-soft);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--t-floor);
+}
+
+:root .cp-family:hover {
+  background: var(--surface-raised);
+  color: var(--text-strong);
+}
+
+:root .cp-family[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--brand-indigo-control);
+  color: #ffffff;
+}
+
+/* Goals' kinds, a row for each group under its name (2.16.0). Once
+   three are pressed the rest are off. */
+:root .cp-new-fields > .cp-goal-kinds {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+:root .cp-goal-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+:root .cp-goal-group-label {
+  color: var(--text-soft);
+  font-size: var(--t-floor);
+}
+
+:root .cp-goal-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+:root .cp-family:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+:root .cp-family:disabled:hover {
+  background: var(--surface-field);
+  color: var(--text-soft);
+}
+
+/* ---- An exercise's goals (2.16.0), over the checker's list */
+
+.cp-goals {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.cp-goals[hidden] {
+  display: none;
+}
+
+.cp-goals-label {
+  margin-right: 4px;
+  color: var(--text-soft);
+  font-weight: 600;
+}
+
+.cp-goal {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  color: var(--text-soft);
+  font-size: var(--t-floor);
+}
+
+.cp-goal.is-met {
+  border-color: transparent;
+  background: var(--brand-indigo-control);
+  color: #ffffff;
+}

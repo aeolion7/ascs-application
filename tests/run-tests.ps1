@@ -184,9 +184,9 @@ $launcher = Get-Content (Join-Path $root "ASCS.Launcher.ahk") -Raw -Encoding utf
 $launching = Get-Content (Join-Path $root "lib\features\Launcher.ahk") -Raw -Encoding utf8
 $routines = Get-Content (Join-Path $root "lib\features\Routines.ahk") -Raw -Encoding utf8
 $notesFeature = Get-Content (Join-Path $root "lib\features\Notes.ahk") -Raw -Encoding utf8
-# 2.14.6: a launch a routine runs says what went wrong in a notice, before its one dialog.
-function Test-NoticeBeforeDialog([string]$body) {
-    return [regex]::Matches($body, 'MsgBox\(').Count -eq 1 -and $body -match '(?s)if !dialog \{\s*ShowNotice\([^\r\n]*\)\s*return( false)?\s*\}\s*MsgBox\('
+# 2.16.0: a notice and never a dialog, for a routine's step or a key's.
+function Test-NoticeNotDialog([string]$body) {
+    return $body -notmatch 'MsgBox\(' -and $body -match 'ShowNotice\('
 }
 $keyHistory = [regex]::Match($main, '(?m)^KeyHistory\((\d+)\)').Groups[1].Value
 $readsPriorKey = ($main -match 'A_PriorKey') -or @(Get-ChildItem -LiteralPath (Join-Path $root "lib") -Filter *.ahk -Recurse | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw -Encoding utf8) -match 'A_PriorKey' }).Count -gt 0
@@ -242,10 +242,14 @@ $checks = [ordered]@{
     "moving windows skips the pause after each command" = (@('PositionActiveWindow', 'MoveActiveWindowToAdjacentMonitor', 'PlaceWorkspaceWindow', 'BringBackMinimized', 'MinimizeWindowsAsGroup' | Where-Object { (Get-FunctionBody $keys $_) -notmatch '(?m)^\s*SetWinDelay\(-1\)' }).Count -eq 0)
     "every minimize is noted for Super + Shift + Up" = ($main -match '(?m)^StartMinimizeWatch\(\)' -and (Get-FunctionBody $keys 'StartMinimizeWatch') -match 'SetWinEventHook", "UInt", 0x16, "UInt", 0x16')
     # 2.14.6: a routine's Vivaldi, Everything and Claude steps show a notice, not a dialog,
-    # which held the routine until it was closed.
-    "a routine's Vivaldi step opens no dialog" = ((Get-FunctionBody $routines 'DoRoutineStep') -match 'case "vivaldi": LaunchVivaldi\(false\)' -and (Test-NoticeBeforeDialog (Get-FunctionBody $launching 'LaunchVivaldi')))
-    "nor its Everything step" = ((Get-FunctionBody $routines 'DoRoutineStep') -match 'case "everything": LaunchEverything\("", false\)' -and (Test-NoticeBeforeDialog (Get-FunctionBody $notesFeature 'LaunchEverything')))
-    "nor its Claude step" = ((Get-FunctionBody $routines 'DoRoutineStep') -match 'case "claude": LaunchClaude\("", false\)' -and (Test-NoticeBeforeDialog (Get-FunctionBody $launching 'LaunchClaude')))
+    # which held the routine until it was closed; 2.16.0: so does every launch of them.
+    "a routine's Vivaldi step opens no dialog" = ((Get-FunctionBody $routines 'DoRoutineStep') -match 'case "vivaldi": LaunchVivaldi\(\)' -and (Test-NoticeNotDialog (Get-FunctionBody $launching 'LaunchVivaldi')))
+    "nor its Everything step" = ((Get-FunctionBody $routines 'DoRoutineStep') -match 'case "everything": LaunchEverything\(\)' -and (Test-NoticeNotDialog (Get-FunctionBody $notesFeature 'LaunchEverything')))
+    "nor its Claude step" = ((Get-FunctionBody $routines 'DoRoutineStep') -match 'case "claude": LaunchClaude\(\)' -and (Test-NoticeNotDialog (Get-FunctionBody $launching 'LaunchClaude')))
+    # 2.16.0: a launch waits 30 s for its window, isn't started again meanwhile, and Vivaldi says it's still opening.
+    "a launch waits 30 s for its window" = ($launching -match '(?m)^global ASCS_LaunchWait := 30000\s*$' -and (Get-FunctionBody $launching 'RunAndActivate') -match 'LaunchPending\(ASCS_LaunchesPending, target, A_TickCount\)')
+    "and tries again to bring it forward" = ((Get-FunctionBody $launching 'WaitForApplicationWindow') -match 'LaunchRetry\(tries, A_TickCount, deadline\)')
+    "Vivaldi pressed again while opening isn't launched again" = ((Get-FunctionBody $launching 'LaunchVivaldi') -match '(?s)LaunchPending\(.*?ShowNotice\("Vivaldi is still opening\."\).*?FocusVivaldiWindow\(')
     # 2.14.7: the window goes no smaller than the pages are laid out for, one setting
     # that the window and the check on every show both read.
     "the window goes no smaller than 1600 x 1000" = ($main -match '(?m)^global ASCS_MinWidth := 1600\s*$' -and $main -match '(?m)^global ASCS_MinHeight := 1000\s*$' -and $main -match '\+MinSize" \(ASCS_MinWidth - ASCS_ResizeFrame\) "x" \(ASCS_MinHeight - ASCS_ResizeFrame\)' -and $main -notmatch 'MinSize\d')
