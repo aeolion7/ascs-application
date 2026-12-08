@@ -523,6 +523,153 @@
         equal("harmonic rhythm: V7 after V never on a stronger beat (one harmony struck again)", struckAgain.length, 0);
         equal("harmonic rhythm: when no draw fits, half notes (I64 V can't be a bar each)", C.harmonicRhythm(chordsOf(["I64", "V"]), "mixed", seeded(5)).join(" "), "h h");
 
+        // Other meters (2.17.0): 3/4 and 2/4, each beat a quarter note.
+        equal("meters: 4/4, 3/4 and 2/4", C.EXERCISE_METERS.join(), "4/4,3/4,2/4");
+        const THREE = { beats: 3, unit: 4 }, TWO = { beats: 2, unit: 4 };
+        equal("meters: in 3/4, a half and a quarter a bar, the last chord a bar", C.chordRhythm(5, THREE).join(" "), "h q h q h.");
+        equal("meters: a chord left over fills the first bar", C.chordRhythm(4, THREE).join(" "), "h. h q h.");
+        equal("meters: in 2/4, a half note each", C.chordRhythm(3, TWO).join(" "), "h h h");
+        equal("meters: 4/4 as before", C.chordRhythm(5).join(" "), "h h h h w");
+        check("meters: a whole note doesn't fit 3/4", !C.rhythmFits(["h", "q", "w"], 3, THREE));
+        check("meters: nor a half note across 2/4's bar line", !C.rhythmFits(["q", "h", "q"], 3, TWO));
+        check("meters: a dotted half fills 3/4's bar", C.rhythmFits(["h.", "h", "q", "h."], 4, THREE));
+        for (const [meter, bar, last, strengthIn] of [[THREE, 6, "h.", onset => [3, 0, 1, 0, 1, 0][onset % 6]], [TWO, 4, "h", onset => [3, 0, 1, 0][onset % 4]]]) {
+            const name = `${meter.beats}/4`;
+            const meterFaults = [];
+            const used = new Set();
+            for (const kind of ["mixed", "quarter"]) for (const mode of ["major", "minor"]) for (const progression of C.PROGRESSIONS[mode]) for (let draw = 0; draw < 12; draw++) {
+                const codes = C.harmonicRhythm(chordsOf(progression, mode), kind, seeded(draw * 977 + progression.length), meter);
+                const onsets = onsetsOf(codes);
+                const label = `${name} ${kind} ${progression.join(" ")}: ${codes.join(" ")}`;
+                if (!C.rhythmFits(codes, progression.length, meter)) meterFaults.push(`${label} doesn't fit its bars`);
+                if (codes.at(-1) !== last || onsets.at(-1) % bar !== 0) meterFaults.push(`${label} doesn't end a bar long on a downbeat`);
+                progression.forEach((text, k) => {
+                    if (/^[Ii]64$/.test(text) && /^V7?$/.test(progression[k + 1] ?? "") && strengthIn(onsets[k]) <= strengthIn(onsets[k + 1])) meterFaults.push(`${label}: the six-four on a weaker beat than its V`);
+                });
+                if (kind === "mixed") codes.slice(0, -1).forEach(code => used.add(code));
+            }
+            equal(`meters: in ${name}, each draw fits its bars, ends a bar long on a downbeat, a six-four stronger than its V`, meterFaults.join(" | "), "");
+            equal(`meters: in ${name}, mixed uses every length that fits`, [...used].sort().join(), meter.beats === 3 ? "h,h.,q" : "h,q");
+        }
+        // An exercise in each, in every form: its score in the meter, its voices
+        // the chords' lengths, answered without errors, and kept with its meter.
+        const meterExercises = [];
+        for (const meter of ["3/4", "2/4"]) for (const form of C.FORMS) for (const harmonic of C.HARMONIC_RHYTHMS) {
+            const made = C.fourPartExercise({ form, tonic: "E", mode: harmonic === "mixed" ? "minor" : "major", meter, harmonic, random: seeded(meter.length * 31 + form.length * 7 + harmonic.length) });
+            const label = `${meter} ${form} ${harmonic}`;
+            if (!made) { meterExercises.push(`${label}: none`); continue; }
+            const answer = C.modelAnswer(made, { random: seeded(5) });
+            const text = C.exerciseText(made);
+            if (`${made.score.meter.beats}/${made.score.meter.unit}` !== meter) meterExercises.push(`${label}: in ${made.score.meter.beats}/${made.score.meter.unit}`);
+            if (!C.rhythmFits(made.harmonicRhythm, made.numerals.length, made.score.meter)) meterExercises.push(`${label}: chords don't fit`);
+            if (!answer || errorsIn(answer).length || unwrittenIn(answer)) meterExercises.push(`${label}: not answered (${answer ? errorsIn(answer).join() : "none"})`);
+            if (text.split("\n")[4] !== `meter\t${meter}` || C.exerciseText(C.readExercise(text) ?? made) !== text || !C.readExercise(text)) meterExercises.push(`${label}: not kept`);
+        }
+        equal("meters: exercises in 3/4 and 2/4, every form and harmonic rhythm, made, answered and kept", meterExercises.join(" | "), "");
+        equal("meters: one four parts don't offer", C.fourPartExercise({ form: "numerals", meter: "6/8" }), null);
+        const inThree = C.fourPartExercise({ form: "numerals", tonic: "F", mode: "major", progression: ["I", "IV", "V", "I"], meter: "3/4", random: seeded(9) });
+        const threeText = C.exerciseText(inThree);
+        equal("meters: kept on the line before the numerals", threeText.split("\n").slice(4, 6).join(" | "), "meter\t3/4 | numerals\tI IV V I");
+        check("meters: its chords' default lengths aren't written", !threeText.includes("rhythm\t"));
+        check("meters: 4/4 isn't written, so 2.16.0 still opens the exercise", !C.exerciseText(satb).includes("meter"));
+        equal("meters: 4/4 written out isn't read", C.readExercise(threeText.replace("meter\t3/4", "meter\t4/4")), null);
+        equal("meters: nor one four parts don't offer", C.readExercise(threeText.replace("meter\t3/4", "meter\t6/8")), null);
+        equal("meters: without its meter, the bars don't fit 4/4", C.readExercise(threeText.replace("meter\t3/4\n", "")), null);
+        equal("meters: a species exercise has none", C.readExercise(C.exerciseText(first).replace("\nvoice", "\nmeter\t3/4\nvoice")), null);
+
+        // Phrases and periods in 3/4 and 2/4 (2.17.0): four bars, eight in 2/4,
+        // each from the tonic on a downbeat to its cadence's chord, a bar long
+        // on the last bar's; twelve chords at most before it; a cadential
+        // six-four on a stronger beat than its V; a parallel period's second
+        // phrase opening with the first's opening half.
+        const planFaults = [];
+        let planned = 0;
+        for (const [meter, bar, size, last, strengthIn] of [[THREE, 6, 4, "h.", onset => [3, 0, 1, 0, 1, 0][onset % 6]], [TWO, 4, 8, "h", onset => [3, 0, 1, 0][onset % 4]]]) {
+            for (const mode of ["major", "minor"]) for (const harmonic of C.HARMONIC_RHYTHMS) for (const [form, cadence] of [["phrase", "PAC"], ["phrase", "HC"], ["phrase", "PC"], ["parallel", "any"], ["contrasting", "any"]]) for (let draw = 0; draw < 3; draw++) {
+                const key = { fifths: 0, mode };
+                const plan = C.phrasePlan({ key, mode, form, cadence, harmonic, meter, random: seeded(planned++ * 151 + 11) });
+                const label = `${meter.beats}/4 ${mode} ${harmonic} ${form} ${cadence} #${draw}`;
+                if (!plan) { planFaults.push(`${label}: none`); continue; }
+                const { numerals, rhythm, shape } = plan;
+                const onsets = onsetsOf(rhythm), phrase = size * bar;
+                if (!C.rhythmFits(rhythm, numerals.length, meter) || !C.phrasesFit(shape, numerals.length)) planFaults.push(`${label}: rhythm or shape`);
+                let from = 0;
+                shape.ends.forEach((end, at) => {
+                    if (onsets[from] !== at * phrase || !/^[Ii]$/.test(numerals[from])) planFaults.push(`${label}: phrase ${at + 1} doesn't open on the tonic's downbeat`);
+                    if (rhythm[end.at] !== last || onsets[end.at] !== at * phrase + phrase - bar) planFaults.push(`${label}: phrase ${at + 1} doesn't end a bar long on its last bar`);
+                    if (end.at - from > 12) planFaults.push(`${label}: phrase ${at + 1} has ${end.at - from} chords before its cadence`);
+                    from = end.at + 1;
+                });
+                numerals.forEach((text, k) => {
+                    if (/^[Ii]64$/.test(text) && /^V7?$/.test(numerals[k + 1] ?? "") && strengthIn(onsets[k]) <= strengthIn(onsets[k + 1])) planFaults.push(`${label}: a six-four on a weak beat`);
+                });
+                if (form === "parallel") {
+                    const second = shape.ends[0].at + 1, opening = onsets.filter(onset => onset < phrase / 2).length;
+                    if (numerals.slice(0, opening).join(" ") !== numerals.slice(second, second + opening).join(" ") || rhythm.slice(0, opening).join(" ") !== rhythm.slice(second, second + opening).join(" ")) planFaults.push(`${label}: not parallel`);
+                }
+            }
+        }
+        equal("meters: phrases and periods in 3/4 and 2/4 open on the tonic, end a bar long on their last bar, and keep the meter", planFaults.join(" | "), "");
+        // Quarter notes in 2/4 would be fourteen chords before the cadence.
+        const longest = Math.max(...Array.from({ length: 12 }, (_, draw) => C.phrasePlan({ key: { fifths: 0, mode: "major" }, mode: "major", form: "phrase", cadence: "HC", harmonic: "quarter", meter: TWO, random: seeded(draw * 37 + 2) })?.numerals.length ?? 99));
+        check(`meters: a 2/4 phrase in quarter notes has thirteen chords at most (${longest})`, longest <= 13);
+
+        // Modulations in 3/4 and 2/4: each kind made, the pivot (or the new
+        // key's first chord) a bar and a half before the last chord or earlier,
+        // in whole beats: in 3/4, a bar and a beat.
+        const modulationFaults = [];
+        for (const [meter, lead] of [["3/4", 8], ["2/4", 12]]) for (const modulation of C.MODULATIONS) for (const phrases of ["phrase", "parallel"]) {
+            if (phrases === "phrase" && C.MODULATION_KINDS.find(kind => kind.id === modulation).period) continue;
+            // A common tone in one phrase needs a strong beat 3/4's half notes don't give it.
+            const harmonic = meter === "3/4" && modulation === "common" && phrases === "phrase" ? "mixed" : "half";
+            const made = C.fourPartExercise({ form: "numerals", tonic: "G", mode: "major", meter, phrases, cadence: phrases === "phrase" ? "PAC" : "any", harmonic, modulation, random: seeded(modulation.length * 13 + phrases.length) });
+            const label = `${meter} ${modulation} ${phrases}`;
+            if (!made?.modulation) { modulationFaults.push(`${label}: none`); continue; }
+            const onsets = onsetsOf(made.harmonicRhythm);
+            const end = made.phrases.ends.find(each => each.at >= made.modulation.at).at;
+            if (made.modulation.how !== "direct" && onsets[end] - onsets[made.modulation.at] < lead) modulationFaults.push(`${label}: the pivot too late`);
+            const answer = C.modelAnswer(made, { random: seeded(3) });
+            if (!answer || errorsIn(answer).length) modulationFaults.push(`${label}: not answered`);
+        }
+        equal("meters: every kind of modulation in 3/4 and 2/4, prepared and answered", modulationFaults.join(" | "), "");
+
+        // Embellished in 3/4, a chord a bar long gives a tone its last beat
+        // or its first; 4/4's dotted half keeps its length.
+        const triple = C.fourPartExercise({ form: "numerals", tonic: "C", mode: "major", progression: ["I", "IV", "V", "I"], rhythm: ["h.", "h.", "h.", "h."], meter: "3/4", random: seeded(4) });
+        const plainTriple = triple && C.modelAnswer(triple, { random: seeded(4) });
+        const splitTriple = plainTriple && C.embellishFourPart(plainTriple, { random: seeded(8), share: 1 });
+        const splits = splitTriple ? N.voicesOf(splitTriple.score).flatMap(voice => voice.notes.map(note => note.d + (note.dot ? "." : ""))) : [];
+        check(`meters: in 3/4, a dotted-half chord takes a non-chord tone (${splits.join(" ")})`, splitTriple !== null && C.nonChordTones(splitTriple).length > 0 && splits.includes("q"));
+        check("meters: and the answer still has no error", splitTriple !== null && !errorsIn(splitTriple).length);
+
+        // Goals in 3/4 and 2/4: a bass pedal (a phrase drawn for it), and the
+        // common kinds, each met in an exercise of two tries.
+        const goalFaults = [];
+        for (const meter of ["3/4", "2/4"]) for (const kind of ["passing", "neighbor", "appoggiatura", "suspension", "sus43", "retardation", "pedal", "basspedal", "anticipation"]) {
+            const met = [0, 1].some(draw => C.fourPartExercise({ form: "numerals", tonic: "D", mode: "major", meter, harmonic: "half", goals: [kind], random: seeded(kind.length * 17 + draw * 5 + meter.length) })?.goals?.length === 1);
+            if (!met) goalFaults.push(`${meter} ${kind}`);
+        }
+        equal("meters: goals met in 3/4 and 2/4, a bass pedal too", goalFaults.join(" | "), "");
+
+        // The checker in 3/4 and 2/4: a problem's bar by the meter's bars,
+        // and the meter's beats for a chord struck again.
+        const bars34 = C.fourPartExercise({ form: "numerals", tonic: "C", mode: "major", progression: ["I", "IV", "V", "I"], rhythm: ["h.", "h.", "h.", "h."], meter: "3/4", random: seeded(6) });
+        const answered34 = bars34 && C.modelAnswer(bars34, { random: seeded(6) });
+        const wrong34 = answered34 && C.setNote(answered34, 0, 2, P("A4"));
+        check("meters: in 3/4, a wrong note in the third bar is reported there", Boolean(wrong34) && has(C.check(wrong34), "nonchord", 3) && !has(C.check(wrong34), "nonchord", 2));
+        const again34 = C.fourPartExercise({ form: "soprano", tonic: "C", mode: "major", progression: ["I", "IV", "IV", "V", "I"], rhythm: ["h", "q", "h.", "h.", "h."], meter: "3/4", random: seeded(7) });
+        const againAnswer = again34 && C.modelAnswer(again34, { random: seeded(7) });
+        check("meters: in 3/4, IV on the third beat struck again on the downbeat is weak to strong", Boolean(againAnswer) && has(C.check(againAnswer), "weakStrong", 2));
+        // Drawn, a chord note held over is one note only where the bar has
+        // room: in 2/4, two half notes tied, not a whole note across the bar.
+        const codesOf = notes => notes.map(note => note.d + (note.dot ? "." : "")).join(" ");
+        const two = C.fourPartExercise({ form: "numerals", tonic: "C", mode: "major", progression: ["I", "vi", "IV", "V", "I"], meter: "2/4", random: seeded(9) });
+        const heldTwo = two && C.setNoteLength(C.setNote(two, 0, 0, P("C5")), 0, "w", 0);
+        equal("meters: drawn in 2/4, a note held over the bar line stays two half notes", heldTwo ? codesOf(N.voicesOf(C.drawnFourPart(heldTwo).score)[0].notes) : null, "h h h h h");
+        // A note held into the next bar fills by the meter's: in 3/4, a half on the downbeat.
+        const three = C.fourPartExercise({ form: "numerals", tonic: "C", mode: "major", progression: ["I", "vi", "IV", "V", "I"], rhythm: ["h", "q", "h", "q", "h."], meter: "3/4", random: seeded(8) });
+        const heldThree = three && C.setNoteLength(C.setNote(three, 0, 1, P("C5")), 1, "h.", 0);
+        equal("meters: in 3/4, a quarter held over the bar line into a half is a quarter and a half", heldThree ? codesOf(N.voicesOf(heldThree.score)[0].notes) : null, "h q h q h.");
         // An exercise keeps its chords' lengths, and every voice is written to them.
         const drawn = C.fourPartExercise({ form: "numerals", tonic: "D", mode: "major", progression: ["I", "IV", "I64", "V", "I"], harmonic: "mixed", random: seeded(31) });
         check("harmonic rhythm: an exercise's voices are its chords' lengths", drawn !== null && N.voicesOf(drawn.score).every(voice => voice.notes.map(note => note.d + (note.dot ? "." : "")).join(" ") === drawn.harmonicRhythm.join(" ")));

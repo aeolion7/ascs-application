@@ -50,7 +50,7 @@
           <span>Aeolionware</span>
           <strong>Maestro</strong>
         </span>
-        <span id="sidebarVersion" hidden>Maestro <span>2.16.0</span></span>
+        <span id="sidebarVersion" hidden>Maestro <span>2.17.0</span></span>
       </div>
 
       <nav class="primary-nav" aria-label="Pages">
@@ -1464,10 +1464,18 @@
                           </div>
                           <div class="cp-families" id="cpNewModulations" role="group" aria-label="Kinds of modulation" hidden></div>
                           <div class="cons-choice">
+                            <span class="cons-choice-label" id="cpNewMeterLabel">Meter</span>
+                            <div class="cal-modes" id="cpNewMeter" role="group" aria-labelledby="cpNewMeterLabel">
+                              <button type="button" data-meter="4/4" title="Four quarter-note beats a bar">4/4</button>
+                              <button type="button" data-meter="3/4" title="Three quarter-note beats a bar">3/4</button>
+                              <button type="button" data-meter="2/4" title="Two quarter-note beats a bar; a phrase is eight bars">2/4</button>
+                            </div>
+                          </div>
+                          <div class="cons-choice">
                             <span class="cons-choice-label" id="cpNewHarmonicLabel">Harmonic rhythm</span>
                             <div class="cal-modes" id="cpNewHarmonic" role="group" aria-labelledby="cpNewHarmonicLabel">
-                              <button type="button" data-harmonic="half" title="A chord each half note">Halves</button>
-                              <button type="button" data-harmonic="mixed" title="Whole, half and quarter-note chords, moving faster toward the cadence">Mixed</button>
+                              <button type="button" data-harmonic="half" title="A chord each half note; in 3/4, a half and a quarter a bar">Halves</button>
+                              <button type="button" data-harmonic="mixed" title="Chords a bar, a half or a quarter note long, moving faster toward the cadence">Mixed</button>
                               <button type="button" data-harmonic="quarter" title="Mostly a chord each quarter note, as in Bach's chorales">Quarters</button>
                             </div>
                           </div>
@@ -1493,6 +1501,14 @@
                           <label class="metro-field" for="cpNewFinal"><span id="cpNewFinalLabel">Final</span><select id="cpNewFinal"></select></label>
                           <label class="metro-field" for="cpNewInstrument" id="cpNewInstrumentField"><span>For</span><select id="cpNewInstrument"></select></label>
                           <label class="metro-field" for="cpNewBars" id="cpNewBarsField"><span>Bars</span><select id="cpNewBars"></select></label>
+                          <div class="cons-choice" id="cpNewMelodyMeterField">
+                            <span class="cons-choice-label" id="cpNewMelodyMeterLabel">Meter</span>
+                            <div class="cal-modes" id="cpNewMelodyMeter" role="group" aria-labelledby="cpNewMelodyMeterLabel">
+                              <button type="button" data-meter="4/4" title="Four quarter-note beats a bar">4/4</button>
+                              <button type="button" data-meter="3/4" title="Three quarter-note beats a bar">3/4</button>
+                              <button type="button" data-meter="2/4" title="Two quarter-note beats a bar">2/4</button>
+                            </div>
+                          </div>
                           <div class="cons-choice" id="cpNewClefField">
                             <span class="cons-choice-label" id="cpNewClefLabel">Clef</span>
                             <div class="cal-modes" id="cpNewClef" role="group" aria-labelledby="cpNewClefLabel">

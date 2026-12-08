@@ -38,12 +38,8 @@ WaitForApplicationWindow(
     *
 ) {
     global ASCS_LaunchesPending
-    window := ""
-    if (pid && WinExist("ahk_pid " pid))
-        window := "ahk_pid " pid
-    else if (fallbackWindow != "" && WinExist(fallbackWindow))
-        window := fallbackWindow
-    if (window = "") {
+    hwnd := LaunchedWindow(pid, fallbackWindow)
+    if !hwnd {
         if (A_TickCount >= deadline) {
             ASCS_LaunchesPending.Delete(target)
             WriteLog("Launched application window did not appear: " target)
@@ -53,15 +49,51 @@ WaitForApplicationWindow(
         return
     }
     try {
-        ActivateLaunchedWindow(window, foregroundAtLaunch)
+        if IsCloakedByShell(hwnd)
+            ActivateLaunchedElsewhere(hwnd, foregroundAtLaunch)
+        else
+            ActivateLaunchedWindow("ahk_id " hwnd, foregroundAtLaunch)
     } catch as err {
         if LaunchRetry(tries, A_TickCount, deadline) {
-            SetTimer(WaitForApplicationWindow.Bind(pid, fallbackWindow, foregroundAtLaunch, deadline, target, tries + 1), -250)
+            ; Judged against the window in front now, which a desktop switch
+            ; changes; a failure on this desktop throws only while it's unchanged.
+            SetTimer(WaitForApplicationWindow.Bind(pid, fallbackWindow, DllCall("GetForegroundWindow", "Ptr"), deadline, target, tries + 1), -250)
             return
         }
         WriteLog("Launched application activation failed: " target " | " err.Message)
     }
     ASCS_LaunchesPending.Delete(target)
+}
+
+; A launch's window (2.17.0), by its process, else by the window named; 0
+; until there is one. Hidden windows are looked at too: AutoHotkey counts a
+; window on another desktop as hidden, so one opened there (Vivaldi puts its
+; window back on the desktop it was on) was never found and the wait ran out.
+LaunchedWindow(pid, fallbackWindow) {
+    for criteria in [pid ? "ahk_pid " pid : "", fallbackWindow] {
+        if (criteria = "")
+            continue
+        previous := A_DetectHiddenWindows
+        DetectHiddenWindows(true)
+        try {
+            windows := WinGetList(criteria)
+        } finally {
+            DetectHiddenWindows(previous)
+        }
+        shown := []
+        for hwnd in windows
+            if DllCall("IsWindowVisible", "Ptr", hwnd, "Int")
+                shown.Push(hwnd)
+        main := Map()
+        for hwnd in MainAppWindows(shown)
+            main[hwnd] := true
+        entries := []
+        for hwnd in shown
+            entries.Push(Map("hwnd", hwnd, "visible", true, "cloak", WindowCloak(hwnd), "main", main.Has(hwnd)))
+        if (found := PickLaunchedWindow(entries))
+            return found
+    }
+    return 0
 }
 
 GetExplorerWindows() {
@@ -229,6 +261,17 @@ ActivateLaunchedWindow(window, foregroundAtLaunch) {
         return false
 
     throw Error("Window could not be activated: " window)
+}
+
+; A launched window that opened on another desktop (2.17.0): Maestro goes
+; there, as a second press would, unless something else came forward since
+; the press. Throws when it can't, so the wait tries again.
+ActivateLaunchedElsewhere(hwnd, foregroundAtLaunch) {
+    if (DllCall("GetForegroundWindow", "Ptr") != foregroundAtLaunch)
+        return false
+    if ActivateWindow(hwnd)
+        return true
+    throw Error("Window on another desktop could not be brought forward: ahk_id " hwnd)
 }
 
 ; Super+C (default letter): Claude's quick-entry prompt. With the Claude

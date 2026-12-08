@@ -51,10 +51,14 @@ DesktopNames() {
 
 ; Windows on other desktops are cloaked by the shell (DWM_CLOAKED_SHELL, 2);
 ; other cloaking (suspended apps) is left alone.
-IsCloakedByShell(hwnd) {
+IsCloakedByShell(hwnd) => WindowCloak(hwnd) = 2
+
+; How a window is cloaked (DWMWA_CLOAKED): 0 not at all (or unreadable), 1 by
+; its app, 2 by the shell, 4 by its owner.
+WindowCloak(hwnd) {
     cloaked := 0
     result := DllCall("Dwmapi.dll\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4, "Int")
-    return result = 0 && cloaked = 2
+    return result = 0 ? cloaked : 0
 }
 
 ; Brings a window forward wherever it is (2.7.1). AutoHotkey counts a window

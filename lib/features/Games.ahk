@@ -57,6 +57,7 @@ SendGameSettings() {
 ; Payload: retroarch|dolphin|pcsx2|pso|discord|headphones|soundswitch|covers|voicechannel
 SaveGameSettings(content) {
     global ASCS_SettingsFile, ASCS_GamePaths, ASCS_Headphones, ASCS_SoundSwitchKey, ASCS_ShowCovers, ASCS_GameLibraryStamp, ASCS_PsoVoiceChannel
+    global ASCS_GameLibraryUseSaved
 
     try {
         fields := StrSplit(content, "|")
@@ -84,6 +85,7 @@ SaveGameSettings(content) {
         ASCS_SoundSwitchKey := soundSwitch
         ASCS_ShowCovers := fields[8] = "1"
         ASCS_GameLibraryStamp := ""
+        ASCS_GameLibraryUseSaved := false
         SendToFrontend('{"type":"gameSettingsSaved","message":"Saved."}')
         SendGameSettings()
     } catch as err {
@@ -95,7 +97,7 @@ SaveGameSettings(content) {
 
 ; Payload: 0 or 1. Answered with the library, whose cover references depend on it.
 SetShowCovers(content) {
-    global ASCS_SettingsFile, ASCS_ShowCovers, ASCS_GameLibraryStamp
+    global ASCS_SettingsFile, ASCS_ShowCovers, ASCS_GameLibraryStamp, ASCS_GameLibraryUseSaved
 
     if !(content = "0" || content = "1") {
         WriteLog("Rejected an invalid cover art setting.")
@@ -105,6 +107,7 @@ SetShowCovers(content) {
         IniWrite(content, ASCS_SettingsFile, "Games", "Covers")
         ASCS_ShowCovers := content = "1"
         ASCS_GameLibraryStamp := ""
+        ASCS_GameLibraryUseSaved := false
     } catch as err {
         WriteLog("Cover art setting save failed: " err.Message)
     }
@@ -173,22 +176,24 @@ FirstExisting(paths*) {
 }
 
 ; Builds the game list and the private id -> launch index. Returns JSON.
+; RetroArch's runtime logs and Steam's app manifests are read only when their
+; stamp changed since the last build (2.17.0): at sign-in, with nothing in
+; Windows' file cache, reading them all held Maestro for seconds.
 BuildGameLibrary() {
     global ASCS_GameIndex, ASCS_ShowCovers
 
     index := Map()
     json := ""
     dirs := GameDataDirs()
+    files := GameFilesRead()
+    fresh := Map()
+    misses := 0
     add(id, title, emulator, system, seconds, last, count, launch, cover, details := 0, showPath := "") {
         index[id] := Map("emulator", emulator, "title", title, "launch", launch, "cover", cover,
             "details", IsObject(details) ? details : Map(), "show", showPath)
-        json .= (json = "" ? "" : ",") '{"id":' JsonQuote(id) ',"title":' JsonQuote(SubStr(title, 1, 160))
-            . ',"emulator":' JsonQuote(emulator) ',"system":' JsonQuote(SubStr(system, 1, 80))
-            . ',"seconds":' seconds ',"last":' JsonQuote(last) ',"plays":' count
-            . ',"launchable":' (IsObject(launch) ? "true" : "false")
-            . ',"installed":' (IsObject(launch) && launch.Has("installed") && !launch["installed"] ? "false" : "true")
-            . ',"cover":' (cover != "" ? "true" : "false")
-            . ',"coverAngled":' (IsAngledCover(emulator, cover) ? "true" : "false") '}'
+        json .= (json = "" ? "" : ",") GameLibraryItemJson(id, title, emulator, system, seconds, last, count,
+            IsObject(launch), !(IsObject(launch) && launch.Has("installed") && !launch["installed"]),
+            cover != "", IsAngledCover(emulator, cover))
     }
 
     ; RetroArch: runtime logs (play time), joined to history (how to launch).
@@ -206,9 +211,16 @@ BuildGameLibrary() {
             if (A_Index > 2000)
                 break
             try {
-                log := ParseRetroArchRuntime(FileRead(A_LoopFileFullPath, "UTF-8"))
-                if !log
-                    continue
+                stamp := A_LoopFileTimeModified "/" A_LoopFileSize
+                log := KnownGameFile(files, A_LoopFileFullPath, "rt", stamp)
+                if !log {
+                    misses++
+                    log := ParseRetroArchRuntime(FileRead(A_LoopFileFullPath, "UTF-8"))
+                    if !log
+                        continue
+                    log := RuntimeGameFile(log, stamp)
+                }
+                fresh[A_LoopFileFullPath] := log
                 SplitPath(A_LoopFileFullPath, , &folder, , &base)
                 SplitPath(folder, &core)
                 if !played.Has(base)
@@ -309,7 +321,14 @@ BuildGameLibrary() {
                 Loop Files library "\steamapps\appmanifest_*.acf" {
                     if (A_Index > 2000)
                         break
-                    manifest := ParseSteamManifest(FileRead(A_LoopFileFullPath, "UTF-8"))
+                    stamp := A_LoopFileTimeModified "/" A_LoopFileSize
+                    known := KnownGameFile(files, A_LoopFileFullPath, "mf", stamp)
+                    if !known {
+                        misses++
+                        known := ManifestGameFile(ParseSteamManifest(FileRead(A_LoopFileFullPath, "UTF-8")), stamp)
+                    }
+                    fresh[A_LoopFileFullPath] := known
+                    manifest := GameFileManifest(known)
                     appid := manifest.Has("appid") ? manifest["appid"] : ""
                     name := manifest.Has("name") ? manifest["name"] : ""
                     if (!RegExMatch(appid, "^\d{1,10}$") || name = "" || IsSteamTool(name) || seen.Has(appid))
@@ -352,19 +371,134 @@ BuildGameLibrary() {
     }
 
     ASCS_GameIndex := index
+    if (misses || fresh.Count != files.Count)
+        GameFilesWrite(fresh)
     return "[" json "]"
 }
 
+; The records of the files read before, from data\games-files.txt once a run.
+GameFilesRead() {
+    global ASCS_GameFiles, ASCS_GameFilesFile
+    if IsObject(ASCS_GameFiles)
+        return ASCS_GameFiles
+    ASCS_GameFiles := Map()
+    try {
+        if (FileExist(ASCS_GameFilesFile) && FileGetSize(ASCS_GameFilesFile) <= 4000000)
+            ASCS_GameFiles := ParseGameFilesCache(FileRead(ASCS_GameFilesFile, "UTF-8"))
+    } catch as err {
+        WriteLog("Games: the record of files read before was unreadable: " err.Message)
+    }
+    return ASCS_GameFiles
+}
+
+; Keeps this build's records, for the next build and the next start.
+GameFilesWrite(fresh) {
+    global ASCS_GameFiles, ASCS_GameFilesFile
+    ASCS_GameFiles := fresh
+    WriteGameFileText(ASCS_GameFilesFile, GameFilesCacheText(fresh), "the record of files read")
+}
+
+; A games file written whole or not at all; a failure is logged, not thrown.
+WriteGameFileText(path, text, what) {
+    try {
+        try FileDelete(path ".tmp")
+        FileAppend(text, path ".tmp", "UTF-8-RAW")
+        FileMove(path ".tmp", path, 1)
+    } catch as err {
+        WriteLog("Games: " what " couldn't be saved: " err.Message)
+    }
+}
+
 SendGames() {
-    global ASCS_GameLibraryJson, ASCS_GameLibraryStamp, ASCS_ShowCovers
+    global ASCS_GameLibraryBuilt, ASCS_GameLibraryStamp
+    if (!ASCS_GameLibraryBuilt && ShowSavedGameLibrary())
+        return
     ; Rebuilt at most every 30 seconds; the binary game lists are cached
     ; separately until they change.
-    stamp := A_TickCount // 30000
-    if (ASCS_GameLibraryStamp != stamp) {
-        ASCS_GameLibraryJson := BuildGameLibrary()
-        ASCS_GameLibraryStamp := stamp
-    }
+    if (ASCS_GameLibraryStamp != A_TickCount // 30000)
+        BuildGamesNow()
+    SendGamesMessage()
+}
+
+SendGamesMessage() {
+    global ASCS_GameLibraryJson, ASCS_ShowCovers
     SendToFrontend('{"type":"games","covers":' (ASCS_ShowCovers ? "true" : "false") ',"items":' ASCS_GameLibraryJson '}')
+}
+
+; Builds the library now and saves its list; true when the list differs from
+; the one the page was last sent.
+BuildGamesNow() {
+    global ASCS_GameLibraryJson, ASCS_GameLibraryStamp, ASCS_GameLibraryBuilt, ASCS_GameLibraryUseSaved
+    global ASCS_GameLibrarySaved, ASCS_GameLibraryFile
+    json := BuildGameLibrary()
+    changed := json != ASCS_GameLibraryJson
+    ASCS_GameLibraryJson := json
+    ASCS_GameLibraryStamp := A_TickCount // 30000
+    ASCS_GameLibraryBuilt := true
+    ASCS_GameLibraryUseSaved := false
+    if (json != ASCS_GameLibrarySaved) {
+        ASCS_GameLibrarySaved := json
+        WriteGameFileText(ASCS_GameLibraryFile, json, "the game list")
+    }
+    return changed
+}
+
+; Start-up (2.17.0): the list the last build saved is shown at once, and the
+; library is built 20 s later, once start-up has settled. Built at sign-in,
+; it held Maestro for over 6 s, with nothing in Windows' file cache. False when
+; there's no saved list to show: the library is built now, as before.
+ShowSavedGameLibrary() {
+    global ASCS_GameLibraryUseSaved, ASCS_GameLibraryFile, ASCS_GameLibraryJson, ASCS_GameSavedTitles, ASCS_GameLibrarySaved
+    if !ASCS_GameLibraryUseSaved
+        return false
+    if !ASCS_GameSavedTitles.Count {
+        ASCS_GameLibraryUseSaved := false
+        text := ""
+        try {
+            if (FileExist(ASCS_GameLibraryFile) && FileGetSize(ASCS_GameLibraryFile) <= 4000000)
+                text := FileRead(ASCS_GameLibraryFile, "UTF-8")
+        } catch as err {
+            WriteLog("Games: the saved game list was unreadable: " err.Message)
+        }
+        titles := text != "" ? SavedGameTitles(text) : ""
+        if (!IsObject(titles) || !titles.Count)
+            return false
+        ASCS_GameLibraryJson := text
+        ASCS_GameLibrarySaved := text
+        ASCS_GameSavedTitles := titles
+        ASCS_GameLibraryUseSaved := true
+        SetTimer(BuildGamesLater, -20000)
+    }
+    SendGamesMessage()
+    return true
+}
+
+; The build start-up put off; the page gets the list again only if it changed.
+; Logged like a slow request when it takes a second or more.
+BuildGamesLater() {
+    global ASCS_GameLibraryBuilt
+    if ASCS_GameLibraryBuilt
+        return
+    started := A_TickCount
+    changed := BuildGamesNow()
+    NoteSlowMessage("BuildGameLibrary", A_TickCount - started)
+    if changed
+        SendGamesMessage()
+}
+
+; The library's index, built first while start-up's saved list is shown. Given
+; an id from that list, false when the build gives it to another game (RetroArch
+; games are numbered in order, so one added since shifts them): Play can't
+; start the wrong game. The new list is sent when it changed.
+EnsureGameLibrary(id := "") {
+    global ASCS_GameLibraryBuilt, ASCS_GameSavedTitles, ASCS_GameIndex
+    if ASCS_GameLibraryBuilt
+        return true
+    if BuildGamesNow()
+        SendGamesMessage()
+    if (id = "" || !ASCS_GameSavedTitles.Has(id))
+        return true
+    return ASCS_GameIndex.Has(id) && SubStr(ASCS_GameIndex[id]["title"], 1, 160) == ASCS_GameSavedTitles[id]
 }
 
 LaunchGame(id) {
@@ -372,6 +506,8 @@ LaunchGame(id) {
 
     try {
         id := ValidateGameId(id)
+        if !EnsureGameLibrary(id)
+            throw Error("The game list has just been updated. Choose the game again.")
         if !ASCS_GameIndex.Has(id)
             throw Error("That game is no longer in the library.")
         game := ASCS_GameIndex[id]
@@ -548,7 +684,7 @@ SendGameDetails(id) {
     global ASCS_GameIndex
     try {
         id := ValidateGameId(id)
-        if !ASCS_GameIndex.Has(id)
+        if !EnsureGameLibrary(id) || !ASCS_GameIndex.Has(id)
             return
         game := ASCS_GameIndex[id]
         fields := ""
@@ -570,7 +706,7 @@ ShowGameFile(id) {
     global ASCS_GameIndex
     try {
         id := ValidateGameId(id)
-        if !ASCS_GameIndex.Has(id)
+        if !EnsureGameLibrary(id) || !ASCS_GameIndex.Has(id)
             return
         show := ASCS_GameIndex[id]["show"]
         if (show = "" || InStr(show, '"') || !FileExist(show))
@@ -592,6 +728,7 @@ SendCovers(content) {
     global ASCS_GameIndex, ASCS_ShowCovers, ASCS_CoverQueue
     if !ASCS_ShowCovers
         return
+    EnsureGameLibrary()
     for id in StrSplit(content, ",") {
         if (A_Index > 40)
             break

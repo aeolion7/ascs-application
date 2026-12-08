@@ -249,6 +249,10 @@ $checks = [ordered]@{
     # 2.16.0: a launch waits 30 s for its window, isn't started again meanwhile, and Vivaldi says it's still opening.
     "a launch waits 30 s for its window" = ($launching -match '(?m)^global ASCS_LaunchWait := 30000\s*$' -and (Get-FunctionBody $launching 'RunAndActivate') -match 'LaunchPending\(ASCS_LaunchesPending, target, A_TickCount\)')
     "and tries again to bring it forward" = ((Get-FunctionBody $launching 'WaitForApplicationWindow') -match 'LaunchRetry\(tries, A_TickCount, deadline\)')
+    # 2.17.0: a window that opens on another desktop is found (AutoHotkey counts it as
+    # hidden, so a plain WinExist never saw it) and Maestro goes there.
+    "a launched window on another desktop is found" = ((Get-FunctionBody $launching 'WaitForApplicationWindow') -match 'LaunchedWindow\(pid, fallbackWindow\)' -and (Get-FunctionBody $launching 'WaitForApplicationWindow') -notmatch 'WinExist\(' -and (Get-FunctionBody $launching 'LaunchedWindow') -match '(?s)DetectHiddenWindows\(true\).*PickLaunchedWindow\(entries\)')
+    "and Maestro goes to its desktop" = ((Get-FunctionBody $launching 'WaitForApplicationWindow') -match 'IsCloakedByShell\(hwnd\)\s+ActivateLaunchedElsewhere\(hwnd, foregroundAtLaunch\)' -and (Get-FunctionBody $launching 'ActivateLaunchedElsewhere') -match '(?s)GetForegroundWindow.*?ActivateWindow\(hwnd\)')
     "Vivaldi pressed again while opening isn't launched again" = ((Get-FunctionBody $launching 'LaunchVivaldi') -match '(?s)LaunchPending\(.*?ShowNotice\("Vivaldi is still opening\."\).*?FocusVivaldiWindow\(')
     # 2.14.7: the window goes no smaller than the pages are laid out for, one setting
     # that the window and the check on every show both read.

@@ -415,7 +415,8 @@ ValidateExerciseId(id) {
 ; title (1 to 60 characters, no control characters or double quotes); its
 ; kind (species 1 to 5 with the cantus below or above, four parts from
 ; numerals, a figured bass or a soprano, or a cantus firmus to write); its
-; key (fifths and mode); for four parts, its numerals (2 to 32, each a
+; key (fifths and mode); for four parts, perhaps (2.17.0) a meter other
+; than 4/4 (3/4 or 2/4), then its numerals (2 to 32, each a
 ; numeral with its quality, figure and target) and (2.16.0) perhaps each
 ; chord's length (w, h., h or q, one a numeral); then a line a voice (two for
 ; species, four for four parts, one for a cantus firmus): its
@@ -424,7 +425,7 @@ ValidateExerciseId(id) {
 ; are separated by tabs. Returns the text with plain line breaks.
 ValidateExerciseText(text) {
     lines := StrSplit(Trim(StrReplace(text, "`r`n", "`n"), "`n"), "`n")
-    if (lines.Length < 5 || lines.Length > 14 || lines[1] !== "Maestro exercise 1")
+    if (lines.Length < 5 || lines.Length > 15 || lines[1] !== "Maestro exercise 1")
         throw Error("An exercise is malformed.")
     title := lines[2]
     if (title = "" || Trim(title) !== title || StrLen(title) > 60 || RegExMatch(title, '[\x00-\x1F\x7F"]'))
@@ -461,6 +462,14 @@ ValidateExerciseText(text) {
         if !((kind[2] == "species" && lines[5] == "style`trenaissance") || (kind[2] == "fourpart" && lines[5] == "style`tbach"))
             throw Error("An exercise's style isn't one Maestro knows.")
         styleLine := lines.RemoveAt(5)
+    }
+    ; A meter other than 4/4 (2.17.0), for four parts, before the numerals.
+    ; The lines after it move down one.
+    meterLine := ""
+    if (voices = 4 && lines.Length >= 5 && SubStr(lines[5], 1, 6) == "meter`t") {
+        if !RegExMatch(lines[5], "^meter\t[23]/4$")
+            throw Error("An exercise's meter isn't one Maestro knows.")
+        meterLine := lines.RemoveAt(5)
     }
     if (voices = 4) {
         fields := StrSplit(lines[5], "`t")
@@ -560,6 +569,8 @@ ValidateExerciseText(text) {
         lines.InsertAt(6, phrasesLine)
     if (rhythmLine != "")
         lines.InsertAt(6, rhythmLine)
+    if (meterLine != "")
+        lines.InsertAt(5, meterLine)
     if (styleLine != "")
         lines.InsertAt(5, styleLine)
     return JoinArray(lines, "`n")
@@ -1752,6 +1763,125 @@ ValidateGameId(id) {
     if !RegExMatch(id, "^(ra:\d{1,5}|ps2:[A-Za-z0-9-]{1,32}|gc:[A-Z0-9]{6}|st:\d{1,10})$")
         throw Error("Invalid game id.")
     return id
+}
+
+; ------------------------------------------------------------ The saved game list (2.17.0)
+; Start-up shows the list the last build saved in data\games-library.json and
+; builds the library later; these keep what's written and what's read in step.
+
+; One game as the page gets it, in the library's list.
+GameLibraryItemJson(id, title, emulator, system, seconds, last, count, launchable, installed, cover, coverAngled) {
+    return '{"id":' JsonQuote(id) ',"title":' JsonQuote(SubStr(title, 1, 160))
+        . ',"emulator":' JsonQuote(emulator) ',"system":' JsonQuote(SubStr(system, 1, 80))
+        . ',"seconds":' seconds ',"last":' JsonQuote(last) ',"plays":' count
+        . ',"launchable":' (launchable ? "true" : "false")
+        . ',"installed":' (installed ? "true" : "false")
+        . ',"cover":' (cover ? "true" : "false")
+        . ',"coverAngled":' (coverAngled ? "true" : "false") '}'
+}
+
+; A saved list's ids and titles, a Map of one to the other, when it's a list
+; of GameLibraryItemJson's items and nothing else; "" otherwise, so a file
+; changed by hand is never sent to the page.
+SavedGameTitles(text) {
+    static str := '"(?:[^"\\\x00-\x1F]|\\.)*"'
+    static bool := "(?:true|false)"
+    static item := 'A)\{"id":"(ra:\d{1,5}|ps2:[A-Za-z0-9-]{1,32}|gc:[A-Z0-9]{6}|st:\d{1,10})","title":(' str
+        . '),"emulator":"(?:retroarch|pcsx2|dolphin|steam)","system":' str ',"seconds":\d{1,12},"last":' str
+        . ',"plays":\d{1,9},"launchable":' bool ',"installed":' bool ',"cover":' bool ',"coverAngled":' bool '\}'
+    size := StrLen(text)
+    if (size < 2 || size > 4000000 || SubStr(text, 1, 1) != "[" || SubStr(text, -1) != "]")
+        return ""
+    titles := Map()
+    at := 2
+    if (size = 2)
+        return titles
+    loop {
+        if !RegExMatch(text, item, &m, at) || titles.Has(m[1])
+            return ""
+        titles[m[1]] := JsonUnescape(SubStr(m[2], 2, -1))
+        at += m.Len
+        next := SubStr(text, at, 1)
+        if (next = "]")
+            return at = size ? titles : ""
+        if (next != ",")
+            return ""
+        at++
+    }
+}
+
+; ---- Game records read before (2.17.0)
+; What the last build read from each RetroArch runtime log and Steam app
+; manifest, kept in data\games-files.txt, so a build reads only the files whose
+; stamp changed: the modified time and size Loop Files gives without opening
+; them. Tab-separated, a line a file:
+;   Maestro game files 1
+;   rt <path> <stamp> <seconds> <last> <count>
+;   mf <path> <stamp> <appid> <name> <LastPlayed> <installdir> <SizeOnDisk>
+; Read back as a Map of path to a Map of "kind", "stamp" and the fields; a line
+; out of place is passed over, and its file read again.
+ParseGameFilesCache(text) {
+    entries := Map()
+    lines := StrSplit(text, "`n", "`r")
+    if (lines[1] != "Maestro game files 1")
+        return entries
+    for line in lines {
+        if (A_Index = 1)
+            continue
+        if (A_Index > 10001)
+            break
+        f := StrSplit(line, "`t")
+        if (f.Length < 3 || f[2] = "" || !RegExMatch(f[3], "^\d{14}/\d{1,15}$"))
+            continue
+        if (f[1] = "rt" && f.Length = 6 && RegExMatch(f[4], "^\d{1,12}$") && RegExMatch(f[6], "^\d{1,9}$")
+            && RegExMatch(f[5], "^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)?$"))
+            entries[f[2]] := Map("kind", "rt", "stamp", f[3], "seconds", Integer(f[4]), "last", f[5], "count", Integer(f[6]))
+        else if (f[1] = "mf" && f.Length = 8)
+            entries[f[2]] := Map("kind", "mf", "stamp", f[3], "appid", f[4], "name", f[5], "LastPlayed", f[6], "installdir", f[7], "SizeOnDisk", f[8])
+    }
+    return entries
+}
+
+; The file ParseGameFilesCache reads; tabs and line breaks in a value become spaces.
+GameFilesCacheText(entries) {
+    clean := value => RegExReplace(value, "[\t\r\n]", " ")
+    text := "Maestro game files 1`n"
+    for path, e in entries {
+        if (e["kind"] = "rt")
+            text .= "rt`t" clean(path) "`t" e["stamp"] "`t" e["seconds"] "`t" clean(e["last"]) "`t" e["count"] "`n"
+        else if (e["kind"] = "mf")
+            text .= "mf`t" clean(path) "`t" e["stamp"] "`t" clean(e["appid"]) "`t" clean(e["name"]) "`t" clean(e["LastPlayed"])
+                . "`t" clean(e["installdir"]) "`t" clean(e["SizeOnDisk"]) "`n"
+    }
+    return text
+}
+
+; A file's record from before, when it's of that kind and its stamp hasn't
+; changed; "" when the file must be read.
+KnownGameFile(entries, path, kind, stamp) {
+    if !entries.Has(path)
+        return ""
+    entry := entries[path]
+    return entry["kind"] = kind && entry["stamp"] = stamp ? entry : ""
+}
+
+; A runtime log's record, from ParseRetroArchRuntime's result.
+RuntimeGameFile(log, stamp) => Map("kind", "rt", "stamp", stamp, "seconds", log["seconds"], "last", log["last"], "count", log["count"])
+
+; An app manifest's record, from ParseSteamManifest's fields, and those fields
+; back from it (only the ones the library uses, and only those it had).
+ManifestGameFile(manifest, stamp) {
+    entry := Map("kind", "mf", "stamp", stamp)
+    for key in ["appid", "name", "LastPlayed", "installdir", "SizeOnDisk"]
+        entry[key] := manifest.Has(key) ? manifest[key] : ""
+    return entry
+}
+GameFileManifest(entry) {
+    manifest := Map()
+    for key in ["appid", "name", "LastPlayed", "installdir", "SizeOnDisk"]
+        if (entry[key] != "")
+            manifest[key] := entry[key]
+    return manifest
 }
 
 ; ------------------------------------------------------------ Steam (1.7.0)
@@ -4184,3 +4314,16 @@ LaunchPending(pending, target, now) => pending.Has(target) && now < pending[targ
 ; Whether to try again to bring a launched window forward, after try number
 ; `tries` failed: three tries in all, each with a second to spare before the wait ends.
 LaunchRetry(tries, now, deadline) => tries < 3 && now + 1000 < deadline
+; Which of a launch's windows to bring forward (2.17.0), or 0: a main window
+; on this desktop, else a main window on another (cloaked by the shell, 2),
+; else any window shown on this desktop, as before 2.17.0. A window hidden, or
+; cloaked otherwise (a suspended app's), never counts; nor does anything but a
+; main window on another desktop, so a helper there can't switch desktops.
+; Each is a Map of "hwnd", "visible", "cloak" and "main".
+PickLaunchedWindow(windows) {
+    for rank in [[true, 0], [true, 2], [false, 0]]
+        for window in windows
+            if (window["visible"] && window["cloak"] = rank[2] && (window["main"] || !rank[1]))
+                return window["hwnd"]
+    return 0
+}

@@ -2130,6 +2130,17 @@
                             $("cpNewStart").click();
                             checks.push(["any minor key draws one of the fifteen", cp.exercise.score.key.mode === "minor" && MaestroCounterpoint.FOURPART_KEYS.minor.some(tonic => cp.exercise.title.endsWith(`${tonic} minor`)) ? [] : [cp.exercise.title]]);
                             cpNew.key = "major:C";
+                            // 2.17.0: the meter, chosen in New Exercise: the exercise in it, said in its facts and kept.
+                            toggleConsPopover("cpMenu", true);
+                            $("cpMenuNew").click();
+                            $("cpNewMeter").querySelector('[data-meter="3/4"]').click();
+                            const meterPressed = $("cpNewMeter").querySelector('[aria-pressed="true"]')?.dataset.meter;
+                            $("cpNewStart").click();
+                            checks.push(["Start makes it in the meter chosen, 3/4, said in its facts and kept", meterPressed === "3/4" && cp.exercise.score.meter.beats === 3 && $("cpFacts").textContent.includes("3/4") && cpText().includes("meter\t3/4") && MaestroCounterpoint.readExercise(cpText())?.score.meter.beats === 3 ? [] : [meterPressed, cp.exercise.score.meter.beats, $("cpFacts").textContent]]);
+                            toggleConsPopover("cpMenu", true);
+                            $("cpMenuNew").click();
+                            $("cpNewMeter").querySelector('[data-meter="4/4"]').click();
+                            toggleConsPopover("cpNew", false);
                             // 2.16.0: the harmonic rhythm. Drawn at random, so what's checked is what every draw has.
                             toggleConsPopover("cpMenu", true);
                             $("cpMenuNew").click();
@@ -2443,7 +2454,7 @@
                             toggleConsPopover("cpMenu", true);
                             $("cpMenuNew").click();
                             $("cpNewKind").querySelector('[data-kind="melody"]').click();
-                            checks.push(["Melody offers a mode, a key, an instrument and bars", !$("cpNewCantusFields").hidden && $("cpNewFinalLabel").textContent === "Key" && !$("cpNewInstrumentField").hidden && !$("cpNewBarsField").hidden && $("cpNewClefField").hidden && $("cpNewLengthField").hidden ? [] : ["fields"]]);
+                            checks.push(["Melody offers a mode, a key, an instrument, bars and (2.17.0) a meter", !$("cpNewCantusFields").hidden && $("cpNewFinalLabel").textContent === "Key" && !$("cpNewInstrumentField").hidden && !$("cpNewBarsField").hidden && !$("cpNewMelodyMeterField").hidden && $("cpNewClefField").hidden && $("cpNewLengthField").hidden ? [] : ["fields"]]);
                             $("cpNewMode").value = "major";
                             $("cpNewMode").dispatchEvent(new Event("change"));
                             $("cpNewFinal").value = "C";
@@ -2464,6 +2475,20 @@
                             $("cpMotifHow").dispatchEvent(new Event("change"));
                             $("cpMotifWrite").click();
                             checks.push(["Write it after: the motif a step higher in bar 2, with Undo", cpNotes().split(" ").slice(4, 8).join(" ") === "D5 E5 F5 D5" && $("toast").textContent.includes("from bar 2") ? [] : [cpNotes()]]);
+                            // 2.17.0: a motif of sixty-fourths can't be halved, and the toast says a sixty-fourth is the shortest.
+                            const wroteUp = cp.exercise;
+                            const shortNote = (text, d) => ({ p: text && MaestroNotation.parsePitch(text), d, dot: false, tie: false });
+                            const laterBars = MaestroNotation.voicesOf(wroteUp.score)[0].notes.slice(4);
+                            cp.exercise = MaestroCounterpoint.withMelodyNotes(wroteUp, [shortNote("C5", "f"), shortNote("D5", "f"), ...["t", "s", "e", "q", "h"].map(d => shortNote(null, d)), ...laterBars]);
+                            $("cpMotifHow").value = "diminish";
+                            $("cpMotifHow").dispatchEvent(new Event("change"));
+                            const shortBefore = cp.exercise;
+                            $("cpMotifWrite").click();
+                            checks.push(["Diminution of sixty-fourths writes nothing, and says a sixty-fourth is the shortest note", cp.exercise === shortBefore && $("toast").textContent.includes("shortest note is a sixty-fourth") ? [] : [$("toast").textContent]]);
+                            cp.exercise = wroteUp;
+                            $("cpMotifHow").value = "up";
+                            $("cpMotifHow").dispatchEvent(new Event("change"));
+                            renderCounterpoint();
                             const showOff = $("cpShowName").textContent;
                             $("cpChords").querySelector('[data-chords="1"]').click();
                             checks.push(["Show reads as a phrase: Melody only, then Chords; its words can't be selected by a double-click", showOff === "Melody only" && $("cpShowName").textContent === "Chords" && getComputedStyle($("cpShowButton")).userSelect === "none" ? [] : [showOff, $("cpShowName").textContent, getComputedStyle($("cpShowButton")).userSelect]]);
@@ -2548,6 +2573,30 @@
                             cpTap.sound = tapped;
                             finishCpTap(tapped);
                             checks.push(["the taps become bar 4's rhythm, with Undo", rhythmLine().endsWith("-q -e -e -h") && $("toast").textContent.includes("Tapped bar 4") ? [] : [rhythmLine()]]);
+                            // 2.17.0: a melody in 3/4: its bars, rhythms, taps and chords in its meter.
+                            toggleConsPopover("cpMenu", true);
+                            $("cpMenuNew").click();
+                            $("cpNewMelodyMeter").querySelector('[data-meter="3/4"]').click();
+                            const melodyMeterPressed = $("cpNewMelodyMeter").querySelector('[aria-pressed="true"]')?.dataset.meter;
+                            $("cpNewStart").click();
+                            checks.push(["2.17.0: Start makes the melody in 3/4, said in its facts and kept", melodyMeterPressed === "3/4" && cp.exercise.kind === "melody" && cp.exercise.score.meter.beats === 3 && cpNotes() === Array(12).fill("-").join(" ") && $("cpFacts").textContent.includes("C major · 3/4") && cpText().includes("meter\t3/4") ? [] : [melodyMeterPressed, $("cpFacts").textContent, cpNotes()]]);
+                            strip(1).dispatchEvent(new MouseEvent("click", { bubbles: true }));
+                            const waltzRhythms = [...$("cpRhythms").querySelectorAll("[data-rhythm]")].length;
+                            $("cpRhythms").querySelector('[data-rhythm="0"]').click();
+                            checks.push(["the bar's rhythms are 3/4's; the first, a dotted half, fills bar 2", waltzRhythms === MaestroCounterpoint.BAR_RHYTHMS[3].length && rhythmLine() === "-q -q -q -h. -q -q -q -q -q -q" ? [] : [waltzRhythms, rhythmLine()]]);
+                            const waltzTapped = { taps: [0, 4].map(eighth => eighth * 0.25 + 0.02), from: 2, bars: 1, beat: 0.5, phase: "tap", timers: [], out: null, start: 1 };
+                            cpTap.sound = waltzTapped;
+                            finishCpTap(waltzTapped);
+                            checks.push(["taps fill a bar of three beats", rhythmLine() === "-q -q -q -h. -h -q -q -q -q" ? [] : [rhythmLine()]]);
+                            key("Escape");
+                            cpMelody.chords = "2";
+                            renderCounterpoint();
+                            checks.push(["chords: in 3/4, one a bar, Two a bar not offered", $("cpChords").querySelector('[data-chords="2"]').hidden && $("cpChords").querySelector('[data-chords="1"]').getAttribute("aria-pressed") === "true" ? [] : ["chords"]]);
+                            cpMelody.chords = "off";
+                            toggleConsPopover("cpMenu", true);
+                            $("cpMenuNew").click();
+                            $("cpNewMelodyMeter").querySelector('[data-meter="4/4"]').click();
+                            toggleConsPopover("cpNew", false);
                         } finally {
                             window.print = realPrint;
                             stopCpPlaying();

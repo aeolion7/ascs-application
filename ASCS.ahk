@@ -15,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.16.0
+; Version 2.17.0
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -25,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.16.0"
+global ASCS_Version := "2.17.0"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"
@@ -98,6 +98,15 @@ global ASCS_GameIndex := Map()
 global ASCS_GameListCache := Map()
 global ASCS_GameLibraryJson := "[]"
 global ASCS_GameLibraryStamp := ""
+; 2.17.0: start-up shows the last build's list and builds 20 s later; each
+; build reads only the record files whose stamp changed.
+global ASCS_GameLibraryFile := ASCS_DataDir "\games-library.json"
+global ASCS_GameFilesFile := ASCS_DataDir "\games-files.txt"
+global ASCS_GameLibraryBuilt := false       ; built since the start (the index too)
+global ASCS_GameLibraryUseSaved := true     ; until built or settings change
+global ASCS_GameSavedTitles := Map()        ; id -> title, of the saved list shown
+global ASCS_GameLibrarySaved := ""          ; the list as last saved
+global ASCS_GameFiles := ""                 ; path -> record, once read
 global ASCS_SecretsFile := ASCS_DataDir "\secrets.ini"
 global ASCS_RetroAchievementsAt := 0
 global ASCS_RetroAchievementsCache := Map()

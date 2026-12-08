@@ -119,4 +119,29 @@
     equal("melody: its last bar's rhythm too", N.voicesOf(C.setBarRhythm(fresh, 3, ["w"]).score)[0].notes.length, 13);
     equal("melody: no model answer", C.modelAnswer(fresh), null);
     equal("melody: its degrees beneath", C.analysisLine(C.withMelodyNotes(fresh, ["D5", "E5", "F5", "D5"].map(q))).map(each => each.text).join(" "), "1 2 3 1");
+
+    // Melodies in 3/4 and 2/4 (2.17.0).
+    const waltz = C.melodyExercise({ tonic: "D", mode: "dorian", instrument: "flute", bars: 4, meter: "3/4" });
+    check("meter: four bars of 3/4, three quarters each", waltz.score.meter.beats === 3 && N.voicesOf(waltz.score)[0].notes.length === 12 && C.rhythmBars(waltz) === 4);
+    check("meter: 2/4 too; a meter not offered is refused", N.voicesOf(C.melodyExercise({ bars: 3, meter: "2/4" }).score)[0].notes.length === 6 && C.melodyExercise({ meter: "6/8" }) === null);
+    const waltzLine = C.withMelodyNotes(waltz, ["D5", "E5", "F5", "G5", "A5", "G5"].map(q));
+    equal("meter: kept with new notes", waltzLine.score.meter.beats, 3);
+    const waltzKept = C.readExercise(C.exerciseText(waltzLine));
+    check("meter: saved and read back", C.exerciseText(waltzLine).includes("\nmeter\t3/4\n") && waltzKept?.score.meter.beats === 3 && lineOf(waltzKept) === lineOf(waltzLine));
+    check("meter: 4/4 says nothing, as before", !C.exerciseText(two).includes("meter"));
+    equal("meter: a meter not offered is refused when read", C.readExercise(C.exerciseText(waltzLine).replace("meter\t3/4", "meter\t6/8")), null);
+    check("meter: each bar rhythm offered fills its bar", [3, 2].every(beats => C.BAR_RHYTHMS[beats].every(pattern => pattern.reduce((sum, code) => sum + N.lengthOf({ d: code[0], dot: code.endsWith(".") }), 0) === beats * 2)) && C.BAR_RHYTHMS[4] === C.FIFTH_BARS);
+    equal("meter: the rhythms offered by the melody's meter", C.barRhythms(waltz), C.BAR_RHYTHMS[3]);
+    equal("meter: a dotted half fills a bar of 3/4", lineOf(C.setBarRhythm(waltzLine, 0, ["h."])).split(" ").slice(0, 3).join(" "), "D5h. G5q A5q");
+    check("meter: a 4/4 bar's rhythm doesn't fit 3/4", C.setBarRhythm(waltzLine, 0, ["h", "h"]) === waltzLine && C.setBarRhythm(waltzLine, 0, ["w"]) === waltzLine);
+    equal("meter: a half note on the second beat fits", lineOf(C.setNoteLength(waltzLine, 1, "h")).split(" ").slice(0, 3).join(" "), "D5q E5h G5q");
+    equal("meter: but not on the third, across the bar line", C.setNoteLength(waltzLine, 2, "h"), null);
+    equal("meter: a bar cleared is three beats", lineOf(C.clearBars(waltzLine, 1)), "D5q E5q F5q rq rq rq");
+    const waltzLeap = C.check(C.withMelodyNotes(waltz, ["D5", "E5", "F5", "C4"].map(q))).find(each => each.rule === "leap");
+    equal("meter: bars counted in 3/4", waltzLeap?.bar, 2);
+    equal("meter: taps cut at 3/4's bar line", JSON.stringify(C.rhythmFromTaps([0, 4, 8], 2, 6)), JSON.stringify([{ pattern: ["h", "q"], rests: [] }, { pattern: ["q", "h"], rests: [0] }]));
+    equal("meter: a chord a bar of 3/4", L.harmonize(["D4", "F4", "A4", "C4", "E4", "G4"].map(q), { fifths: 0, mode: "major" }, { bar: 6 }).map(chord => chord.name).join(" "), "Dm C");
+    const e = text => ({ ...q(text), d: "e" });
+    const offbeat = [...["C4", "E4", "G4"].map(q), ...["D4", "A4", "G4", "G4", "F4", "D4"].map(e), ...["G4", "B4", "D5", "C5", "G4", "C4"].map(q)];
+    equal("meter: in 3/4 the half bar falls off the beat and counts no more than another eighth", L.harmonize(offbeat, { fifths: 0, mode: "major" }, { bar: 6 }).map(chord => chord.name).join(" "), "C Dm G C");
 })();

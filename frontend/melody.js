@@ -203,7 +203,8 @@ globalThis.MaestroMelody = (() => {
             const length = lengthOf(note);
             if (note.p) {
                 const which = Math.floor(at / slot);
-                const strong = at % bar === 0 ? 2 : at % (bar / 2) === 0 ? 1.5 : 1;
+                // The half bar counts when it falls on a beat (2.17.0: not in 3/4).
+                const strong = at % bar === 0 ? 2 : (bar / 2) % 2 === 0 && at % (bar / 2) === 0 ? 1.5 : 1;
                 const pc = modulo(midi(note.p), 12);
                 weights[which].set(pc, (weights[which].get(pc) ?? 0) + Math.min(length, slot) * strong);
             }

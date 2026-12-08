@@ -218,8 +218,9 @@ DoRoutineStep(step) {
             }
             return "there's no custom command named “" arg "”."
         case "game":
+            EnsureGameLibrary()
             if !ASCS_GameIndex.Has(arg)
-                BuildGameLibrary()
+                BuildGamesNow()
             if !ASCS_GameIndex.Has(arg)
                 return "that game isn't in the library."
             LaunchGame(arg)

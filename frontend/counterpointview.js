@@ -243,7 +243,12 @@ function renderCpMelodyTools() {
     $("cpMotifSize").value = String(cpMelody.size);
     $("cpMotifHow").value = cpMelody.how;
     $("cpMotifWrite").disabled = cpReadOnly();
-    document.querySelectorAll("#cpChords [data-chords]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.chords === cpMelody.chords)));
+    // Two a bar would split a beat in 3/4 (2.17.0): there, a chord a bar.
+    const triple = cp.exercise.score.meter.beats === 3;
+    document.querySelectorAll("#cpChords [data-chords]").forEach(button => {
+        button.hidden = triple && button.dataset.chords === "2";
+        button.setAttribute("aria-pressed", String(button.dataset.chords === cpChordsChoice()));
+    });
     $("cpChordsOpen").hidden = cpMelody.chords === "off";
     const transposes = MaestroMelody.transposes(cp.exercise.instrument);
     $("cpViewField").hidden = !transposes;
@@ -252,6 +257,9 @@ function renderCpMelodyTools() {
     const chords = cpMelody.chords === "off" ? "Melody only" : "Chords";
     $("cpShowName").textContent = transposes && cpMelody.view === "written" ? `${chords} \u00B7 Written` : chords;
 }
+
+// The chords chosen under a melody: in 3/4, a chord a bar for two (2.17.0).
+const cpChordsChoice = () => (cpMelody.chords === "2" && cp.exercise?.score.meter.beats === 3 ? "1" : cpMelody.chords);
 
 // The motif (from the bar selected) developed and written after it, with Undo.
 function developCpMotif() {
@@ -262,13 +270,15 @@ function developCpMotif() {
     const result = MaestroMelody.developMotif(notes, { from: cpBarOf(cp.at.index), size: cpMelody.size, how: cpMelody.how, fifths: exercise.score.key.fifths, bar: MaestroNotation.barLength(exercise.score.meter), most: MaestroCounterpoint.MELODY_BARS.max });
     const next = result && MaestroCounterpoint.withMelodyNotes(exercise, result.notes);
     if (!result || next === exercise) {
-        showToast(!MaestroMelody.barsOfNotes(notes).some((bar, index) => bar >= cpBarOf(cp.at.index) && bar < cpBarOf(cp.at.index) + cpMelody.size && notes[index].p)
-            ? "The motif's bars hold no notes yet." : cpMelody.how === "diminish" ? "Eighths can't be halved: Maestro's shortest note is an eighth."
+        const bars = MaestroMelody.barsOfNotes(notes, cpBarSize());
+        const motif = notes.filter((_, index) => bars[index] >= cpBarOf(cp.at.index) && bars[index] < cpBarOf(cp.at.index) + cpMelody.size);
+        showToast(!motif.some(note => note.p) ? "The motif's bars hold no notes yet."
+            : !MaestroMelody.develop(MaestroMelody.eventsOf(motif), cpMelody.how, exercise.score.key.fifths) ? "The motif can't be halved: Maestro's shortest note is a sixty-fourth."
             : `There's no room: a melody has at most ${MaestroCounterpoint.MELODY_BARS.max} bars.`);
         return;
     }
     const before = { exercise, at: cp.at };
-    const index = MaestroMelody.barsOfNotes(MaestroNotation.voicesOf(next.score)[0].notes).findIndex(bar => bar === result.from);
+    const index = MaestroMelody.barsOfNotes(MaestroNotation.voicesOf(next.score)[0].notes, cpBarSize()).findIndex(bar => bar === result.from);
     changeCp(next, { voice: 0, index: Math.max(0, index) });
     showToast(`Wrote the motif's ${how.label.toLowerCase()} from bar ${result.from + 1}.`, { label: "Undo", run: () => changeCp(before.exercise, before.at) });
 }
@@ -276,7 +286,7 @@ function developCpMotif() {
 function cpMelodyChords() {
     if (!cpIsMelody() || cpMelody.chords === "off") return [];
     const exercise = cp.exercise;
-    return MaestroMelody.harmonize(MaestroNotation.voicesOf(exercise.score)[0].notes, exercise.score.key, { per: Number(cpMelody.chords), bar: MaestroNotation.barLength(exercise.score.meter) });
+    return MaestroMelody.harmonize(MaestroNotation.voicesOf(exercise.score)[0].notes, exercise.score.key, { per: Number(cpChordsChoice()), bar: MaestroNotation.barLength(exercise.score.meter) });
 }
 
 // The chords made Progressions' sketch: a bar each (or two a bar), in the melody's key.
@@ -285,10 +295,10 @@ function openCpChordsInProgressions() {
     if (!chords.length) return;
     const key = cp.exercise.score.key;
     const scale = { major: "major", ionian: "major", minor: "minor", aeolian: "minor" }[key.mode] ?? key.mode;
-    const per = Number(cpMelody.chords);
+    const per = Number(cpChordsChoice());
     const bars = [];
     for (let at = 0; at < chords.length; at += per) bars.push(chords.slice(at, at + per).map(chord => chord.name));
-    const sketch = MaestroHarmony.cleanChart({ title: (cp.exercise.title || "Melody").slice(0, MaestroHarmony.CHART_LIMITS.title), root: MaestroNotation.keyTonic(key.fifths, key.mode), scale, beats: 4, sections: [{ name: "", repeat: 1, bars }] });
+    const sketch = MaestroHarmony.cleanChart({ title: (cp.exercise.title || "Melody").slice(0, MaestroHarmony.CHART_LIMITS.title), root: MaestroNotation.keyTonic(key.fifths, key.mode), scale, meter: `${cp.exercise.score.meter.beats}/${cp.exercise.score.meter.unit}`, sections: [{ name: "", repeat: 1, bars }] });
     if (!sketch) {
         showToast("Progressions can't hold these chords.");
         return;
@@ -573,7 +583,7 @@ function finishCpTap(sound) {
     if (cpTap.sound !== sound) return;
     stopCpTap();
     if (!cpIsShown()) return;
-    const rhythms = MaestroCounterpoint.rhythmFromTaps(sound.taps.map(time => time / (sound.beat / 2)), sound.bars);
+    const rhythms = MaestroCounterpoint.rhythmFromTaps(sound.taps.map(time => time / (sound.beat / 2)), sound.bars, cpBarSize());
     if (!rhythms) {
         showToast("No taps heard; the bars are as they were.");
         return;
@@ -1189,7 +1199,8 @@ function cpFacts(exercise) {
     if (exercise.kind === "melody") {
         const bars = MaestroNotation.bars(MaestroNotation.voicesOf(exercise.score)[0].notes, exercise.score.meter).bars.length;
         const instrument = MaestroMelody.instrumentOf(exercise.instrument);
-        return `Melody \u00B7 ${cpKeyName(key)}${instrument.id === "concert" ? "" : ` \u00B7 ${instrument.label}`} \u00B7 ${bars === 1 ? "1 bar" : `${bars} bars`}`;
+        const meter = exercise.score.meter.beats === 4 ? "" : ` \u00B7 ${exercise.score.meter.beats}/${exercise.score.meter.unit}`;
+        return `Melody \u00B7 ${cpKeyName(key)}${meter}${instrument.id === "concert" ? "" : ` \u00B7 ${instrument.label}`} \u00B7 ${bars === 1 ? "1 bar" : `${bars} bars`}`;
     }
     if (exercise.kind === "species") return `${CP_SPECIES_WORDS[exercise.species]} \u00B7 ${cpKeyName(key)} \u00B7 the cantus ${exercise.cantusBelow ? "below" : "above"}`;
     // A phrase by its cadence, a period by its kind (2.16.0).
@@ -1201,7 +1212,9 @@ function cpFacts(exercise) {
     const change = exercise.modulation;
     const way = { common: " by a common tone", enharmonic: " through an enharmonic pivot" }[change?.how] ?? "";
     const keys = change ? `${cpKeyName(key)} to ${cpKeyName(change.key)}${way}` : cpKeyName(key);
-    return `Four parts \u00B7 ${CP_FORM_WORDS[exercise.form]} \u00B7 ${keys}${phrases}`;
+    // A meter other than 4/4 (2.17.0).
+    const meter = exercise.score.meter.beats === 4 ? "" : ` \u00B7 ${exercise.score.meter.beats}/${exercise.score.meter.unit}`;
+    return `Four parts \u00B7 ${CP_FORM_WORDS[exercise.form]} \u00B7 ${keys}${meter}${phrases}`;
 }
 
 function renderCpVoices() {
@@ -1263,7 +1276,7 @@ function renderCpTools() {
         const tapping = cpTap.sound;
         $("cpBarTap").textContent = !tapping ? "Tap" : tapping.phase === "tap" ? "Tap with Space" : "Count in\u2026";
         $("cpBarTap").setAttribute("aria-pressed", String(Boolean(tapping)));
-        $("cpRhythms").replaceChildren(...MaestroCounterpoint.FIFTH_BARS.map((pattern, index) => {
+        $("cpRhythms").replaceChildren(...MaestroCounterpoint.barRhythms(exercise).map((pattern, index) => {
             const button = element("button", "cp-rhythm");
             button.type = "button";
             button.dataset.rhythm = String(index);
@@ -1533,7 +1546,7 @@ function renderCpMenu() {
 
 // ---- A new exercise
 
-const cpNew = { kind: "species", species: 1, cantus: "fux-dorian", below: true, form: "figured", key: "major:C", madeKey: "any", mode: "dorian", final: "D", clef: "treble", length: MaestroCounterpoint.CANTUS_LENGTH.usual, instrument: "concert", bars: MaestroCounterpoint.MELODY_BARS.usual, embellished: false, harmonic: "half", phrases: "phrase", cadence: "any", modulation: "none", modulationKinds: ["close"], chords: "key", families: ["secondary"], goals: "none", goalKinds: ["passing"] };
+const cpNew = { kind: "species", species: 1, cantus: "fux-dorian", below: true, form: "figured", key: "major:C", madeKey: "any", mode: "dorian", final: "D", clef: "treble", length: MaestroCounterpoint.CANTUS_LENGTH.usual, instrument: "concert", bars: MaestroCounterpoint.MELODY_BARS.usual, embellished: false, harmonic: "half", meter: "4/4", phrases: "phrase", cadence: "any", modulation: "none", modulationKinds: ["close"], chords: "key", families: ["secondary"], goals: "none", goalKinds: ["passing"] };
 const CP_MELODY_BARS = Object.freeze([2, 4, 8, 12, 16]);
 const CP_MODE_WORDS = { dorian: "Dorian", phrygian: "Phrygian", lydian: "Lydian", mixolydian: "Mixolydian", aeolian: "Aeolian", ionian: "Ionian", major: "Major", minor: "Minor" };
 
@@ -1591,6 +1604,7 @@ function renderCpNewPanel() {
     document.querySelectorAll("#cpNewForm [data-form]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.form === cpNew.form)));
     document.querySelectorAll("#cpNewTones [data-tones]").forEach(button => button.setAttribute("aria-pressed", String((button.dataset.tones === "given") === cpNew.embellished)));
     document.querySelectorAll("#cpNewHarmonic [data-harmonic]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.harmonic === cpNew.harmonic)));
+    document.querySelectorAll("#cpNewMeter [data-meter], #cpNewMelodyMeter [data-meter]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.meter === cpNew.meter)));
     $("cpNewTonesField").hidden = cpNew.form === "numerals";
     // A cadence for one phrase; a period's are a weaker one, then a perfect authentic one (2.16.0).
     // Chords beyond the key (2.16.0): none, the kinds chosen (those of the
@@ -1651,7 +1665,7 @@ function renderCpNewPanel() {
     $("cpNewCantusFields").hidden = cpNew.kind !== "cantus" && !melody;
     $("cpNewFinalLabel").textContent = melody ? "Key" : "Final";
     $("cpNewClefField").hidden = $("cpNewLengthField").hidden = melody;
-    $("cpNewInstrumentField").hidden = $("cpNewBarsField").hidden = !melody;
+    $("cpNewInstrumentField").hidden = $("cpNewBarsField").hidden = $("cpNewMelodyMeterField").hidden = !melody;
     $("cpNewInstrument").value = cpNew.instrument;
     $("cpNewBars").value = String(cpNew.bars);
     $("cpNewCantus").replaceChildren(...cpCantusChoices());
@@ -1679,7 +1693,7 @@ function renderCpNewPanel() {
 function startCpExercise() {
     let exercise;
     if (cpNew.kind === "melody") {
-        exercise = MaestroCounterpoint.melodyExercise({ tonic: cpNew.final, mode: cpNew.mode, instrument: cpNew.instrument, bars: cpNew.bars, title: `A melody in ${cpNew.final} ${CP_MODE_WORDS[cpNew.mode].toLowerCase()}` });
+        exercise = MaestroCounterpoint.melodyExercise({ tonic: cpNew.final, mode: cpNew.mode, instrument: cpNew.instrument, bars: cpNew.bars, meter: cpNew.meter, title: `A melody in ${cpNew.final} ${CP_MODE_WORDS[cpNew.mode].toLowerCase()}` });
     } else if (cpNew.kind === "cantus") {
         exercise = MaestroCounterpoint.cantusExercise({ mode: cpNew.mode, final: cpNew.final, clef: cpNew.clef, length: cpNew.length, title: `A cantus in ${cpNew.final} ${CP_MODE_WORDS[cpNew.mode].toLowerCase()}` });
     } else if (cpNew.kind === "species") {
@@ -1700,7 +1714,7 @@ function startCpExercise() {
         const tonic = cpPickTonic(mode, cpNew.key.slice(mode.length + 1));
         const chords = cpNew.chords === "random" ? MaestroCounterpoint.drawFamilies(mode) : cpNew.chords === "chosen" ? cpNew.families : [];
         const goals = cpNew.goals === "random" ? MaestroCounterpoint.drawGoalKinds() : cpNew.goals === "chosen" ? cpNew.goalKinds.filter(id => MaestroCounterpoint.goalSuits(id, cpNew.form)) : [];
-        exercise = MaestroCounterpoint.fourPartExercise({ form: cpNew.form, tonic, mode, embellished: cpNew.embellished, harmonic: cpNew.harmonic, phrases: cpNew.phrases, cadence: cpNew.cadence, modulation: cpModulations(), chords, goals, title: `${CP_FORM_WORDS[cpNew.form]} in ${tonic} ${mode}`, style: cp.styles.fourpart });
+        exercise = MaestroCounterpoint.fourPartExercise({ form: cpNew.form, tonic, mode, embellished: cpNew.embellished, harmonic: cpNew.harmonic, meter: cpNew.meter, phrases: cpNew.phrases, cadence: cpNew.cadence, modulation: cpModulations(), chords, goals, title: `${CP_FORM_WORDS[cpNew.form]} in ${tonic} ${mode}`, style: cp.styles.fourpart });
         // A short phrase may have room for fewer kinds than asked.
         const fitted = exercise?.goals ?? [];
         if (exercise && fitted.length < goals.length) {
@@ -2132,6 +2146,13 @@ $("cpNewHarmonic").addEventListener("click", event => {
     cpNew.harmonic = button.dataset.harmonic;
     renderCpNewPanel();
 });
+// Four parts' and a melody's meter (2.17.0), one choice for both.
+for (const group of [$("cpNewMeter"), $("cpNewMelodyMeter")]) group.addEventListener("click", event => {
+    const button = event.target.closest("[data-meter]");
+    if (!button || !MaestroCounterpoint.EXERCISE_METERS.includes(button.dataset.meter)) return;
+    cpNew.meter = button.dataset.meter;
+    renderCpNewPanel();
+});
 $("cpNctLabels").addEventListener("change", event => {
     cp.nctLabels = event.target.checked;
     saveCounterpoint();
@@ -2141,7 +2162,7 @@ $("cpRhythms").addEventListener("click", event => {
     const button = event.target.closest("[data-rhythm]");
     const span = cpRhythmSpan();
     if (!button || !span) return;
-    changeCpRhythm(MaestroCounterpoint.pasteRhythms(cp.exercise, span.from, span.to, [MaestroCounterpoint.FIFTH_BARS[Number(button.dataset.rhythm)]]), span.from);
+    changeCpRhythm(MaestroCounterpoint.pasteRhythms(cp.exercise, span.from, span.to, [MaestroCounterpoint.barRhythms(cp.exercise)[Number(button.dataset.rhythm)]]), span.from);
 });
 $("cpLengths").addEventListener("click", event => {
     const button = event.target.closest("[data-length], [data-dot], [data-tie]");

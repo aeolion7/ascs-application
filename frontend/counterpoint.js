@@ -14,6 +14,11 @@ globalThis.MaestroCounterpoint = (() => {
     const name = p => N.pitchName(p);
     const METER = Object.freeze({ beats: 4, unit: 4 });
     const BAR = N.barLength(METER);
+    // Four parts' and a melody's meters (2.17.0): 4/4, as before, 3/4 and
+    // 2/4, each beat a quarter note. An exercise's meter is its score's.
+    const EXERCISE_METERS = Object.freeze(["4/4", "3/4", "2/4"]);
+    const exerciseMeter = id => (EXERCISE_METERS.includes(id) ? Object.freeze({ beats: Number(id[0]), unit: 4 }) : null);
+    const meterName = meter => `${meter.beats}/${meter.unit}`;
 
     // ---- Cantus firmi: Fux's, from Gradus ad Parnassum (1725), one in each mode.
     const FUX = Object.freeze([
@@ -169,23 +174,25 @@ globalThis.MaestroCounterpoint = (() => {
 
     // ---- Melodies (2.6.0): one line in a key, for an instrument (melody.js
     // knows each one's range and how its part is written). Each bar begins as
-    // four quarters to write; a rest is a rest, not a note still to write.
+    // its beats' quarters to write (2.17.0: in 4/4, 3/4 or 2/4); a rest is a
+    // rest, not a note still to write.
     const MELODY_BARS = Object.freeze({ min: 1, max: 32, usual: 8 });
     const melodyInstrument = id => globalThis.MaestroMelody?.INSTRUMENTS.find(each => each.id === id) ?? null;
-    function melodyExercise({ tonic = "C", mode = "major", instrument = "concert", bars = MELODY_BARS.usual, notes = null, title = "" }) {
+    function melodyExercise({ tonic = "C", mode = "major", instrument = "concert", bars = MELODY_BARS.usual, notes = null, title = "", meter = "4/4" }) {
         const fifths = N.keyFifths(tonic, mode);
         const played = melodyInstrument(instrument);
-        if (fifths === null || !CANTUS_MODES.includes(mode) || !played) return null;
+        const time = exerciseMeter(meter);
+        if (fifths === null || !CANTUS_MODES.includes(mode) || !played || !time) return null;
         if (!notes && (!Number.isInteger(bars) || bars < MELODY_BARS.min || bars > MELODY_BARS.max)) return null;
-        const line = notes ?? Array.from({ length: bars * 4 }, () => ({ p: null, d: "q", dot: false, tie: false }));
-        const score = N.cleanScore({ title, key: { fifths, mode }, meter: METER, staves: [{ clef: played.clef, voices: [{ name: "Melody", notes: line }] }] });
-        if (!score || N.bars(N.voicesOf(score)[0].notes, METER).bars.length > MELODY_BARS.max) return null;
+        const line = notes ?? Array.from({ length: bars * time.beats }, () => ({ p: null, d: "q", dot: false, tie: false }));
+        const score = N.cleanScore({ title, key: { fifths, mode }, meter: time, staves: [{ clef: played.clef, voices: [{ name: "Melody", notes: line }] }] });
+        if (!score || N.bars(N.voicesOf(score)[0].notes, time).bars.length > MELODY_BARS.max) return null;
         return Object.freeze({ kind: "melody", instrument, title: score.title, given: -1, numerals: Object.freeze([]), score });
     }
 
-    // A melody's notes, the instrument and the key kept.
+    // A melody's notes, the instrument, the key and the meter kept.
     function withMelodyNotes(exercise, notes) {
-        return melodyExercise({ tonic: N.keyTonic(exercise.score.key.fifths, exercise.score.key.mode), mode: exercise.score.key.mode, instrument: exercise.instrument, notes, title: exercise.title }) ?? exercise;
+        return melodyExercise({ tonic: N.keyTonic(exercise.score.key.fifths, exercise.score.key.mode), mode: exercise.score.key.mode, instrument: exercise.instrument, notes, title: exercise.title, meter: meterName(exercise.score.meter) }) ?? exercise;
     }
 
     // A melody's checker: its range on the instrument, wide and awkward leaps,
@@ -198,6 +205,8 @@ globalThis.MaestroCounterpoint = (() => {
         const sounding = entries.filter(entry => entry.note.p && !entry.held);
         const played = melodyInstrument(exercise.instrument);
         const at = entry => [{ voice: 0, index: entry.index }];
+        // Bars counted in the melody's meter (2.17.0).
+        const size = N.barLength(exercise.score.meter);
         if (!sounding.length) {
             problem(list, "info", "empty", "Nothing written yet. A rest stays a rest.", null, []);
             return list;
@@ -206,19 +215,19 @@ globalThis.MaestroCounterpoint = (() => {
             const [low, high] = played.range;
             for (const entry of sounding) {
                 const m = midi(entry.note.p);
-                if (m < low || m > high) problem(list, "warning", "voiceRange", `${name(entry.note.p)} is ${m < low ? "below" : "above"} the range of the ${played.label[0].toLowerCase()}${played.label.slice(1)} (${name(N.pitchFromMidi(low, 0))}${DASH}${name(N.pitchFromMidi(high, 0))}, as it sounds).`, entry.onset, at(entry));
+                if (m < low || m > high) problem(list, "warning", "voiceRange", `${name(entry.note.p)} is ${m < low ? "below" : "above"} the range of the ${played.label[0].toLowerCase()}${played.label.slice(1)} (${name(N.pitchFromMidi(low, 0))}${DASH}${name(N.pitchFromMidi(high, 0))}, as it sounds).`, entry.onset, at(entry), size);
             }
         }
         for (let n = 1; n < sounding.length; n++) {
             const a = sounding[n - 1], b = sounding[n];
             const leap = N.interval(a.note.p, b.note.p);
-            if (leap.number > 8) problem(list, "warning", "leap", `A leap of ${leap.name}, wider than an octave.`, b.onset, [...at(a), ...at(b)]);
-            else if (/^[Ad]/.test(leap.quality) && leap.number > 1) problem(list, "info", "augmented", `A leap of ${leap.name}, an augmented or diminished interval: harder to sing or hear.`, b.onset, [...at(a), ...at(b)]);
+            if (leap.number > 8) problem(list, "warning", "leap", `A leap of ${leap.name}, wider than an octave.`, b.onset, [...at(a), ...at(b)], size);
+            else if (/^[Ad]/.test(leap.quality) && leap.number > 1) problem(list, "info", "augmented", `A leap of ${leap.name}, an augmented or diminished interval: harder to sing or hear.`, b.onset, [...at(a), ...at(b)], size);
         }
         const last = sounding.at(-1);
         const tonic = tonicOf(exercise.score.key);
         if (modulo(last.note.p.step - tonic.step, 7) !== 0 || last.note.p.alter !== tonic.alter) {
-            problem(list, "info", "close", `It ends on ${N.pitchLetterName(last.note.p)}; ${N.pitchLetterName(tonic)}, the tonic, would close it.`, last.onset, at(last));
+            problem(list, "info", "close", `It ends on ${N.pitchLetterName(last.note.p)}; ${N.pitchLetterName(tonic)}, the tonic, would close it.`, last.onset, at(last), size);
         }
         return sortProblems(list);
     }
@@ -387,7 +396,7 @@ globalThis.MaestroCounterpoint = (() => {
         else problem(list, "error", "leap", `A leap of ${melodic.name}.`, onset, at);
     }
     const beatOf = onset => modulo(onset, BAR);
-    const barOf = onset => Math.floor(onset / BAR) + 1;
+    const barOf = (onset, size = BAR) => Math.floor(onset / size) + 1;
     const motion = (a1, a2, b1, b2) => {
         const da = Math.sign(midi(a2) - midi(a1)), db = Math.sign(midi(b2) - midi(b1));
         if (da === 0 && db === 0) return "none";
@@ -559,8 +568,9 @@ globalThis.MaestroCounterpoint = (() => {
     }
 
     // Problems: { level: "error" | "warning" | "info", rule, text, bar, at: [{ voice, index }] }.
-    function problem(list, level, rule, text, onset, at) {
-        list.push(Object.freeze({ level, rule, text, bar: onset === null ? 0 : barOf(onset), at: Object.freeze(at) }));
+    // `size`, the bar's length: four parts' meter's (2.17.0).
+    function problem(list, level, rule, text, onset, at, size = BAR) {
+        list.push(Object.freeze({ level, rule, text, bar: onset === null ? 0 : barOf(onset, size), at: Object.freeze(at) }));
     }
 
     function checkSpecies(exercise) {
@@ -1048,39 +1058,68 @@ globalThis.MaestroCounterpoint = (() => {
     const FORMS = ["numerals", "figured", "soprano"];
 
     // The chords' rhythm: a half note each, the last a whole note when it
-    // begins a bar.
-    function chordRhythm(count) {
-        return Array.from({ length: count }, (_, index) => (index === count - 1 && (index * 4) % BAR === 0 ? "w" : "h"));
+    // begins a bar. In 3/4 (2.17.0), a half and a quarter a bar, and in 2/4
+    // a half; the last chord fills a bar from its downbeat, and a chord left
+    // over fills the first.
+    function chordRhythm(count, meter = METER) {
+        if (meter.beats === 4) return Array.from({ length: count }, (_, index) => (index === count - 1 && (index * 4) % BAR === 0 ? "w" : "h"));
+        const bar = meter.beats === 3 ? ["h", "q"] : ["h"];
+        const codes = [WHOLE_BAR[meter.beats]];
+        let left = count - 1;
+        for (; left >= bar.length; left -= bar.length) codes.unshift(...bar);
+        if (left > 0) codes.unshift(WHOLE_BAR[meter.beats]);
+        return codes;
     }
 
     // Harmonic rhythm (2.16.0): how long each chord lasts. "half" is the
     // rhythm above, as before 2.16.0. "mixed" and "quarter" fill whole bars,
-    // a bar's chords by one of the patterns below, and end with a whole-note
-    // chord on a downbeat; no chord crosses a bar line.
+    // a bar's chords by one of the patterns below, and end with a chord
+    // filling the last bar from its downbeat; no chord crosses a bar line.
     const HARMONIC_RHYTHMS = Object.freeze(["half", "mixed", "quarter"]);
     const CHORD_CODES = Object.freeze(["w", "h.", "h", "q"]);
+    // A chord a whole bar, by the meter's beats (2.17.0).
+    const WHOLE_BAR = Object.freeze({ 4: "w", 3: "h.", 2: "h" });
     // Each pattern's weight in "mixed" and "quarter", and in "mixed" in the
-    // bar before the cadence, where the chords move faster.
-    const BAR_PATTERNS = Object.freeze([
-        [["w"], 2, 0.2, 1],
-        [["h", "h"], 4, 0.5, 3],
-        [["h.", "q"], 2, 0.2, 1],
-        [["h", "q", "q"], 2, 1, 4],
-        [["q", "q", "h"], 2, 1, 4],
-        [["q", "q", "q", "q"], 0.5, 8, 1]
-    ].map(([codes, mixed, quarter, closing]) => Object.freeze({ codes: Object.freeze(codes), mixed, quarter, closing })));
-    // How strong a moment in the bar is: the downbeat, the third beat, the
-    // other beats, between them.
-    const beatStrength = onset => [3, 0, 1, 0, 2, 0, 1, 0][modulo(onset, BAR)] ?? 0;
+    // bar before the cadence, where the chords move faster; by the meter's
+    // beats (2.17.0: 3/4 and 2/4).
+    const BAR_PATTERNS = Object.freeze(Object.fromEntries(Object.entries({
+        4: [
+            [["w"], 2, 0.2, 1],
+            [["h", "h"], 4, 0.5, 3],
+            [["h.", "q"], 2, 0.2, 1],
+            [["h", "q", "q"], 2, 1, 4],
+            [["q", "q", "h"], 2, 1, 4],
+            [["q", "q", "q", "q"], 0.5, 8, 1]
+        ],
+        3: [
+            [["h."], 2, 0.2, 0.5],
+            [["h", "q"], 4, 1, 3],
+            [["q", "h"], 2, 1, 2],
+            [["q", "q", "q"], 1, 8, 2]
+        ],
+        2: [
+            [["h"], 3, 2, 1],
+            [["q", "q"], 2, 8, 3]
+        ]
+    }).map(([beats, rows]) => [beats, Object.freeze(rows.map(([codes, mixed, quarter, closing]) => Object.freeze({ codes: Object.freeze(codes), mixed, quarter, closing })))])));
+    // How strong a moment in the bar is: the downbeat, then in 4/4 the third
+    // beat, the other beats, between them (2.17.0: in 3/4 and 2/4, the
+    // downbeat, the other beats, between them).
+    const BEAT_STRENGTHS = Object.freeze({ 4: Object.freeze([3, 0, 1, 0, 2, 0, 1, 0]), 3: Object.freeze([3, 0, 1, 0, 1, 0]), 2: Object.freeze([3, 0, 1, 0]) });
+    const beatStrength = (onset, meter = METER) => {
+        const strengths = BEAT_STRENGTHS[meter.beats];
+        return strengths[modulo(onset, strengths.length)] ?? 0;
+    };
     // Chords with one root, quality and target: I and I6, V and V7.
     const sameHarmony = (a, b) => Boolean(a && b) && a.pcs[0] === b.pcs[0] && a.pcs[1] === b.pcs[1] && a.pcs[2] === b.pcs[2];
     // Whether chord lengths fit: one a chord, each a quarter or longer, starting
     // on a beat and ending by the bar line.
-    function rhythmFits(codes, count) {
+    function rhythmFits(codes, count, meter = METER) {
         if (!Array.isArray(codes) || codes.length !== count || !codes.every(code => CHORD_CODES.includes(code))) return false;
+        const bar = N.barLength(meter);
         let at = 0;
         for (const code of codes) {
-            if (at % 2 !== 0 || (at % BAR) + codeLength(code) > BAR) return false;
+            if (at % 2 !== 0 || (at % bar) + codeLength(code) > bar) return false;
             at += codeLength(code);
         }
         return true;
@@ -1092,16 +1131,17 @@ globalThis.MaestroCounterpoint = (() => {
     // struck again on a stronger beat than the one it follows. Half notes
     // when no draw fits.
     const RHYTHM_DRAWS = 60;
-    function harmonicRhythm(chords, kind = "half", random = Math.random) {
+    function harmonicRhythm(chords, kind = "half", random = Math.random, meter = METER) {
         const count = chords.length;
-        if (kind === "half" || count < 2) return chordRhythm(count);
+        if (kind === "half" || count < 2) return chordRhythm(count, meter);
+        const patterns = BAR_PATTERNS[meter.beats];
         const sixFour = (chord, next) => /^[Ii]64$/.test(chord.numeral) && /^V7?$/.test(next.numeral);
         const ok = codes => {
             let at = 0;
             const onsets = codes.map(code => (at += codeLength(code)) - codeLength(code));
             return chords.every((chord, k) => {
                 if (k === count - 1) return true;
-                const here = beatStrength(onsets[k]), next = beatStrength(onsets[k + 1]);
+                const here = beatStrength(onsets[k], meter), next = beatStrength(onsets[k + 1], meter);
                 if (sixFour(chord, chords[k + 1]) && here <= next) return false;
                 return !(sameHarmony(chord, chords[k + 1]) && next > here);
             });
@@ -1111,15 +1151,15 @@ globalThis.MaestroCounterpoint = (() => {
             let left = count - 1;
             while (left > 0) {
                 const closing = kind === "mixed" && !bars.length;
-                const options = BAR_PATTERNS.filter(each => each.codes.length <= left);
+                const options = patterns.filter(each => each.codes.length <= left);
                 const chosen = pickWeighted(options, options.map(each => (closing ? each.closing : each[kind])), random);
                 bars.unshift(chosen.codes);
                 left -= chosen.codes.length;
             }
-            const codes = [...bars.flat(), "w"];
+            const codes = [...bars.flat(), WHOLE_BAR[meter.beats]];
             if (ok(codes)) return codes;
         }
-        return chordRhythm(count);
+        return chordRhythm(count, meter);
     }
     // One of the options, each as likely as its weight.
     function pickWeighted(options, weights, random) {
@@ -1134,17 +1174,19 @@ globalThis.MaestroCounterpoint = (() => {
     const lengthOf = code => ({ d: code[0], dot: code.endsWith(".") });
 
     // ---- Phrases and periods (2.16.0). A phrase is four bars, its last chord
-    // a whole note on the fourth bar's downbeat, and it ends in a cadence:
+    // a whole note on the fourth bar's downbeat (2.17.0: in 2/4, eight bars;
+    // the last chord a bar long, on the last bar's), and it ends in a cadence:
     // perfect authentic (V to I, both in root position, the tonic in the
     // soprano), imperfect authentic (V to I, the soprano on the third or
     // fifth), half (on V), deceptive (V to vi) or plagal (IV to I). A period
     // is two phrases: the first ends with a half or an imperfect authentic
     // cadence, the second with a perfect authentic one. A parallel period's
     // second phrase begins as the first did, with its first two bars' chords
-    // and rhythm; a contrasting period's begins otherwise.
+    // and rhythm (in 2/4, four); a contrasting period's begins otherwise.
     const PHRASE_FORMS = Object.freeze(["phrase", "parallel", "contrasting"]);
     const CADENCES = Object.freeze(["PAC", "IAC", "HC", "DC", "PC"]);
-    const PHRASE_BARS = 4;
+    // A phrase's bars, by the meter's beats (2.17.0).
+    const PHRASE_BARS = Object.freeze({ 4: 4, 3: 4, 2: 8 });
     const CADENCE_AT = /^(\d{1,2}):(PAC|IAC|HC|DC|PC)$/;
     // What each cadence asks of the chords, in a major or minor key.
     const CADENCE_ASKED = Object.freeze({
@@ -1224,16 +1266,29 @@ globalThis.MaestroCounterpoint = (() => {
         minor: Object.freeze({ tonic: "i", tonic6: "i6", sub: "iv", sixth: "VI", pedal: "iv64", cadential: "i64", phrygian: "iv6" })
     });
 
-    // The bar rhythms of a phrase's first three bars, after those given (a
-    // parallel period's second phrase keeps the first's opening two); the
-    // fourth is the cadence's whole note.
-    function phraseBars(kind, random, given = []) {
-        const bars = [...given];
-        while (bars.length < PHRASE_BARS - 1) {
-            const closing = kind === "mixed" && bars.length === PHRASE_BARS - 2;
-            bars.push(kind === "half" ? ["h", "h"] : pickWeighted(BAR_PATTERNS, BAR_PATTERNS.map(each => (closing ? each.closing : each[kind])), random).codes);
+    // The bar rhythms of a phrase's bars but the last, after those given (a
+    // parallel period's second phrase keeps the first's opening half); the
+    // last is the cadence's chord, a bar long. In 2/4 (2.17.0), whose bars
+    // are half as long, a phrase is eight bars; a bar's chords at a half
+    // note each are one in 2/4, and a half and a quarter in 3/4. Before its
+    // cadence a phrase has twelve chords at most, as three bars of 4/4 in
+    // quarter notes do: more than the chart can fill past the tonic's half
+    // (2/4's seven bars of quarters, fourteen), so bars are drawn again.
+    const HALF_BARS = Object.freeze({ 4: Object.freeze(["h", "h"]), 3: Object.freeze(["h", "q"]), 2: Object.freeze(["h"]) });
+    const PHRASE_CHORDS = 12, PHRASE_BAR_DRAWS = 20;
+    function phraseBars(kind, random, given = [], meter = METER) {
+        const size = PHRASE_BARS[meter.beats], patterns = BAR_PATTERNS[meter.beats];
+        let bars = [];
+        for (let draw = 0; draw < PHRASE_BAR_DRAWS; draw++) {
+            bars = [...given];
+            while (bars.length < size - 1) {
+                const closing = kind === "mixed" && bars.length === size - 2;
+                bars.push(kind === "half" ? HALF_BARS[meter.beats] : pickWeighted(patterns, patterns.map(each => (closing ? each.closing : each[kind])), random).codes);
+            }
+            if (bars.flat().length <= PHRASE_CHORDS) return bars;
         }
-        return bars;
+        // The last draw, its bars past the given each one chord.
+        return [...given, ...bars.slice(given.length).map(() => [WHOLE_BAR[meter.beats]])];
     }
 
     // The kinds of chords beyond the key an exercise may drill (2.16.0), New
@@ -1494,13 +1549,19 @@ globalThis.MaestroCounterpoint = (() => {
     // the first closes on its tonic for a common tone.
     // `pedal` (2.16.0): a bass pedal asked for, the first phrase opens on a
     // tonic around a dominant chord whose bass the tonic can be held under.
+    // `meter` (2.17.0): the bars' and beats' (PHRASE_BARS); a parallel
+    // period keeps its opening half, a quarter when it modulates through a
+    // pivot, and the pivot leads by three eighths of a phrase, in whole
+    // beats (in 4/4 and 2/4, six; in 3/4, four, a bar and a beat).
     const PEDAL_OPENINGS = Object.freeze(["V65", "V43", "viio6"]);
-    function phrasePlan({ key, mode, form, cadence, harmonic, random, families = [], to = null, how = "close", pedal = false }) {
+    function phrasePlan({ key, mode, form, cadence, harmonic, random, families = [], to = null, how = "close", pedal = false, meter = METER }) {
         const roles = CHART_ROLES[mode];
         const strengths = codes => {
             let at = 0;
-            return codes.map(code => beatStrength((at += codeLength(code)) - codeLength(code)));
+            return codes.map(code => beatStrength((at += codeLength(code)) - codeLength(code), meter));
         };
+        const size = PHRASE_BARS[meter.beats], ending = WHOLE_BAR[meter.beats];
+        const lead = 2 * Math.floor((3 * size * N.barLength(meter)) / 16);
         const allowed = families.filter(family => family !== "picardy" && familiesOf(mode).includes(family));
         const allowedTo = to ? allowed.filter(family => familiesOf(to.mode).includes(family)) : allowed;
         const last = to ?? key;
@@ -1531,11 +1592,11 @@ globalThis.MaestroCounterpoint = (() => {
             // goes on to I.
             const atPhrase = Boolean(to) && (how === "phrase" || how === "common") && form !== "phrase";
             const first = form === "phrase" ? cadence : (atPhrase && how === "common") || needs1.some(kind => ["neapolitan", "altered"].includes(kind)) || random() >= 2 / 3 ? "IAC" : "HC";
-            const bars = phraseBars(harmonic, random);
-            const rhythm = [...bars.flat(), "w"];
+            const bars = phraseBars(harmonic, random, [], meter);
+            const rhythm = [...bars.flat(), ending];
             const way = !to ? null : how === "phrase" ? "direct" : ["common", "enharmonic"].includes(how) ? how : "pivot";
             if (form === "phrase" && to) {
-                const options = { key, to, slots: strengths(rhythm), lengths: rhythm.map(codeLength), cadence: first, opening: [roles.tonic], random, allowed: allowedTo, allowedFrom: allowed, required: needs1 };
+                const options = { key, to, slots: strengths(rhythm), lengths: rhythm.map(codeLength), cadence: first, opening: [roles.tonic], random, allowed: allowedTo, allowedFrom: allowed, required: needs1, lead };
                 const made = how === "common" ? commonTonePhrase(options) : how === "enharmonic" ? enharmonicPhrase(options) : how === "phrase" ? null : modulatingPhrase({ ...options, altered: how === "altered" });
                 if (!made) continue;
                 const ends = [Object.freeze({ at: made.numerals.length - 1, cadence: first })];
@@ -1549,9 +1610,9 @@ globalThis.MaestroCounterpoint = (() => {
             // A period that modulates through a pivot keeps its opening bar
             // alone, leaving the second phrase room to prepare the new key;
             // one in the new key from its start opens there as the first did.
-            const kept = form === "parallel" ? bars.slice(0, to && !atPhrase ? 1 : 2) : [];
-            const second = phraseBars(harmonic, random, kept);
-            const rhythm2 = [...second.flat(), "w"];
+            const kept = form === "parallel" ? bars.slice(0, ((to && !atPhrase ? 1 : 2) * size) / 4) : [];
+            const second = phraseBars(harmonic, random, kept, meter);
+            const rhythm2 = [...second.flat(), ending];
             const opening = form === "parallel" ? chords.slice(0, kept.flat().length) : [roles.tonic];
             const newTonic = to ? CHART_ROLES[to.mode].tonic : null;
             // The second phrase takes its own kinds and those the first missed;
@@ -1564,7 +1625,7 @@ globalThis.MaestroCounterpoint = (() => {
                     chords2 = phraseChords({ key: to, mode: to.mode, slots: strengths(rhythm2), cadence: "PAC", opening: form === "parallel" && to.mode === mode ? opening : [newTonic], random, allowed: allowedTo, required });
                     pivotAt = chords.length;
                 } else if (to) {
-                    const options = { key, to, slots: strengths(rhythm2), lengths: rhythm2.map(codeLength), cadence: "PAC", opening, random, allowed: allowedTo, allowedFrom: allowed, required };
+                    const options = { key, to, slots: strengths(rhythm2), lengths: rhythm2.map(codeLength), cadence: "PAC", opening, random, allowed: allowedTo, allowedFrom: allowed, required, lead };
                     const made = how === "enharmonic" ? enharmonicPhrase(options) : modulatingPhrase({ ...options, altered: how === "altered" });
                     chords2 = made?.numerals ?? null;
                     pivotAt = made ? chords.length + made.at : -1;
@@ -1575,7 +1636,7 @@ globalThis.MaestroCounterpoint = (() => {
             }
             if (!chords2) continue;
             // A contrasting period's second phrase opens otherwise than the first.
-            const openingOf = (list, codes, barsOf) => list.slice(0, barsOf.slice(0, 2).flat().length).join(" ") + "|" + codes.slice(0, barsOf.slice(0, 2).flat().length).join(" ");
+            const openingOf = (list, codes, barsOf) => list.slice(0, barsOf.slice(0, size / 2).flat().length).join(" ") + "|" + codes.slice(0, barsOf.slice(0, size / 2).flat().length).join(" ");
             if (form === "contrasting" && openingOf(chords, rhythm, bars) === openingOf(chords2, rhythm2, second)) continue;
             ends.push(Object.freeze({ at: chords.length + chords2.length - 1, cadence: "PAC" }));
             return { numerals: closing([...chords, ...chords2]), rhythm: [...rhythm, ...rhythm2], shape: Object.freeze({ form, ends: Object.freeze(ends) }), change: to ? Object.freeze({ at: pivotAt, key: to, how: way }) : null };
@@ -1780,15 +1841,16 @@ globalThis.MaestroCounterpoint = (() => {
     // chord or earlier, with two chords or more between; where a walk from
     // it can't fill the time (a predominant can't go back to the tonic),
     // the new key is confirmed first, the pivot going on to its V and I.
-    // `lengths` are the chords' lengths. `altered`, through a borrowed pivot,
+    // `lengths` are the chords' lengths; `lead`, how long before the last
+    // chord the pivot comes at the latest (2.17.0: by the meter). `altered`, through a borrowed pivot,
     // the chord after it the new key's alone. Kinds of chords beyond the key: those `allowedFrom`
     // before the pivot, those `allowed` after it, each `required` once in
     // all. A few tries, fewer once the new key's walk keeps failing.
     const MODULATION_TRIES = 8, MODULATION_MISSES = 3, MODULATION_STEPS = 1500, MODULATION_LEAD = 1.5 * BAR;
-    function modulatingPhrase({ key, to, slots, lengths, cadence, opening, random, allowed = [], allowedFrom = [], required = [], altered = false }) {
+    function modulatingPhrase({ key, to, slots, lengths, cadence, opening, random, allowed = [], allowedFrom = [], required = [], altered = false, lead = MODULATION_LEAD }) {
         const n = slots.length;
         const onsets = lengths.map((length, at) => lengths.slice(0, at).reduce((sum, each) => sum + each, 0));
-        const prepared = at => at <= n - 4 && onsets[n - 1] - onsets[at] >= MODULATION_LEAD;
+        const prepared = at => at <= n - 4 && onsets[n - 1] - onsets[at] >= lead;
         let high = n - 4;
         while (high >= 0 && !prepared(high)) high -= 1;
         const low = Math.max(opening.length, 2, Math.floor(n / 3));
@@ -1850,11 +1912,11 @@ globalThis.MaestroCounterpoint = (() => {
     // a beat (the first or third), to the cadence. The new key is prepared
     // as through a pivot: its tonic a bar and a half before the last chord
     // or earlier.
-    function commonTonePhrase({ key, to, slots, lengths, cadence, opening, random, allowed = [], allowedFrom = [], required = [] }) {
+    function commonTonePhrase({ key, to, slots, lengths, cadence, opening, random, allowed = [], allowedFrom = [], required = [], lead = MODULATION_LEAD }) {
         const n = slots.length;
         const onsets = lengths.map((length, at) => lengths.slice(0, at).reduce((sum, each) => sum + each, 0));
         const places = [];
-        for (let at = Math.max(opening.length + 1, 2, Math.floor(n / 3)); at <= n - 4; at++) if (slots[at] >= 2 && onsets[n - 1] - onsets[at] >= MODULATION_LEAD) places.push(at);
+        for (let at = Math.max(opening.length + 1, 2, Math.floor(n / 3)); at <= n - 4; at++) if (slots[at] >= 2 && onsets[n - 1] - onsets[at] >= lead) places.push(at);
         for (let tries = 0; tries < MODULATION_TRIES && places.length; tries++) {
             const at = places[Math.floor(random() * places.length)];
             const old = phraseChords({ key, mode: key.mode, slots: slots.slice(0, at), cadence: null, last: [CHART_ROLES[key.mode].tonic], opening, random, allowed: allowedFrom, steps: MODULATION_STEPS });
@@ -1877,7 +1939,7 @@ globalThis.MaestroCounterpoint = (() => {
     // phrase. The new tonic is no weaker than the chord before it, and a
     // six-four stronger than the chords beside it. The pivot is prepared as
     // any: a bar and a half before the last chord or earlier.
-    function enharmonicPhrase({ key, to, slots, lengths, cadence, opening, random, allowed = [], allowedFrom = [], required = [] }) {
+    function enharmonicPhrase({ key, to, slots, lengths, cadence, opening, random, allowed = [], allowedFrom = [], required = [], lead = MODULATION_LEAD }) {
         const n = slots.length;
         const onsets = lengths.map((length, at) => lengths.slice(0, at).reduce((sum, each) => sum + each, 0));
         const pairs = enharmonicPivots(key, to);
@@ -1888,7 +1950,7 @@ globalThis.MaestroCounterpoint = (() => {
         const fitsRun = (run, p) => run.every((numeral, i) => numeral !== cadential || (slots[p + i] > slots[p + i - 1] && slots[p + i] > slots[p + i + 1]))
             && slots[p + run.length - 1] >= slots[p + run.length - 2];
         const places = [];
-        for (let p = Math.max(opening.length + 1, 2, Math.floor(n / 3)); p <= n - 4; p++) if (onsets[n - 1] - onsets[p] >= MODULATION_LEAD) places.push(p);
+        for (let p = Math.max(opening.length + 1, 2, Math.floor(n / 3)); p <= n - 4; p++) if (onsets[n - 1] - onsets[p] >= lead) places.push(p);
         for (let tries = 0; tries < MODULATION_TRIES && places.length && pairs.length; tries++) {
             const p = places[Math.floor(random() * places.length)];
             const pair = pairs[Math.floor(random() * pairs.length)];
@@ -2004,14 +2066,17 @@ globalThis.MaestroCounterpoint = (() => {
     // the voices written (see withGoals): a few exercises are made till one
     // takes them all, else the one taking the most, else one without goals.
     // A kind the form gives the voice of (figured bass's bass) is left out.
+    // In 3/4 (2.17.0), whose bars have one strong beat for a suspension to
+    // fall on where 4/4's have two, up to eight exercises while none fit.
     function fourPartExercise(options = {}) {
         const { goals: asked = [], random = Math.random } = options;
         if (!Array.isArray(asked) || asked.length > GOALS_MAX || !asked.every(kind => goalKind(kind))) return null;
         const kinds = asked.filter(kind => goalSuits(kind, options.form ?? "numerals"));
         if (!kinds.length) return plainFourPart({ ...options, goals: [] });
         let best = null, plain = null;
+        const most = options.meter === "3/4" ? 8 : 4;
         // Twice, or till four times while none fit (a short phrase, made quickly).
-        for (let tries = 0; tries < (best ? 2 : 4); tries++) {
+        for (let tries = 0; tries < (best ? 2 : most); tries++) {
             const made = plainFourPart(options);
             if (!made) return best ?? plain;
             plain ??= made;
@@ -2022,8 +2087,9 @@ globalThis.MaestroCounterpoint = (() => {
         return best ?? plain;
     }
 
-    function plainFourPart({ form = "numerals", tonic = "C", mode = "major", progression = null, random = Math.random, title = "", embellished = false, style = null, harmonic = "half", rhythm = null, phrases = "phrase", cadence = "any", shape = null, chords: kinds = [], modulation = "none", keyChange = null, goals = [] }) {
-        if (!FORMS.includes(form) || !["major", "minor"].includes(mode) || !HARMONIC_RHYTHMS.includes(harmonic)) return null;
+    function plainFourPart({ form = "numerals", tonic = "C", mode = "major", progression = null, random = Math.random, title = "", embellished = false, style = null, harmonic = "half", rhythm = null, phrases = "phrase", cadence = "any", shape = null, chords: kinds = [], modulation = "none", keyChange = null, goals = [], meter = "4/4" }) {
+        const time = exerciseMeter(meter);
+        if (!FORMS.includes(form) || !["major", "minor"].includes(mode) || !HARMONIC_RHYTHMS.includes(harmonic) || !time) return null;
         if (!PHRASE_FORMS.includes(phrases) || !(cadence === "any" || CADENCES.includes(cadence))) return null;
         if (!Array.isArray(kinds) || !kinds.every(kind => CHORD_FAMILIES.some(family => family.id === kind))) return null;
         // A kind of modulation, or a list to draw from (2.16.0).
@@ -2061,8 +2127,8 @@ globalThis.MaestroCounterpoint = (() => {
                 const target = targets.length ? pickWeighted(targets, targets.map(each => each.weight / sums[each.way]), random) : null;
                 const to = target?.key ?? null;
                 const asked = phrases === "phrase" && cadence === "any" ? pickWeighted(CADENCES, tonicOnly || to ? [4, 1, 0, 0, to ? 0 : plagal] : [4, 1, half, 1, plagal], random) : cadence;
-                const plan = phrasePlan({ key, mode, form: phrases, cadence: asked, harmonic, random, families, to, how: target?.way, pedal });
-                const made = plan && fourPartExercise({ form, tonic, mode, progression: plan.numerals, random, title, embellished, style, rhythm: plan.rhythm, shape: plan.shape, keyChange: plan.change });
+                const plan = phrasePlan({ key, mode, form: phrases, cadence: asked, harmonic, random, families, to, how: target?.way, pedal, meter: time });
+                const made = plan && fourPartExercise({ form, tonic, mode, progression: plan.numerals, random, title, embellished, style, rhythm: plan.rhythm, shape: plan.shape, keyChange: plan.change, meter });
                 // The other forms are answered as their given line is drawn;
                 // numerals that modulate, whose voicings the change of key
                 // narrows, are answered here (2.16.0).
@@ -2080,8 +2146,8 @@ globalThis.MaestroCounterpoint = (() => {
         if (!modulationFits(change, numerals.length, key)) return null;
         const chords = numerals.map((text, k) => chordFromNumeral(text, keyFor(key, change, k)));
         if (chords.some(chord => !chord)) return null;
-        const lengths = rhythm ?? harmonicRhythm(chords, harmonic, random);
-        if (!rhythmFits(lengths, chords.length)) return null;
+        const lengths = rhythm ?? harmonicRhythm(chords, harmonic, random, time);
+        if (!rhythmFits(lengths, chords.length, time)) return null;
         const phraseShape = progression ? shape : null;
         if (!phrasesFit(phraseShape, chords.length)) return null;
         const blank = () => lengths.map(code => ({ p: null, ...lengthOf(code), tie: false }));
@@ -2089,7 +2155,7 @@ globalThis.MaestroCounterpoint = (() => {
         let given = -1;
         const make = (lines, givenVoice) => {
             const named = ["Soprano", "Alto", "Tenor", "Bass"].map((voiceName, index) => ({ name: voiceName, notes: lines[index] }));
-            const score = N.cleanScore({ title, key, meter: METER, staves: [{ clef: "treble", voices: [named[0], named[1]] }, { clef: "bass", voices: [named[2], named[3]] }] });
+            const score = N.cleanScore({ title, key, meter: time, staves: [{ clef: "treble", voices: [named[0], named[1]] }, { clef: "bass", voices: [named[2], named[3]] }] });
             return score && withStyle(Object.freeze({ kind: "fourpart", form, title: score.title, given: givenVoice, numerals: Object.freeze([...numerals]), harmonicRhythm: Object.freeze([...lengths]), phrases: phraseShape, modulation: change, goals: null, score }), style);
         };
         // A parallel period's given line opens its second phrase as it opened
@@ -2127,7 +2193,7 @@ globalThis.MaestroCounterpoint = (() => {
             return null;
         };
         if (form === "figured" && embellished) {
-            const free = fourPartExercise({ form: "numerals", tonic, mode, progression: numerals, title, style, rhythm: lengths, shape: phraseShape, keyChange: change });
+            const free = fourPartExercise({ form: "numerals", tonic, mode, progression: numerals, title, style, rhythm: lengths, shape: phraseShape, keyChange: change, meter });
             const model = free && modelAnswer(free, { random });
             const line = model && decorated(model, 3);
             if (line) {
@@ -2155,7 +2221,7 @@ globalThis.MaestroCounterpoint = (() => {
             // can always be written under it: of a few, best one ending on the
             // last chord's root and moving no more than a fourth at a time, else
             // the smoothest. With none, one drawn as before.
-            const free = fourPartExercise({ form: "numerals", tonic, mode, progression: numerals, title, style, rhythm: lengths, shape: phraseShape, keyChange: change });
+            const free = fourPartExercise({ form: "numerals", tonic, mode, progression: numerals, title, style, rhythm: lengths, shape: phraseShape, keyChange: change, meter });
             const rootPc = chords.at(-1).pcs[0];
             // On the root after a perfect authentic cadence or one of the fixed
             // progressions; after another cadence the soprano ends where it may.
@@ -2744,12 +2810,14 @@ globalThis.MaestroCounterpoint = (() => {
 
     // Four parts as drawn (2.11.0): a half note at a bar's start, tied to its
     // pitch for the next chord, is drawn as one note, a whole note (a dotted
-    // half when it's held into a quarter); unless the note held into is a
+    // half when it's held into a quarter), when the bar has room for it
+    // (2.17.0: in 3/4 only the dotted half, in 2/4 neither); unless the note held into is a
     // non-chord tone, which keeps its own head for its label. `indices` lists,
     // by voice, the notes each drawn note stands for. Null but for four parts.
     function drawnFourPart(exercise) {
         if (exercise?.kind !== "fourpart") return null;
         const labeled = new Set(nonChordTones(exercise).map(tone => `${tone.voice}:${tone.index}`));
+        const size = N.barLength(exercise.score.meter);
         const indices = [];
         let voice = 0;
         const staves = exercise.score.staves.map(staff => ({
@@ -2762,8 +2830,8 @@ globalThis.MaestroCounterpoint = (() => {
                 for (let at = 0; at < timed.length; at++) {
                     const { note, onset } = timed[at];
                     const next = timed[at + 1]?.note;
-                    const holds = note.p && note.tie && codeOf(note) === "h" && onset % BAR === 0 && next?.p && midi(next.p) === midi(note.p)
-                        && (codeOf(next) === "h" || codeOf(next) === "q") && !labeled.has(`${v}:${at + 1}`);
+                    const holds = note.p && note.tie && codeOf(note) === "h" && onset % size === 0 && next?.p && midi(next.p) === midi(note.p)
+                        && (codeOf(next) === "h" || codeOf(next) === "q") && codeLength(codeOf(next)) + 4 <= size && !labeled.has(`${v}:${at + 1}`);
                     if (holds) {
                         notes.push({ ...note, d: codeOf(next) === "h" ? "w" : "h", dot: codeOf(next) === "q", tie: next.tie });
                         map.push([at, at + 1]);
@@ -2783,10 +2851,13 @@ globalThis.MaestroCounterpoint = (() => {
     function checkFourPart(exercise) {
         const { score } = exercise;
         const list = [];
+        // Each problem's bar, by the meter's (2.17.0).
+        const size = N.barLength(score.meter);
+        const flag = (level, rule, text, onset, at) => problem(list, level, rule, text, onset, at, size);
         const reading = readFourPart(exercise);
         const timed = N.voicesOf(score).map(voice => N.timed(voice.notes));
         const unwritten = timed.reduce((sum, entries) => sum + entries.filter(entry => !entry.note.p).length, 0);
-        if (unwritten) problem(list, "info", "unfinished", `${unwritten} ${unwritten === 1 ? "note" : "notes"} still to write.`, null, []);
+        if (unwritten) flag("info", "unfinished", `${unwritten} ${unwritten === 1 ? "note" : "notes"} still to write.`, null, []);
         const at = (voice, index) => ({ voice, index });
         // Each chord's key's roles (2.16.0: a modulation's new key from its pivot on).
         const roles = [score.key, exercise.modulation?.key].filter(Boolean).map(keyRoles);
@@ -2801,7 +2872,7 @@ globalThis.MaestroCounterpoint = (() => {
         timed.forEach((entries, v) => entries.forEach(entry => {
             if (!entry.note.p || entry.held) return;
             const [low, high] = RANGES[v];
-            if (midi(entry.note.p) < low || midi(entry.note.p) > high) problem(list, "error", "voiceRange", `The ${VOICE_WORDS[v]} is out of its range (${name(N.pitchFromMidi(low, 0))}${DASH}${name(N.pitchFromMidi(high, 0))}).`, entry.onset, [at(v, entry.index)]);
+            if (midi(entry.note.p) < low || midi(entry.note.p) > high) flag("error", "voiceRange", `The ${VOICE_WORDS[v]} is out of its range (${name(N.pitchFromMidi(low, 0))}${DASH}${name(N.pitchFromMidi(high, 0))}).`, entry.onset, [at(v, entry.index)]);
         }));
 
         // No voice above the one over it, at any moment (once a chord).
@@ -2813,7 +2884,7 @@ globalThis.MaestroCounterpoint = (() => {
                 const upper = entryAt(v, time), lower = entryAt(v + 1, time);
                 if (!upper?.note.p || !lower?.note.p || crossed.has(`${v}:${k}`) || midi(upper.note.p) >= midi(lower.note.p)) continue;
                 crossed.add(`${v}:${k}`);
-                problem(list, "error", "crossing", `The ${VOICE_WORDS[v + 1]} is above the ${VOICE_WORDS[v]}.`, time, [at(v, upper.index), at(v + 1, lower.index)]);
+                flag("error", "crossing", `The ${VOICE_WORDS[v + 1]} is above the ${VOICE_WORDS[v]}.`, time, [at(v, upper.index), at(v + 1, lower.index)]);
             }
         }
 
@@ -2826,16 +2897,16 @@ globalThis.MaestroCounterpoint = (() => {
                 const upper = slot[v], lower = slot[v + 1];
                 if (!upper || !lower) continue;
                 const apart = midi(upper) - midi(lower);
-                if (v < 2 && apart > 12) problem(list, "error", "spacing", `The ${VOICE_WORDS[v]} and ${VOICE_WORDS[v + 1]} are more than an octave apart.`, onset, [here(v), here(v + 1)]);
+                if (v < 2 && apart > 12) flag("error", "spacing", `The ${VOICE_WORDS[v]} and ${VOICE_WORDS[v + 1]} are more than an octave apart.`, onset, [here(v), here(v + 1)]);
                 // Kostka and Payne set no limit between tenor and bass; Bach's chorales keep them within a twelfth.
-                if (v === 2 && apart > 19 && bach) problem(list, "warning", "bassSpacing", "The tenor and bass are more than a twelfth apart.", onset, [here(2), here(3)]);
+                if (v === 2 && apart > 19 && bach) flag("warning", "bassSpacing", "The tenor and bass are more than a twelfth apart.", onset, [here(2), here(3)]);
             }
             // A pedal point is left out of the chord over it (and so is the bass's figure).
             if (!slot.every((p, v) => p || pedal[v])) return;
             const pcs = slot.map(p => (p ? pcOf(p) : null));
             const present = pcs.filter(pc => pc !== null);
             const all = slot.map((_, v) => here(v)).filter((_, v) => slot[v]);
-            if (dominant(asked ?? analysis?.chord) && present.filter(pc => pc === leadingPc).length > 1) problem(list, "error", "doubled", "The leading tone is doubled.", onset, slot.map((_, v) => here(v)).filter((_, v) => pcs[v] === leadingPc));
+            if (dominant(asked ?? analysis?.chord) && present.filter(pc => pc === leadingPc).length > 1) flag("error", "doubled", "The leading tone is doubled.", onset, slot.map((_, v) => here(v)).filter((_, v) => pcs[v] === leadingPc));
             // A secondary's leading tone isn't doubled either (2.16.0).
             const chordHere = asked ?? analysis?.chord ?? null;
             const toneName = pc => {
@@ -2843,30 +2914,30 @@ globalThis.MaestroCounterpoint = (() => {
                 return N.pitchLetterName(N.pitch(tone.letter, tone.alter));
             };
             if (chordHere?.leadingPc != null && present.filter(pc => pc === chordHere.leadingPc).length > 1) {
-                problem(list, "error", "doubled", `The leading tone of ${numeralText(chordHere.numeral)} (${toneName(chordHere.leadingPc)}) is doubled.`, onset, slot.map((_, v) => here(v)).filter((_, v) => pcs[v] === chordHere.leadingPc));
+                flag("error", "doubled", `The leading tone of ${numeralText(chordHere.numeral)} (${toneName(chordHere.leadingPc)}) is doubled.`, onset, slot.map((_, v) => here(v)).filter((_, v) => pcs[v] === chordHere.leadingPc));
             }
             // Nor an augmented sixth's ♭6 or ♯4 (2.16.0), which each move to the fifth.
             if (chordHere?.aug) {
                 for (const pc of chordHere.pcs.slice(0, 2)) {
-                    if (present.filter(each => each === pc).length > 1) problem(list, "error", "doubled", `${toneName(pc)} in ${numeralText(chordHere.numeral)} is doubled; it moves to the fifth.`, onset, slot.map((_, v) => here(v)).filter((_, v) => pcs[v] === pc));
+                    if (present.filter(each => each === pc).length > 1) flag("error", "doubled", `${toneName(pc)} in ${numeralText(chordHere.numeral)} is doubled; it moves to the fifth.`, onset, slot.map((_, v) => here(v)).filter((_, v) => pcs[v] === pc));
                 }
             }
             // Each note spelled as its chord has it (2.16.0): F♯ in V/V, not G♭.
             const misspelled = chordHere ? slot.map((p, v) => ({ p, v })).filter(({ p }) => p && chordHere.pcs.includes(pcOf(p)) && !chordHere.tones.some(tone => tone.letter === modulo(p.step, 7) && tone.alter === p.alter)) : [];
             if (misspelled.length && (!asked || present.every(pc => asked.pcs.includes(pc)))) {
-                problem(list, "warning", "spelling", `${misspelled.map(({ p }) => N.pitchLetterName(p)).join(", ")} here ${misspelled.length > 1 ? "are" : "is"} ${misspelled.map(({ p }) => toneName(pcOf(p))).join(", ")} in ${numeralText(chordHere.numeral)}.`, onset, misspelled.map(({ v }) => here(v)));
+                flag("warning", "spelling", `${misspelled.map(({ p }) => N.pitchLetterName(p)).join(", ")} here ${misspelled.length > 1 ? "are" : "is"} ${misspelled.map(({ p }) => toneName(pcOf(p))).join(", ")} in ${numeralText(chordHere.numeral)}.`, onset, misspelled.map(({ v }) => here(v)));
             }
             if (asked) {
                 const fits = present.every(pc => asked.pcs.includes(pc)) && neededPcs(asked).every(pc => present.includes(pc));
                 const tones = asked.tones.map(tone => N.pitchLetterName(N.pitch(tone.letter, tone.alter))).join(" ");
-                if (!fits) problem(list, "error", "chord", `Asked for ${numeralText(asked.numeral)} (${tones}).`, onset, all);
-                else if (slot[3] && pcs[3] !== asked.bassPc) problem(list, "error", "inversion", `${numeralText(asked.numeral)} needs ${N.pitchLetterName(N.pitch(asked.bass.letter, asked.bass.alter))} in the bass.`, onset, [here(3)]);
+                if (!fits) flag("error", "chord", `Asked for ${numeralText(asked.numeral)} (${tones}).`, onset, all);
+                else if (slot[3] && pcs[3] !== asked.bassPc) flag("error", "inversion", `${numeralText(asked.numeral)} needs ${N.pitchLetterName(N.pitch(asked.bass.letter, asked.bass.alter))} in the bass.`, onset, [here(3)]);
             } else if (!analysis) {
                 // A root and fifth alone (2.11.0): named for the missing third. The
                 // analysis finds no chord without its third, so this was never reached.
                 const open = slot[3] && keyChords(keyAt(exercise, k)).some(chord => !chord.seventh && present.every(pc => chord.pcs.includes(pc)) && present.includes(chord.pcs[0]) && !present.includes(chord.pcs[1]) && pcs[3] === chord.pcs[0]);
-                if (open) problem(list, "error", "third", "The chord has no third.", onset, all);
-                else problem(list, "error", "chord", "These notes aren't a chord of the key.", onset, all);
+                if (open) flag("error", "third", "The chord has no third.", onset, all);
+                else flag("error", "chord", "These notes aren't a chord of the key.", onset, all);
             }
         });
 
@@ -2890,7 +2961,7 @@ globalThis.MaestroCounterpoint = (() => {
                     PC: rootDegree(a) === 3 && isTonic(b)
                 }[end.cadence];
                 if (!made) {
-                    problem(list, "error", "cadenceAsked", CADENCE_ASKED[end.cadence](minor), last.span.onset, [...notesOf(before), ...notesOf(last)]);
+                    flag("error", "cadenceAsked", CADENCE_ASKED[end.cadence](minor), last.span.onset, [...notesOf(before), ...notesOf(last)]);
                     continue;
                 }
             }
@@ -2902,7 +2973,7 @@ globalThis.MaestroCounterpoint = (() => {
             if (!top || !a || !b || !["PAC", "IAC"].includes(end.cadence)) continue;
             const perfect = pcOf(top) === tonicPc && a.inversion === 0 && b.inversion === 0;
             if (perfect === (end.cadence === "PAC")) continue;
-            problem(list, "error", "cadenceAsked", end.cadence === "PAC" ? "A perfect authentic cadence ends with the tonic in the soprano."
+            flag("error", "cadenceAsked", end.cadence === "PAC" ? "A perfect authentic cadence ends with the tonic in the soprano."
                 : "An imperfect authentic cadence: the soprano ends on the third or fifth, or V or I is inverted.", last.span.onset, [at(0, last.repAt[0])]);
         }
 
@@ -2914,10 +2985,10 @@ globalThis.MaestroCounterpoint = (() => {
             const a = before.chord, b = after.chord;
             if (!a || !b) continue;
             const { rootDegree, dominant } = rolesAt(k - 1);
-            const weaker = beatStrength(before.span.onset), stronger = beatStrength(after.span.onset);
-            if (sameHarmony(a, b) && stronger > weaker) problem(list, "warning", "weakStrong", "The same chord again, from a weak beat onto a stronger one.", after.span.onset, notesOf(after));
+            const weaker = beatStrength(before.span.onset, score.meter), stronger = beatStrength(after.span.onset, score.meter);
+            if (sameHarmony(a, b) && stronger > weaker) flag("warning", "weakStrong", "The same chord again, from a weak beat onto a stronger one.", after.span.onset, notesOf(after));
             if (rootDegree(a) === 0 && a.inversion === 2 && !a.seventh && rootDegree(b) === 4 && b.inversion === 0 && dominant(b) && weaker <= stronger) {
-                problem(list, "warning", "sixFour", "The cadential six-four is on a beat no stronger than its V.", before.span.onset, notesOf(before));
+                flag("warning", "sixFour", "The cadential six-four is on a beat no stronger than its V.", before.span.onset, notesOf(before));
             }
         }
 
@@ -2929,8 +3000,8 @@ globalThis.MaestroCounterpoint = (() => {
             const pair = [at(v, before.parts.at(-1).index), at(v, sounded.parts[0].index)];
             // A chromatic half step (F to F♯) is no augmented leap (2.16.0: it
             // was refused, so V/V's F♯ had to come in another voice than ii6's F).
-            if ((melodic.quality === "A" || melodic.quality === "AA") && melodic.number !== 1) problem(list, "error", "augmented", `An augmented ${intervalWord(melodic)} in the ${VOICE_WORDS[v]}.`, sounded.onset, pair);
-            else if (melodic.number > 8 || melodic.simple === 7) problem(list, "error", "leap", `A leap of ${melodic.name} in the ${VOICE_WORDS[v]}.`, sounded.onset, pair);
+            if ((melodic.quality === "A" || melodic.quality === "AA") && melodic.number !== 1) flag("error", "augmented", `An augmented ${intervalWord(melodic)} in the ${VOICE_WORDS[v]}.`, sounded.onset, pair);
+            else if (melodic.number > 8 || melodic.simple === 7) flag("error", "leap", `A leap of ${melodic.name} in the ${VOICE_WORDS[v]}.`, sounded.onset, pair);
         }));
 
         // From each chord to the next, chord note to chord note.
@@ -2948,8 +3019,8 @@ globalThis.MaestroCounterpoint = (() => {
             const from = v => (exitOf(v) ? at(v, exitOf(v).index) : at(v, before.repAt[v])), to = v => at(v, after.repAt[v]);
             for (let v = 0; v < 3; v++) {
                 if (!a[v] || !b[v] || !a[v + 1] || !b[v + 1]) continue;
-                if (midi(b[v + 1]) > midi(a[v])) problem(list, "warning", "overlap", `The ${VOICE_WORDS[v + 1]} moves above where the ${VOICE_WORDS[v]} was.`, onset, [to(v + 1)]);
-                if (midi(b[v]) < midi(a[v + 1])) problem(list, "warning", "overlap", `The ${VOICE_WORDS[v]} moves below where the ${VOICE_WORDS[v + 1]} was.`, onset, [to(v)]);
+                if (midi(b[v + 1]) > midi(a[v])) flag("warning", "overlap", `The ${VOICE_WORDS[v + 1]} moves above where the ${VOICE_WORDS[v]} was.`, onset, [to(v + 1)]);
+                if (midi(b[v]) < midi(a[v + 1])) flag("warning", "overlap", `The ${VOICE_WORDS[v]} moves below where the ${VOICE_WORDS[v + 1]} was.`, onset, [to(v)]);
             }
             const closing = k === reading.chords.length - 1;
             const sameParallel = (x, u, w) => {
@@ -2963,17 +3034,17 @@ globalThis.MaestroCounterpoint = (() => {
                 const pair = `${VOICE_WORDS[u]} and ${VOICE_WORDS[w]}`;
                 // Unequal fifths (2.11.0): a diminished fifth to a perfect one, with the bass.
                 if (w === 3 && first.simple === 5 && first.quality === "d" && then.simpleName === "P5" && (move === "similar" || move === "contrary")) {
-                    problem(list, "warning", "unequal", `A diminished fifth to a perfect fifth: ${pair}.`, onset, [from(u), to(u), from(w), to(w)]);
+                    flag("warning", "unequal", `A diminished fifth to a perfect fifth: ${pair}.`, onset, [from(u), to(u), from(w), to(w)]);
                 }
                 if (sameParallel(struck, u, w)) {
-                    problem(list, "error", "parallel", `Parallel ${perfectKind(then)}: ${pair}.`, onset, [at(u, before.repAt[u]), to(u), at(w, before.repAt[w]), to(w)]);
+                    flag("error", "parallel", `Parallel ${perfectKind(then)}: ${pair}.`, onset, [at(u, before.repAt[u]), to(u), at(w, before.repAt[w]), to(w)]);
                     continue;
                 }
                 if (consonance(then) !== "perfect" || consonance(first) !== "perfect" || first.simple !== then.simple) continue;
                 // Bach's chorales close with octaves by contrary motion in the outer voices.
                 const bachClose = bach && closing && u === 0 && w === 3 && then.simple === 1;
-                if (move === "similar") problem(list, "error", "parallel", `Parallel ${perfectKind(then)}: ${pair}.`, onset, [from(u), to(u), from(w), to(w)]);
-                else if (move === "contrary" && !bachClose) problem(list, "warning", "contrary", `${then.simple === 1 ? "Octaves" : "Fifths"} by contrary motion: ${pair}.`, onset, [to(u), to(w)]);
+                if (move === "similar") flag("error", "parallel", `Parallel ${perfectKind(then)}: ${pair}.`, onset, [from(u), to(u), from(w), to(w)]);
+                else if (move === "contrary" && !bachClose) flag("warning", "contrary", `${then.simple === 1 ? "Octaves" : "Fifths"} by contrary motion: ${pair}.`, onset, [to(u), to(w)]);
             }
             // Hidden fifths and octaves in the outer voices, the soprano leaping:
             // an error, but a warning when an inner voice moves against them.
@@ -2984,7 +3055,7 @@ globalThis.MaestroCounterpoint = (() => {
                     const way = Math.sign(midi(b[0]) - midi(a[0]));
                     const against = [1, 2].some(v => a[v] && b[v] && Math.sign(midi(b[v]) - midi(a[v])) === -way);
                     if (!(consonance(first) === "perfect" && first.simple === outer.simple)) {
-                        problem(list, against ? "warning" : "error", "hidden", against
+                        flag(against ? "warning" : "error", "hidden", against
                             ? `Hidden ${perfectKind(outer)} in the outer voices, the soprano leaping into them; an inner voice moving the other way softens them.`
                             : `Hidden ${perfectKind(outer)} in the outer voices: the soprano leaps into them.`, onset, [to(0), to(3)]);
                     }
@@ -2999,7 +3070,7 @@ globalThis.MaestroCounterpoint = (() => {
                 for (const v of rootDegree(chordB) === 0 ? [0, 3] : [0]) {
                     const exit = before.exits[v];
                     if (exit && b[v] && pcOf(exit.p) === leadingPc && midi(b[v]) - midi(exit.p) !== 1) {
-                        problem(list, "error", "leadingTone", `The leading tone in the ${VOICE_WORDS[v]} should rise to the tonic.`, onset, [at(v, exit.index), to(v)]);
+                        flag("error", "leadingTone", `The leading tone in the ${VOICE_WORDS[v]} should rise to the tonic.`, onset, [at(v, exit.index), to(v)]);
                     }
                 }
             }
@@ -3010,7 +3081,7 @@ globalThis.MaestroCounterpoint = (() => {
                 for (const v of [0, 3]) {
                     const exit = before.exits[v];
                     if (exit && b[v] && pcOf(exit.p) === chordA.leadingPc && !leadingToneGoes(chordB, exit.p, b[v])) {
-                        problem(list, "error", "secondaryTone", `The leading tone of ${numeralText(chordA.numeral)} (${N.pitchLetterName(exit.p)}) in the ${VOICE_WORDS[v]} should rise to ${N.pitchLetterName(N.pitch(chordB.tones[0].letter, chordB.tones[0].alter))}.`, onset, [at(v, exit.index), to(v)]);
+                        flag("error", "secondaryTone", `The leading tone of ${numeralText(chordA.numeral)} (${N.pitchLetterName(exit.p)}) in the ${VOICE_WORDS[v]} should rise to ${N.pitchLetterName(N.pitch(chordB.tones[0].letter, chordB.tones[0].alter))}.`, onset, [at(v, exit.index), to(v)]);
                     }
                 }
             }
@@ -3019,14 +3090,14 @@ globalThis.MaestroCounterpoint = (() => {
                 const shared = before.chord.pcs.filter(pc => after.chord.pcs.includes(pc));
                 const held = [0, 1, 2, 3].some(v => shared.includes(pcOf(a[v])) && midi(a[v]) === midi(b[v]));
                 const tone = a.find(p => shared.includes(pcOf(p)));
-                if (shared.length && !held) problem(list, "warning", "heldTone", `The common tone${tone ? `, ${N.pitchLetterName(tone)},` : ""} should be kept in one voice into the new key.`, onset, [0, 1, 2, 3].map(to));
+                if (shared.length && !held) flag("warning", "heldTone", `The common tone${tone ? `, ${N.pitchLetterName(tone)},` : ""} should be kept in one voice into the new key.`, onset, [0, 1, 2, 3].map(to));
             }
             // A note altered in another voice than the one that had it (2.16.0).
             // Into an enharmonic pivot, as the key left hears it (A, then A♭ written G♯).
             const heard = enharmonic?.at === k ? b.map(each => respelledAs(each, enharmonic.chord)) : b;
             for (const [u, w] of crossRelations(struck, heard)) {
                 const written = N.pitchLetterName(heard[w]) === N.pitchLetterName(b[w]) ? "" : ` written ${N.pitchLetterName(b[w])}`;
-                problem(list, "warning", "crossRelation", `A cross relation: ${N.pitchLetterName(struck[u])} in the ${VOICE_WORDS[u]}, then ${N.pitchLetterName(heard[w])}${written} in the ${VOICE_WORDS[w]}. Keep the change in one voice.`, onset, [at(u, before.repAt[u]), to(w)]);
+                flag("warning", "crossRelation", `A cross relation: ${N.pitchLetterName(struck[u])} in the ${VOICE_WORDS[u]}, then ${N.pitchLetterName(heard[w])}${written} in the ${VOICE_WORDS[w]}. Keep the change in one voice.`, onset, [at(u, before.repAt[u]), to(w)]);
             }
             // An augmented sixth opens out to the fifth (2.16.0): ♭6 falls a half
             // step, ♯4 rises one; and a Neapolitan's ♭2 falls, to the tonic or
@@ -3037,14 +3108,14 @@ globalThis.MaestroCounterpoint = (() => {
                     if (!exit || !b[v]) continue;
                     const pc = pcOf(exit.p), move = midi(b[v]) - midi(exit.p);
                     if ((pc === chordA.pcs[0] && move !== -1) || (pc === chordA.pcs[1] && move !== 1)) {
-                        problem(list, "error", "augmentedSixth", `${N.pitchLetterName(exit.p)} in the ${VOICE_WORDS[v]} should ${pc === chordA.pcs[0] ? "fall" : "rise"} a half step to the fifth.`, onset, [at(v, exit.index), to(v)]);
+                        flag("error", "augmentedSixth", `${N.pitchLetterName(exit.p)} in the ${VOICE_WORDS[v]} should ${pc === chordA.pcs[0] ? "fall" : "rise"} a half step to the fifth.`, onset, [at(v, exit.index), to(v)]);
                     }
                 }
             }
             if (chordA && familyOf(chordA.numeral, keyAt(exercise, k - 1).mode) === "neapolitan") {
                 for (let v = 0; v < 4; v++) {
                     const exit = before.exits[v];
-                    if (exit && b[v] && pcOf(exit.p) === chordA.pcs[0] && !neapolitanFalls(exit.p, b[v])) problem(list, "warning", "neapolitan", `The Neapolitan's ${N.pitchLetterName(exit.p)} in the ${VOICE_WORDS[v]} should fall, to the tonic or the leading tone.`, onset, [at(v, exit.index), to(v)]);
+                    if (exit && b[v] && pcOf(exit.p) === chordA.pcs[0] && !neapolitanFalls(exit.p, b[v])) flag("warning", "neapolitan", `The Neapolitan's ${N.pitchLetterName(exit.p)} in the ${VOICE_WORDS[v]} should fall, to the tonic or the leading tone.`, onset, [at(v, exit.index), to(v)]);
                 }
             }
             // A common-tone diminished seventh's notes but the tonic move by
@@ -3052,19 +3123,19 @@ globalThis.MaestroCounterpoint = (() => {
             if (chordA?.ct) {
                 for (let v = 0; v < 4; v++) {
                     const exit = before.exits[v];
-                    if (exit && b[v] && pcOf(exit.p) !== chordA.pcs[0] && !byStep(exit.p, b[v])) problem(list, "warning", "commonTone", `${N.pitchLetterName(exit.p)} in the ${VOICE_WORDS[v]} should move by step, as a neighbor to the chord after.`, onset, [at(v, exit.index), to(v)]);
+                    if (exit && b[v] && pcOf(exit.p) !== chordA.pcs[0] && !byStep(exit.p, b[v])) flag("warning", "commonTone", `${N.pitchLetterName(exit.p)} in the ${VOICE_WORDS[v]} should move by step, as a neighbor to the chord after.`, onset, [at(v, exit.index), to(v)]);
                 }
             }
             if (chordA?.quality === "+" && !chordA.lower) {
                 for (let v = 0; v < 4; v++) {
                     const exit = before.exits[v];
-                    if (exit && b[v] && pcOf(exit.p) === chordA.pcs[2] && midi(b[v]) - midi(exit.p) !== 1) problem(list, "warning", "raisedFifth", `The augmented fifth (${N.pitchLetterName(exit.p)}) in the ${VOICE_WORDS[v]} should rise a half step.`, onset, [at(v, exit.index), to(v)]);
+                    if (exit && b[v] && pcOf(exit.p) === chordA.pcs[2] && midi(b[v]) - midi(exit.p) !== 1) flag("warning", "raisedFifth", `The augmented fifth (${N.pitchLetterName(exit.p)}) in the ${VOICE_WORDS[v]} should rise a half step.`, onset, [at(v, exit.index), to(v)]);
                 }
             }
             // A lowered sixth falls to the fifth, or is kept (2.16.0).
             for (let v = 0; v < 4; v++) {
                 const exit = before.exits[v];
-                if (exit && sixthAstray(exit.p, b[v], v, lowSixth)) problem(list, "warning", "borrowedSixth", `The lowered sixth (${N.pitchLetterName(exit.p)}) in the ${VOICE_WORDS[v]} should fall a half step or be kept.`, onset, [at(v, exit.index), to(v)]);
+                if (exit && sixthAstray(exit.p, b[v], v, lowSixth)) flag("warning", "borrowedSixth", `The lowered sixth (${N.pitchLetterName(exit.p)}) in the ${VOICE_WORDS[v]} should fall a half step or be kept.`, onset, [at(v, exit.index), to(v)]);
             }
             if (chordA?.seventh) {
                 // V4/3 to I6 (2.11.0): the seventh may rise a step to the fifth of
@@ -3078,7 +3149,7 @@ globalThis.MaestroCounterpoint = (() => {
                     if (!exit || !b[v] || pcOf(exit.p) !== chordA.pcs[3]) continue;
                     const fall = exit.p.step - b[v].step;
                     const kept = midi(exit.p) === midi(b[v]);
-                    if (!(fall === 1 && midi(exit.p) - midi(b[v]) <= 2) && !kept && !risingInV43(v, exit)) problem(list, "error", "seventh", `The seventh (${N.pitchLetterName(exit.p)}) in the ${VOICE_WORDS[v]} should fall by step.`, onset, [at(v, exit.index), to(v)]);
+                    if (!(fall === 1 && midi(exit.p) - midi(b[v]) <= 2) && !kept && !risingInV43(v, exit)) flag("error", "seventh", `The seventh (${N.pitchLetterName(exit.p)}) in the ${VOICE_WORDS[v]} should fall by step.`, onset, [at(v, exit.index), to(v)]);
                 }
             }
         }
@@ -3091,12 +3162,12 @@ globalThis.MaestroCounterpoint = (() => {
                 const first = N.interval(a[w].note.p, a[u].note.p), then = N.interval(b[w].note.p, b[u].note.p);
                 if (consonance(then) !== "perfect" || consonance(first) !== "perfect" || first.simple !== then.simple) continue;
                 if (motion(a[u].note.p, b[u].note.p, a[w].note.p, b[w].note.p) !== "similar") continue;
-                problem(list, "error", "parallel", `Parallel ${perfectKind(then)}: ${VOICE_WORDS[u]} and ${VOICE_WORDS[w]}.`, moments[m], [at(u, a[u].index), at(u, b[u].index), at(w, a[w].index), at(w, b[w].index)]);
+                flag("error", "parallel", `Parallel ${perfectKind(then)}: ${VOICE_WORDS[u]} and ${VOICE_WORDS[w]}.`, moments[m], [at(u, a[u].index), at(u, b[u].index), at(w, a[w].index), at(w, b[w].index)]);
             }
         }
 
         // The non-chord tones.
-        for (const each of reading.problems) problem(list, each.level, each.rule, each.text, each.onset, each.at);
+        for (const each of reading.problems) flag(each.level, each.rule, each.text, each.onset, each.at);
         // Once each: chord to chord and moment to moment can find the same parallels.
         const seen = new Set();
         return sortProblems(list.filter(each => {
@@ -3161,6 +3232,7 @@ globalThis.MaestroCounterpoint = (() => {
     //   kind <species|fourpart|cantus> <1-5 | numerals|figured|soprano | -> <below|above|->
     //   key <fifths> <mode>
     //   style <renaissance|bach>        (2.11.0; only when not the kind's first style)
+    //   meter <3/4|2/4>                 (2.17.0; four parts not in 4/4)
     //   numerals <I IV V7 I>            (four-part only)
     //   rhythm <h h q q w>              (2.16.0; four parts, each chord's length, only when not a half note each)
     //   phrases <phrase|parallel|contrasting> <7:HC 14:PAC>   (2.16.0; four parts made as a phrase or period: each phrase's last chord, by number, and its cadence)
@@ -3199,9 +3271,11 @@ globalThis.MaestroCounterpoint = (() => {
         // An exercise in its kind's first style says nothing, so 2.10.0 still opens it.
         const style = styleOf(exercise);
         if (style && style !== stylesOf(exercise.kind)[0].id) lines.push(["style", style].join("\t"));
+        // A meter other than 4/4 (2.17.0), which 2.16.0 doesn't open.
+        if (["fourpart", "melody"].includes(exercise.kind) && meterName(score.meter) !== "4/4") lines.push(["meter", meterName(score.meter)].join("\t"));
         if (exercise.kind === "fourpart") lines.push(["numerals", exercise.numerals.join(" ")].join("\t"));
         // Chords a half note each say nothing, so 2.15.0 still opens the exercise.
-        if (exercise.kind === "fourpart" && exercise.harmonicRhythm.join(" ") !== chordRhythm(exercise.numerals.length).join(" ")) lines.push(["rhythm", exercise.harmonicRhythm.join(" ")].join("\t"));
+        if (exercise.kind === "fourpart" && exercise.harmonicRhythm.join(" ") !== chordRhythm(exercise.numerals.length, score.meter).join(" ")) lines.push(["rhythm", exercise.harmonicRhythm.join(" ")].join("\t"));
         if (exercise.kind === "fourpart" && exercise.phrases) lines.push(["phrases", exercise.phrases.form, exercise.phrases.ends.map(end => `${end.at + 1}:${end.cadence}`).join(" ")].join("\t"));
         // A modulation (2.16.0): the pivot's number and the new key.
         if (exercise.kind === "fourpart" && exercise.modulation) lines.push(["modulation", String(exercise.modulation.at + 1), String(exercise.modulation.key.fifths), exercise.modulation.key.mode, ...(exercise.modulation.how === "pivot" ? [] : [exercise.modulation.how])].join("\t"));
@@ -3218,7 +3292,7 @@ globalThis.MaestroCounterpoint = (() => {
     // An exercise read back, or null if anything in it is out of place.
     function readExercise(text) {
         const lines = String(text ?? "").replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
-        if (lines[0] !== HEADER || lines.length < 5 || lines.length > 14) return null;
+        if (lines[0] !== HEADER || lines.length < 5 || lines.length > 15) return null;
         const title = cleanTitle(lines[1]);
         const kind = lines[2].split("\t");
         const keyLine = lines[3].split("\t");
@@ -3238,17 +3312,23 @@ globalThis.MaestroCounterpoint = (() => {
             if (line.length !== 2 || !list || !list.slice(1).some(each => each.id === line[1])) return null;
             style = line[1];
         }
+        let meter = METER;
+        if (["fourpart", "melody"].includes(kind[1]) && lines[at]?.startsWith("meter\t")) {
+            const line = lines[at++].split("\t");
+            meter = line.length === 2 && line[1] !== "4/4" ? exerciseMeter(line[1]) : null;
+            if (!meter) return null;
+        }
         if (kind[1] === "fourpart") {
             const line = lines[at++]?.split("\t");
             if (!line || line[0] !== "numerals" || line.length !== 2) return null;
             numerals = line[1].split(" ").filter(Boolean);
             if (numerals.length < 2 || numerals.length > 32 || numerals.some(text => !NUMERAL.test(text) && !AUGMENTED.test(text) && !COMMON_TONE.test(text))) return null;
-            const plain = chordRhythm(numerals.length);
+            const plain = chordRhythm(numerals.length, meter);
             lengths = plain;
             if (lines[at]?.startsWith("rhythm\t")) {
                 const row = lines[at++].split("\t");
                 lengths = row.length === 2 ? row[1].split(" ") : null;
-                if (!rhythmFits(lengths, numerals.length) || lengths.join(" ") === plain.join(" ")) return null;
+                if (!rhythmFits(lengths, numerals.length, meter) || lengths.join(" ") === plain.join(" ")) return null;
             }
             if (lines[at]?.startsWith("phrases\t")) {
                 const row = lines[at++].split("\t");
@@ -3290,7 +3370,7 @@ globalThis.MaestroCounterpoint = (() => {
             }
             voiceIndex += 1;
         }
-        const score = N.cleanScore({ title, key, meter: METER, staves });
+        const score = N.cleanScore({ title, key, meter, staves });
         if (!score) return null;
         const count = N.voicesOf(score).length;
         // Sixteenths and shorter, and a dotted eighth, are a melody's alone (2.6.0).
@@ -3310,7 +3390,7 @@ globalThis.MaestroCounterpoint = (() => {
         if (kind[1] === "melody") {
             if (!melodyInstrument(kind[2]) || kind[3] !== "-" || count !== 1 || given !== -1 || !CANTUS_MODES.includes(key.mode)) return null;
             const notes = N.voicesOf(score)[0].notes;
-            if (!notes.length || N.bars(notes, METER).bars.length > MELODY_BARS.max) return null;
+            if (!notes.length || N.bars(notes, meter).bars.length > MELODY_BARS.max) return null;
             return Object.freeze({ kind: "melody", instrument: kind[2], title, given: -1, numerals: Object.freeze([]), score });
         }
         if (kind[1] === "cantus") {
@@ -3337,8 +3417,15 @@ globalThis.MaestroCounterpoint = (() => {
     // ---- Rhythm, bar by bar and note by note: the fifth species' line and
     // a melody's (2.6.0). Times are in eighths, as everywhere here.
 
-    // The fifth species' bar rhythms, offered to choose from.
+    // The fifth species' bar rhythms, offered to choose from, and a
+    // melody's in 4/4; in 3/4 and 2/4 (2.17.0), a melody's own.
     const FIFTH_BARS = Object.freeze(["w", "h h", "h q q", "q q h", "q q q q", "h. q", "q e e h", "q e e q q", "h q e e"].map(text => Object.freeze(text.split(" "))));
+    const BAR_RHYTHMS = Object.freeze({
+        4: FIFTH_BARS,
+        3: Object.freeze(["h.", "h q", "q h", "q q q", "q. e q", "q e e q", "e e q q"].map(text => Object.freeze(text.split(" ")))),
+        2: Object.freeze(["h", "q q", "q. e", "q e e", "e e q", "e e e e"].map(text => Object.freeze(text.split(" "))))
+    });
+    const barRhythms = exercise => BAR_RHYTHMS[exercise.score.meter.beats] ?? FIFTH_BARS;
     // The lengths a note may have, and where each may start in the bar: a
     // whole at its start, a half or a quarter on a beat (a half on the second
     // beat is a syncopation, q h q), an eighth anywhere, and in a melody
@@ -3367,18 +3454,18 @@ globalThis.MaestroCounterpoint = (() => {
     // species' but its last, a whole note. Four parts change chord by chord.
     function rhythmBars(exercise) {
         if (!rhythmEditable(exercise) || exercise.kind === "fourpart") return 0;
-        const bars = Math.ceil(N.timed(N.voicesOf(exercise.score)[rhythmVoice(exercise)].notes).reduce((sum, entry) => sum + entry.length, 0) / BAR);
+        const bars = Math.ceil(N.timed(N.voicesOf(exercise.score)[rhythmVoice(exercise)].notes).reduce((sum, entry) => sum + entry.length, 0) / N.barLength(exercise.score.meter));
         return exercise.kind === "melody" ? bars : bars - 1;
     }
 
     // A span of time, from a place in the bar, as the fewest lengths that each
     // start where they may.
-    function fillCodes(from, length) {
+    function fillCodes(from, length, bar = BAR) {
         const codes = [];
         let at = from;
         const end = from + length;
         while (at < end) {
-            const code = FILL_CODES.find(each => codeLength(each) <= end - at && (at % BAR) % ALIGN[each] === 0 && (at % BAR) + codeLength(each) <= BAR);
+            const code = FILL_CODES.find(each => codeLength(each) <= end - at && (at % bar) % ALIGN[each] === 0 && (at % bar) + codeLength(each) <= bar);
             if (!code) break;
             codes.push(code);
             at += codeLength(code);
@@ -3398,11 +3485,12 @@ globalThis.MaestroCounterpoint = (() => {
 
     function rhythmSplit(exercise, from, to = from) {
         const timed = N.timed(N.voicesOf(exercise.score)[rhythmVoice(exercise)].notes);
+        const size = N.barLength(exercise.score.meter);
         return {
             timed,
-            before: timed.filter(entry => entry.onset < from * BAR).map(entry => entry.note),
-            inside: timed.filter(entry => entry.onset >= from * BAR && entry.onset < (to + 1) * BAR),
-            after: timed.filter(entry => entry.onset >= (to + 1) * BAR).map(entry => entry.note)
+            before: timed.filter(entry => entry.onset < from * size).map(entry => entry.note),
+            inside: timed.filter(entry => entry.onset >= from * size && entry.onset < (to + 1) * size),
+            after: timed.filter(entry => entry.onset >= (to + 1) * size).map(entry => entry.note)
         };
     }
 
@@ -3419,10 +3507,11 @@ globalThis.MaestroCounterpoint = (() => {
     function setBarRhythm(exercise, bar, pattern, { rests = [] } = {}) {
         if (!rhythmEditable(exercise) || !Number.isInteger(bar) || bar < 0 || bar >= rhythmBars(exercise)) return exercise;
         if (!Array.isArray(pattern) || !pattern.length || !pattern.every(code => codesFor(exercise).includes(code))) return exercise;
-        if (pattern.reduce((sum, code) => sum + codeLength(code), 0) !== BAR) return exercise;
+        const size = N.barLength(exercise.score.meter);
+        if (pattern.reduce((sum, code) => sum + codeLength(code), 0) !== size) return exercise;
         const { before, inside, after } = rhythmSplit(exercise, bar);
         if (!inside.length) return exercise;
-        let at = bar * BAR;
+        let at = bar * size;
         const notes = pattern.map((code, index) => {
             const began = rests.includes(index) ? null : inside.find(entry => entry.onset === at);
             at += codeLength(code);
@@ -3466,6 +3555,8 @@ globalThis.MaestroCounterpoint = (() => {
         let from;
         let barEnd;
         const start = entry.onset, end = start + codeLength(code);
+        // Notes filled in by the bar's length (2.17.0: the meter's).
+        const size = N.barLength(exercise.score.meter);
         // Four parts: a note longer than what's left of its chord is held
         // into the next (2.11.0), as tied notes, one a chord.
         let held = null;
@@ -3476,11 +3567,11 @@ globalThis.MaestroCounterpoint = (() => {
             const last = spans.find(each => end > each.onset && end <= spanEnd(each));
             if (!last) return null;
             [from, barEnd] = [span.onset, spanEnd(last)];
-            if (last !== span) held = spans.filter(each => each.onset < end && spanEnd(each) > start).flatMap(each => fillCodes(Math.max(start, each.onset), Math.min(end, spanEnd(each)) - Math.max(start, each.onset)));
+            if (last !== span) held = spans.filter(each => each.onset < end && spanEnd(each) > start).flatMap(each => fillCodes(Math.max(start, each.onset), Math.min(end, spanEnd(each)) - Math.max(start, each.onset), size));
         } else {
-            const bar = Math.floor(entry.onset / BAR);
+            const bar = Math.floor(entry.onset / size);
             if (bar >= rhythmBars(exercise)) return null;
-            [from, barEnd] = [bar * BAR, (bar + 1) * BAR];
+            [from, barEnd] = [bar * size, (bar + 1) * size];
         }
         if (end > barEnd || (start - from) % ALIGN[code] !== 0) return null;
         if (!held && codeOf(entry.note) === code) return exercise;
@@ -3488,7 +3579,7 @@ globalThis.MaestroCounterpoint = (() => {
         const kept = inBar.filter(each => each.onset >= end);
         const cut = inBar.find(each => each.onset < end && each.onset + each.length > end);
         const nextOnset = kept[0]?.onset ?? barEnd;
-        const gap = fillCodes(end, nextOnset - end).map((each, at) => ({ p: at === 0 && cut ? cut.note.p : null, d: each[0], dot: each.endsWith("."), tie: false }));
+        const gap = fillCodes(end, nextOnset - end, size).map((each, at) => ({ p: at === 0 && cut ? cut.note.p : null, d: each[0], dot: each.endsWith("."), tie: false }));
         const notes = [
             ...timed.filter(each => each.index < index).map(each => each.note),
             ...(held
@@ -3556,15 +3647,16 @@ globalThis.MaestroCounterpoint = (() => {
 
     // Taps, in eighths from the first bar's start, as bars' rhythms: each tap
     // to the nearest eighth begins a note that lasts to the next; time before
-    // the first is a rest. Each bar: { pattern, rests } for setBarRhythm.
-    function rhythmFromTaps(taps, bars = 1) {
-        const span = bars * BAR;
+    // the first is a rest. Each bar: { pattern, rests } for setBarRhythm;
+    // `bar` its length (2.17.0: a melody's meter's).
+    function rhythmFromTaps(taps, bars = 1, bar = BAR) {
+        const span = bars * bar;
         const onsets = [...new Set(taps.filter(Number.isFinite).map(Math.round))].filter(at => at >= 0 && at < span).sort((a, b) => a - b);
         if (!onsets.length) return null;
         const result = Array.from({ length: bars }, () => ({ pattern: [], rests: [] }));
         const put = (from, length, rest) => {
-            fillCodes(from, length).forEach((code, at) => {
-                const place = result[Math.floor(from / BAR)];
+            fillCodes(from, length, bar).forEach((code, at) => {
+                const place = result[Math.floor(from / bar)];
                 if (rest || at > 0) place.rests.push(place.pattern.length);
                 place.pattern.push(code);
                 from += codeLength(code);
@@ -3573,7 +3665,7 @@ globalThis.MaestroCounterpoint = (() => {
         // Each span is cut at the bar lines it crosses.
         const mark = (from, to, rest) => {
             while (from < to) {
-                const stop = Math.min(to, (Math.floor(from / BAR) + 1) * BAR);
+                const stop = Math.min(to, (Math.floor(from / bar) + 1) * bar);
                 put(from, stop - from, rest);
                 from = stop;
                 rest = true;
@@ -3811,8 +3903,8 @@ globalThis.MaestroCounterpoint = (() => {
     // goals were fitted to (withGoals) is the one shown.
     function goalRandom(exercise) {
         const given = exercise.given >= 0 ? N.voicesOf(exercise.score)[exercise.given].notes.map(noteToken).join(" ") : "";
-        // A modulation's too, said only when there is one, so other exercises draw as before.
-        const text = [exercise.score.key.fifths, exercise.score.key.mode, exercise.form, exercise.numerals.join(" "), exercise.harmonicRhythm.join(" "), JSON.stringify(exercise.phrases), given, exercise.goals.map(goal => goal.kind).join(" "), ...(exercise.modulation ? [JSON.stringify({ at: exercise.modulation.at, key: exercise.modulation.key, ...(exercise.modulation.how === "pivot" ? {} : { how: exercise.modulation.how }) })] : [])].join("|");
+        // A modulation's too, and a meter other than 4/4 (2.17.0), said only when there is one, so other exercises draw as before.
+        const text = [exercise.score.key.fifths, exercise.score.key.mode, exercise.form, exercise.numerals.join(" "), exercise.harmonicRhythm.join(" "), JSON.stringify(exercise.phrases), given, exercise.goals.map(goal => goal.kind).join(" "), ...(exercise.modulation ? [JSON.stringify({ at: exercise.modulation.at, key: exercise.modulation.key, ...(exercise.modulation.how === "pivot" ? {} : { how: exercise.modulation.how }) })] : []), ...(meterName(exercise.score.meter) === "4/4" ? [] : [meterName(exercise.score.meter)])].join("|");
         let seed = 2166136261;
         for (const character of text) seed = Math.imul(seed ^ character.codePointAt(0), 16777619) >>> 0;
         return () => {
@@ -4032,20 +4124,26 @@ globalThis.MaestroCounterpoint = (() => {
         const into = timed.find(entry => entry.onset === spans[k + 1].onset);
         if (!last || !into || !last.note.p || !into.note.p || last.held || into.held || last.note.tie || into.note.tie) return null;
         const a = last.note.p, b = into.note.p;
-        const halves = { 4: ["q", "q"], 2: ["e", "e"] }[last.length];
-        const intoHalves = { 4: ["q", "q"], 8: ["h", "h"] }[into.length];
+        // In 3/4 (2.17.0), a chord a bar long gives its last beat to a tone
+        // before the change, and its first to one on it; 4/4's dotted half
+        // keeps its whole length, as before.
+        const triple = exercise.score.meter.beats === 3;
+        const halves = { 4: ["q", "q"], 2: ["e", "e"], ...(triple ? { 6: ["h", "q"] } : {}) }[last.length];
+        const intoHalves = { 4: ["q", "q"], 8: ["h", "h"], ...(triple ? { 6: ["q", "h"] } : {}) }[into.length];
+        // A run's or a neighbor group's last two eighths, after a quarter or a half.
+        const leading = { 4: "q", ...(triple ? { 6: "h" } : {}) }[last.length];
         const note = (p, d) => ({ p, d, dot: false, tie: false });
         const replace = (list, entry, made) => [...list.slice(0, entry.index), ...made, ...list.slice(entry.index + 1)];
         let changed = null;
         if (kind === "passing" && halves && Math.abs(b.step - a.step) === 2) {
             const p = stepPitch(key, a, Math.sign(b.step - a.step), b);
             if (p) changed = replace(notes, last, [note(a, halves[0]), note(p, halves[1])]);
-        } else if (kind === "run" && last.length === 4 && Math.abs(b.step - a.step) === 3) {
-            // Through a fourth by step: a quarter, then two eighths.
+        } else if (kind === "run" && leading && Math.abs(b.step - a.step) === 3) {
+            // Through a fourth by step: a quarter (or a half), then two eighths.
             const way = Math.sign(b.step - a.step);
             const p = stepPitch(key, a, way, null);
             const q = p && stepPitch(key, p, way, b);
-            if (q) changed = replace(notes, last, [note(a, "q"), note(p, "e"), note(q, "e")]);
+            if (q) changed = replace(notes, last, [note(a, leading), note(p, "e"), note(q, "e")]);
         } else if (kind === "neighbor" && halves && midi(a) === midi(b)) {
             for (const way of (k + voice) % 2 ? [1, -1] : [-1, 1]) {
                 const p = stepPitch(key, a, way, b);
@@ -4073,12 +4171,12 @@ globalThis.MaestroCounterpoint = (() => {
         } else if (kind === "escape" && halves && Math.abs(b.step - a.step) === 1) {
             const p = stepPitch(key, a, -Math.sign(b.step - a.step), null);
             if (p && !chords[k].pcs.includes(pcOf(p)) && !/[Ad]/.test(N.interval(p, b).quality)) changed = replace(notes, last, [note(a, halves[0]), note(p, halves[1])]);
-        } else if (kind === "group" && midi(a) === midi(b) && (last.length === 4 || (halves && intoHalves))) {
-            const within = last.length === 4;
+        } else if (kind === "group" && midi(a) === midi(b) && (leading || (halves && intoHalves))) {
+            const within = Boolean(leading);
             for (const way of (k + voice) % 2 ? [1, -1] : [-1, 1]) {
                 const p = stepPitch(key, a, way, null), q = stepPitch(key, a, -way, b);
                 if (!p || !q || chords[k].pcs.includes(pcOf(p)) || chords[within ? k : k + 1].pcs.includes(pcOf(q)) || /[Ad]/.test(N.interval(p, q).quality)) continue;
-                changed = within ? replace(notes, last, [note(a, "q"), note(p, "e"), note(q, "e")])
+                changed = within ? replace(notes, last, [note(a, leading), note(p, "e"), note(q, "e")])
                     : replace(replace(notes, into, [note(q, intoHalves[0]), note(b, intoHalves[1])]), last, [note(a, halves[0]), note(p, halves[1])]);
                 break;
             }
@@ -4243,7 +4341,7 @@ globalThis.MaestroCounterpoint = (() => {
     return Object.freeze({
         RULE_GROUPS, RULE_SECTIONS, RULES_ALWAYS, RULE_PRESETS, cleanRulesOff, withRules,
         RULES, ruleById, rulesFor, rulesOfGroups, STYLES, stylesOf, styleOf, withStyle,
-        FUX, CHANT, PROGRESSIONS, FOURPART_KEYS, FORMS, RANGES, FIFTH_BARS, HEADER, ID, METER, CANTUS_MODES, CANTUS_LENGTH,
+        FUX, CHANT, PROGRESSIONS, FOURPART_KEYS, EXERCISE_METERS, FORMS, RANGES, FIFTH_BARS, BAR_RHYTHMS, barRhythms, HEADER, ID, METER, CANTUS_MODES, CANTUS_LENGTH,
         fuxNotes, makeCantus, cantusProblems, cantusFinals, cantusExercise, cantusOf, checkCantus, speciesTemplate, tieSuspensions, speciesExercise, consonance, checkSpecies,
         chordFromNumeral, figuresFor, numeralParts, numeralText, keyChords, analyze, chordRhythm, HARMONIC_RHYTHMS, harmonicRhythm, rhythmFits, fourPartExercise, figuredBass, checkFourPart,
         PHRASE_FORMS, CADENCES, CHORD_FAMILIES, familiesOf, drawFamilies, familyOf, chromaticRun, phrasePlan, phrasesFit, repeatedChords, cadenceMarks, figuredBassMarks,
