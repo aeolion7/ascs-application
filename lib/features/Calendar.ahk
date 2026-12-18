@@ -2,12 +2,12 @@
 ; CALENDAR (1.8.0)
 ; ==========================================
 ; The Calendar page's data lives in Radicale, a CalDAV server installed by
-; tools\Install-Radicale.ps1 into data\radicale. ASCS starts it (listening on
+; tools\Install-Radicale.ps1 into data\radicale. Maestro starts it (listening on
 ; 127.0.0.1 only), stops it on exit, and adopts one it left running across a
 ; reload. The page never talks to the server and never sees its password: it
-; asks for an operation, ASCS builds exactly one request (CalDavRequest in
+; asks for an operation, Maestro builds exactly one request (CalDavRequest in
 ; Core), adds the password, and returns the status, ETag and body. Reminders
-; for the next three days come from the page; ASCS fires them as Windows
+; for the next three days come from the page; Maestro fires them as Windows
 ; notifications with the chosen reminder sound, even while hidden.
 
 CalendarPaths() {
@@ -120,9 +120,9 @@ CheckCalendarServer() {
     WriteLog("Calendar: server didn't start within 9 s.")
 }
 
-; On exit (not on reload: the new ASCS adopts it). The venv's pythonw is a
+; On exit (not on reload: the new Maestro adopts it). The venv's pythonw is a
 ; launcher with the real server as its child, so both are stopped, and only
-; processes whose command line points at ASCS's own config.
+; processes whose command line points at Maestro's own config.
 StopCalendarServer(reason, *) {
     global ASCS_CalendarPid
     if (reason = "Reload")
@@ -149,7 +149,24 @@ SendCalendarState() {
     SendToFrontend('{"type":"calendarState","state":' JsonQuote(ASCS_CalendarState["state"]) ',"message":' JsonQuote(ASCS_CalendarState["message"]) '}')
 }
 
+; Each calendar's folder with when anything in it last changed (2.18.0), by the
+; page, the iPhone or the server: the page loads the calendars again only when
+; this differs from when it last did. Takes a folder listing and one file time
+; for each calendar.
+CalendarStamp() {
+    credentials := CalendarCredentials()
+    stamp := ""
+    if credentials
+        loop files CalendarPaths()["dir"] "\collections\collection-root\" credentials["user"] "\*", "D"
+            if (SubStr(A_LoopFileName, 1, 1) != ".")
+                stamp .= A_LoopFileName ":" FileWrittenAt(A_LoopFileFullPath) " "
+    return Trim(stamp)
+}
+
 ; Payload: "id|op|calendar|uid|etag" then a newline and the body (if any).
+; "watch" is the page's question whether anything changed, answered from the
+; calendars' folders: their stamp, then how many changes the iPhone hasn't
+; collected (-1 for nothing to say).
 ; The reply is a string: CAL, id, status, ETag, body, one per line.
 CalendarRequest(content) {
     global ASCS_CalendarState, ASCS_CalendarRequests
@@ -161,6 +178,14 @@ CalendarRequest(content) {
         return
     id := fields[1]
     try {
+        ; 2.18.0: asked every 5 s while the Calendar page shows; no request is made.
+        if (fields[2] = "watch") {
+            waiting := PhoneWaiting()
+            ReplyCalendar(id, 200, "", CalendarStamp() "`n" waiting)
+            if (waiting >= 0)
+                CheckPhoneRefused()
+            return
+        }
         if (ASCS_CalendarState["state"] != "running")
             throw Error(ASCS_CalendarState["message"] != "" ? ASCS_CalendarState["message"] : "The calendar server isn't running yet.")
         if (ASCS_CalendarRequests.Count >= 8)
@@ -311,7 +336,7 @@ FireCalendarReminders() {
             continue
         ASCS_CalendarFired[key] := now
         PlayAscsSound("reminder")
-        ; ASCS's own icon, large (0x4 | 0x20), muted (0x10): ASCS plays its
+        ; Maestro's own icon, large (0x4 | 0x20), muted (0x10): Maestro plays its
         ; reminder sound itself. Clicking the pop-up opens the Calendar.
         ASCS_ReminderBalloonAt := A_TickCount
         TrayTip(ReminderBalloonText(reminder, now), reminder["title"], 0x34)
@@ -337,7 +362,7 @@ ReminderBalloonClicked(wParam, lParam, *) {
 }
 
 ; ---- audio: headphones through SoundSwitch
-; SoundSwitch cycles the default device on its hotkey. ASCS presses it until
+; SoundSwitch cycles the default device on its hotkey. Maestro presses it until
 ; the wanted device is the default (read back from Windows 450 ms after each
 ; press), stopping after a full cycle or if nothing changes (AudioSwitchStep).
 ; Since 2.14.0 the presses are timer steps, so hotkeys and the page aren't held
@@ -406,8 +431,8 @@ FinishAudioSwitch(ok) {
 
 ; ---- Super + M4: the PSO session
 ; Headphones, then Discord, then the Ephinea launcher. When the game
-; (PsoBB.exe) closes, the previous audio device comes back and ASCS offers to
-; close Discord. While the session runs, ASCS checks every 10 seconds, on a
+; (PsoBB.exe) closes, the previous audio device comes back and Maestro offers to
+; close Discord. While the session runs, Maestro checks every 10 seconds, on a
 ; held process handle (no polling of the process list once the game is up).
 
 StartPsoSession(*) {

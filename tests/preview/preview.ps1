@@ -33,6 +33,9 @@ $Sizes = @($Sizes -split ',' | Where-Object { $_ })
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
     Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (-not $edge) { throw 'Microsoft Edge was not found.' }
+# 2.18.0: with __COMPAT_LAYER set (RunAsInvoker, as some shells set it), Edge starts itself
+# again and the page it dumps comes back empty, so it's left out of Edge's environment.
+$edgeEnvironment = @{ __COMPAT_LAYER = $null }
 # 2.14.4: a new profile signed in to Windows' Microsoft account, started Edge Sync and looked for
 # updates. These keep the browser to the page; run-tests.ps1 starts Edge with the same.
 $quiet = @('--headless=new', '--disable-gpu', '--allow-file-access-from-files', '--no-first-run', '--disable-sync',
@@ -61,7 +64,7 @@ function Get-SceneName {
     [IO.File]::WriteAllText($page, '<!DOCTYPE html><html><body><pre id="names"></pre><script src="scenes.js"></script><script>document.getElementById("names").textContent = "SCENES " + Object.keys(PreviewScenes).join(",");</script></body></html>')
     $out = Join-Path $folder 'list.txt'
     $arguments = $quiet + @("--user-data-dir=`"$folder\edge`"", '--dump-dom', "`"file:///$($page -replace '\\', '/')`"")
-    $process = Start-Process $edge -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError (Join-Path $folder 'list.err')
+    $process = Start-Process $edge -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError (Join-Path $folder 'list.err') -Environment $edgeEnvironment
     # 2.14.4: a browser that stalls is stopped, where waiting for it could hang the run.
     $stalled = -not $process.WaitForExit(60000)
     if ($stalled) { $process.Kill($true) }
@@ -142,7 +145,7 @@ function Start-Edge($job) {
     if ($job.shot) { $arguments += "--screenshot=`"$($job.shot)`"" }
     # The audit's or the styles' result is in the page's HTML.
     if ($job.result) { $arguments += '--dump-dom'; $redirect.RedirectStandardOutput = "$printed.dom" }
-    $process = Start-Process $edge -ArgumentList ($arguments + "`"$url`"") -PassThru -WindowStyle Hidden @redirect
+    $process = Start-Process $edge -ArgumentList ($arguments + "`"$url`"") -PassThru -WindowStyle Hidden @redirect -Environment $edgeEnvironment
     @{ process = $process; job = $job; started = Get-Date; dom = "$printed.dom" }
 }
 function Complete-Job($item) {

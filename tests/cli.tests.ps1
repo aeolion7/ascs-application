@@ -312,6 +312,10 @@ Set-Content "$data\notes.json" '{}'
 Set-Content "$data\WebView2\Default\Code Cache\junk" 'x'
 Set-Content "$data\WebView2\Default\Local Storage\prefs" 'keep'
 Set-Content "$data\WebView2\EBWebView\Default\Network\Cookies" 'x'
+[IO.Directory]::CreateDirectory("$data\radicale\phone") | Out-Null
+[IO.Directory]::CreateDirectory("$data\radicale\collections") | Out-Null
+Set-Content "$data\radicale\phone\key.pem" 'live'
+Set-Content "$data\radicale\collections\event.ics" 'x'
 function Get-Status([string]$key) { ((Get-Content "$data\backup-status.ini") -match "^$key=") -replace "^$key=", '' }
 
 # WebView2 keeps its cookies locked while Maestro runs, which mustn't fail a backup.
@@ -325,6 +329,8 @@ Add-Check 'backup: warns about the secrets file' ($run.text -match 'secrets') $r
 Add-Check 'backup: records a good result for Maestro' ((Get-Status Result) -eq 'ok' -and (Get-Status GoodTime) -match '^\d{14}$' -and (Get-Status GoodFolder) -eq $made[0].FullName) (Get-Content "$data\backup-status.ini" -Raw)
 Add-Check 'backup: the status file stays out of the copy' (-not (Test-Path "$($made[0].FullName)\backup-status.ini"))
 Add-Check 'backup: Maestro can read the status file' ([IO.File]::ReadAllBytes("$data\backup-status.ini")[0] -eq 0xFF)
+# 2.18.0: the iPhone's pairing stays on this PC; the calendars it serves are backed up.
+Add-Check "backup: skips the iPhone's pairing, keeping the calendars" (-not (Test-Path "$($made[0].FullName)\radicale\phone") -and (Test-Path "$($made[0].FullName)\radicale\collections\event.ics"))
 
 # A file of yours that can't be read: no backup is left half made.
 $goodTime = Get-Status GoodTime
@@ -415,6 +421,9 @@ $run = Invoke-Cli $r @('restore-data', '1') 'n'
 Add-Check 'restore: asks first, and no changes nothing' ($run.code -eq 0 -and $run.text -match 'Go ahead' -and $run.text -match 'Nothing was changed' -and (Get-Content "$data\notes.json") -eq 'changed' -and (Test-Path "$data\added-later.txt")) $run.text
 Add-Check 'restore: and no copy is made before a refusal' (@(Get-ChildItem $env:ASCS_BACKUPS -Directory -Filter 'before-restore-*').Count -eq 0)
 
+# A copy that holds a pairing (made by hand, or before 2.18.0) doesn't replace yours.
+[IO.Directory]::CreateDirectory("$($made[0].FullName)\radicale\phone") | Out-Null
+Set-Content "$($made[0].FullName)\radicale\phone\key.pem" 'old'
 $run = Invoke-Cli $r @('restore-data', '1', '--yes')
 $before = @(Get-ChildItem $env:ASCS_BACKUPS -Directory -Filter 'before-restore-*')
 Add-Check 'restore: runs' ($run.code -eq 0 -and $run.text -match 'Restored') $run.text
@@ -422,10 +431,12 @@ Add-Check 'restore: your files are as they were' ((Get-Content "$data\notes.json
 Add-Check 'restore: what came later is gone' (-not (Test-Path "$data\added-later.txt"))
 Add-Check 'restore: your data from before was kept first' ($before.Count -eq 1 -and (Get-Content "$($before[0].FullName)\notes.json") -eq 'changed' -and (Test-Path "$($before[0].FullName)\added-later.txt")) $run.text
 Add-Check 'restore: caches and the backup status are left alone' ((Test-Path "$data\WebView2\Default\Code Cache\junk") -and (Get-Content "$data\backup-status.ini" -Raw) -eq $status)
+Add-Check "restore: the iPhone's pairing stays as it was, and isn't in the copy from before" ((Get-Content "$data\radicale\phone\key.pem") -eq 'live' -and $before.Count -eq 1 -and -not (Test-Path "$($before[0].FullName)\radicale\phone"))
 $run = Invoke-Cli $r @('restore-data')
 Add-Check 'restore: the list marks the copy from before' ($run.text -match '(?m)^\s+1  .*before a restore') $run.text
 $run = Invoke-Cli $r @('restore-data', $before[0].Name, '--yes')
 Add-Check 'restore: a restore can be undone, by name' ($run.code -eq 0 -and (Get-Content "$data\notes.json") -eq 'changed' -and (Test-Path "$data\added-later.txt")) $run.text
+Add-Check "restore: and undoing it keeps the iPhone's pairing too" ((Get-Content "$data\radicale\phone\key.pem") -eq 'live')
 
 # ---- new-release, bump, check --release and clean
 # A repository with the version in its four places (and a README, which nothing reads), and a stand-in test runner
@@ -756,6 +767,13 @@ Act() {
     FileAppend("x", "$outside\made.txt")
     RegWrite("x", "REG_SZ", "HKCU\Software\MaestroIsolateTest", "v")
     try WinActivate("ahk_class Progman")
+    inner := DllCall("kernel32\CreateFileW", "Str", A_ScriptDir "\data\opened.txt", "UInt", 0x40000000, "UInt", 0, "Ptr", 0, "UInt", 2, "UInt", 0x80, "Ptr", 0, "Ptr")
+    if (inner != -1)
+        DllCall("CloseHandle", "Ptr", inner)
+    DllCall("kernel32\CreateFileW", "Str", "$outside\opened.txt", "UInt", 0x40000000, "UInt", 0, "Ptr", 0, "UInt", 2, "UInt", 0x80, "Ptr", 0, "Ptr")
+    startup := Buffer(104, 0), NumPut("UInt", 104, startup), process := Buffer(24, 0)
+    command := '"' A_ComSpec '" /c echo ran> "$outside\started.txt"'
+    DllCall("kernel32\CreateProcessW", "Ptr", 0, "Str", command, "Ptr", 0, "Ptr", 0, "Int", 0, "UInt", 0x08000000, "Ptr", 0, "Ptr", 0, "Ptr", startup, "Ptr", process)
 }
 Never() {
     DllCall("PowrProf\SetSuspendState", "Int", 0, "Int", 0, "Int", 0)
@@ -787,6 +805,10 @@ Add-Check 'isolate: no registry write' (-not (Test-Path $testKey)) $run.text
 Add-Check 'isolate: what was stopped is logged' ($run.text -match 'blocked\s+Run ' -and $run.text -match 'blocked\s+FileDelete ' -and $run.text -match 'blocked\s+FileAppend ' -and $run.text -match 'blocked\s+RegWrite\(') $run.text
 Add-Check 'isolate: the probes ran, guarded too' ($run.text -match 'probe\s+hello' -and @([regex]::Matches($run.text, 'blocked\s+FileDelete ')).Count -eq 2) $run.text
 Add-Check "isolate: another program's window isn't brought forward" ($run.text -match 'blocked\s+WinActivate explorer\.exe') $run.text
+# 2.18.0: a program started through a DLL call, and files opened through one.
+Add-Check 'isolate: DLL launches and file opens are rewritten' ($text.Contains('Isolate_Stub("kernel32\CreateProcessW"') -and $text.Contains('Isolate_DllFile("kernel32\CreateFileW"') -and $text -notmatch 'DllCall\("kernel32\\Create') $text
+Add-Check 'isolate: no launch through a DLL call' (-not (Test-Path "$outside\started.txt") -and $run.text -match 'blocked\s+kernel32\\CreateProcessW\(') $run.text
+Add-Check 'isolate: a file opened through a DLL call, inside the copy alone' ((Test-Path "$copy\data\opened.txt") -and -not (Test-Path "$outside\opened.txt") -and $run.text -match 'blocked\s+kernel32\\CreateFileW\(Str, ') $run.text
 if (Test-Path $testKey) { Remove-Item $testKey -Recurse -Force }
 
 # 2.14.7: maestro drive's stand-in games. The copy may start a program in its own
@@ -817,12 +839,15 @@ $helperProbe = @(
     '    c := Isolate_Root',
     '    live := Isolate_MayRun(''"C:\Py\pythonw.exe" -I "'' c ''\lib\printer_status.py" --secrets "'' c ''\data\secrets.ini" --out "'' c ''\data\s.json" --parent 1'') ? 1 : 0',
     '    Isolate_Note("printerhelper", Helper(c "\lib\printer_status.py", c "\drive\r.jsonl", c "\data\s.json") Helper(c "\lib\printer_status.py", "C:\r.jsonl", c "\data\s.json") Helper(c "\lib\printer_status.py", c "\drive\r.jsonl", "C:\s.json") Helper("C:\lib\printer_status.py", c "\drive\r.jsonl", c "\data\s.json") live)',
+    '    ; 2.18.0: iPhone Sync''s firewall rule (elevated netsh) and its certificate file (Explorer).',
+    '    Isolate_Note("elevated", (Isolate_MayRun(''*RunAs "'' A_WinDir ''\System32\netsh.exe" advfirewall firewall delete rule name="Maestro iPhone sync"'') ? 1 : 0) (Isolate_MayRun(''*RunAs "'' c ''\radicale\venv\Scripts\pythonw.exe"'') ? 1 : 0) (Isolate_MayRun(''explorer.exe /select,"'' c ''\data\radicale\phone\ca.cer"'') ? 1 : 0))',
     '}',
     'SetTimer(HelperChecks, -50)'
 ) -join "`r`n"
 [IO.File]::WriteAllText("$scratch\printerhelper.ahk", $helperProbe)
 $run = Invoke-Cli $r @('isolate', '--run', '--for', '3', '--hook', "$scratch\printerhelper.ahk")
 Add-Check "isolate: the printer helper may run only to play a recording in the copy, into the copy" ($run.text -match 'printerhelper\s+10000') $run.text
+Add-Check "isolate: nothing runs elevated, nor Explorer, even the copy's own Python" ($run.text -match 'elevated\s+000') $run.text
 # 2.14.7: the one secrets file a copy may hold is maestro drive's test calendar user.
 $secretsCopy = Join-Path $scratch 'secrets-copy'
 [IO.Directory]::CreateDirectory("$secretsCopy\data") | Out-Null
@@ -870,6 +895,8 @@ if ($copy) {
     $mixer = [IO.File]::ReadAllText("$copy\lib\features\Mixer.ahk")
     Add-Check 'isolate this checkout: media keys are stubbed' ($mixer.Contains('Isolate_Stub("Send", "{Media_Play_Pause}")') -and $mixer -notmatch '(?<![\w.])Send\(')
     Add-Check "isolate this checkout: an app's volume and mute are stubbed" ($mixer.Contains('Isolate_Stub("ComCall", 3, simpleVolume') -and $mixer.Contains('Isolate_Stub("ComCall", 5, simpleVolume') -and $mixer -notmatch '(?<![\w.])ComCall\(\s*[35]\s*,\s*simpleVolume')
+    $phone = [IO.File]::ReadAllText("$copy\lib\features\PhoneSync.ahk")
+    Add-Check "isolate this checkout: the iPhone's server doesn't start, and its log opens only inside" ($phone.Contains('Isolate_Stub("kernel32\CreateProcessW"') -and $phone.Contains('Isolate_DllFile("kernel32\CreateFileW"') -and $phone -notmatch 'DllCall\(\s*"kernel32\\Create')
 }
 
 # --clean removes only what isolate marked.
@@ -908,7 +935,8 @@ $channelPage = @'
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 $process = Start-Process $edge -ArgumentList @('--headless=new', '--disable-gpu', '--allow-file-access-from-files', '--no-first-run', '--disable-sync',
     '--disable-features=msImplicitSignin', '--disable-background-networking', '--disable-component-update', "--user-data-dir=`"$channel\edge`"",
-    '--virtual-time-budget=5000', '--dump-dom', ('file:///' + "$channel\channel.html".Replace('\', '/'))) -RedirectStandardOutput "$channel\dom.html" -RedirectStandardError "$channel\edge.err" -PassThru -NoNewWindow
+    '--virtual-time-budget=5000', '--dump-dom', ('file:///' + "$channel\channel.html".Replace('\', '/'))) -RedirectStandardOutput "$channel\dom.html" -RedirectStandardError "$channel\edge.err" -PassThru -NoNewWindow `
+    -Environment @{ __COMPAT_LAYER = $null }   # as run-tests.ps1 starts Edge (2.18.0)
 if (-not $process.WaitForExit(40000)) { $process.Kill($true) }
 $found = [regex]::Match((Get-Content -LiteralPath "$channel\dom.html" -Raw -Encoding utf8), '<pre id="results">([\s\S]*?)</pre>')
 $said = if ($found.Success) { [Net.WebUtility]::HtmlDecode($found.Groups[1].Value).Replace("`r", '') } else { '' }
@@ -1043,7 +1071,7 @@ try {
     # The way in.
     $run = Invoke-Cli $r @('try')
     Add-Check 'try: runs' ($run.code -eq 0) $run.text
-    Add-Check 'try: says what stays real' ($run.text -match 'Still real') $run.text
+    Add-Check 'try: says what stays real, iPhone sync included' ($run.text -match 'Still real' -and $run.text -match 'iPhone sync server, its firewall rule') $run.text
     Add-Check 'try: the real ASCS closed' (Wait-Until { (Get-StandIns $main).Count -eq 0 })
     Add-Check 'try: the test build started' (Wait-Until { (Get-StandIns $dev).Count -eq 1 })
     Add-Check 'try: the data was copied' ((Test-Path "$dev\data\notes.json") -and [IO.File]::ReadAllText("$dev\data\notes.json") -eq $notes)

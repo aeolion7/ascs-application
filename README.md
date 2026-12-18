@@ -102,7 +102,7 @@ What `data\` holds:
 | `workspace.ini`, `workspaces\`, `rules.ini` | Arrangements and launch rules |
 | `chords.ini`, `charts\`, `counterpoint\`, `rhythms\`, `exports\` | The Conservatory's saved chords, songs, exercises, rhythms and MusicXML exports |
 | `startup-sounds.ini`, `sound-origins.ini`, `sound-lengths.txt` | Sign-in and shutdown sounds, where leveled copies came from, cached lengths |
-| `radicale\` | The calendar server and its store |
+| `radicale\` | The calendar server and its store; in `phone\`, the iPhone's pairing (its certificates, key and password hash) and when it last collected each calendar, which backups leave out |
 | `consoles.ini`, `consoles\` | The console hub: the chosen payload, its folder, the dates each console was last updated; copies of console SD cards' config files (five of each) |
 | `secrets.ini` | Optional: the RetroAchievements key, the calendar password, and the printer's address, serial, LAN access code and certificate fingerprint. Never sent to the page or logged |
 | `activity.log`, `ASCS_Log.txt` | The activity feed; the diagnostic log (rotated at 1 MiB), which also names a request that held Maestro a second or more |
@@ -129,7 +129,7 @@ Notes with titles, groups, `#tags`, pinning and a 30-day trash with Undo. Each n
 
 ### Calendar
 
-Day, Week, Month and Agenda views of local calendars, stored in a Radicale CalDAV server on 127.0.0.1. Events repeat, have reminders (tray pop-ups with a sound, even while Maestro is hidden), and can be dragged and resized; every change has Undo. Countdowns and US holidays show beside events. Calendars import and export `.ics` files through Windows' own dialogs.
+Day, Week, Month and Agenda views of local calendars, stored in a Radicale CalDAV server on 127.0.0.1. Events repeat, have reminders (tray pop-ups with a sound, even while Maestro is hidden), and can be dragged and resized; every change has Undo. The page, and Home's Next Up, load the calendars again by themselves within seconds of a change made on a paired iPhone, and the page says beside **Calendars** whether the iPhone has the changes made here. An event made in another time zone keeps its zone when it's edited, and one made on the iPhone keeps its repeat and its alerts: a repeat the editor's controls can't show is **Custom** there, kept as it is unless another is chosen. A series moved to another day for every event takes its repeat with it, or is refused if its repeat can't move that way. Dates added to a series show with it, and an event called off shows struck through, with no reminder. Countdowns and US holidays show beside events. Calendars import and export `.ics` files through Windows' own dialogs.
 
 ### Workspaces
 
@@ -169,11 +169,11 @@ Each instrument is written as it usually is: a keyboard on a grand staff, guitar
 
 ### Preferences
 
-Only what belongs to the whole app: text size and the logo's swing, window snapping, the power delay, the daily backup of `data\` to a folder you choose, and **Storage**: the size of each cache, the image cache's limit (100 MB to 1 GB) and clearing a cache. Settings that belong to one page live on that page.
+Only what belongs to the whole app: text size and the logo's swing, window snapping, the power delay, the daily backup of `data\` to a folder you choose, **Storage**: the size of each cache, the image cache's limit (100 MB to 1 GB) and clearing a cache, and **iPhone Sync**: one iPhone syncs its calendars with Maestro over the home network. Pairing makes a certificate and a password of their own, the password shown once in a window that can't be copied from or captured; the module then shows whether the server is running, when the iPhone last synced and how many changes wait for it, the address and account to enter on the iPhone, the certificate's days left and fingerprint, connections refused, and, in its heading, how many changes from the iPhone were refused: a button that lists them by event, until you dismiss them. Sync turns on once Windows Firewall lets in the iPhone alone, through one rule Maestro adds when you allow it; setting it up, the iPhone's side included, is in [iPhone calendar sync](#iphone-calendar-sync). Settings that belong to one page live on that page.
 
 ### Other parts
 
-- **Title bar:** where you are, the search box that opens the palette, a status pill (gold when a resource is at 90%), the clock, and the attention list when something needs you.
+- **Title bar:** where you are, the attention list when something needs you (gold, or burgundy when something has failed), the search box that opens the palette, help, and the clock.
 - **Toasts:** what a hotkey just did, at the top of the active monitor; they never take focus.
 - **Tray menu:** show Maestro, the palette, Quick Notes, arrangements, the data folder and log, Reload and Exit.
 - **Vivaldi, Terminal and Explorer:** Super + B, T and E bring an open window forward, switching to its desktop if it's on another, and open one only when none exists; an app still opening isn't opened again, and comes forward when it's up, switching to its desktop if it opens on another.
@@ -248,7 +248,7 @@ The page sends text through `window.chrome.webview.postMessage()`: the message t
 | `OpenRetroAchievementsProfile` / `OpenBluetoothRename` | None | The profile page / Devices and Printers |
 | `GetControllerInput` / `RumbleController` / `RenameController` | `x0`–`x3`, `j0`–`j15` / same / `VVVV:PPPP\|name` | Controller tester, rumble, rename |
 | `StartControllerTester` / `StopControllerTester` | `h<handle>` / None | Raw Input tester |
-| `CalDav` / `SetReminders` | `id\|operation\|calendar\|event\|version` and a body / reminder lines | One CalDAV request Maestro builds / the next three days' reminders |
+| `CalDav` / `SetReminders` | `id\|operation\|calendar\|event\|version` and a body / reminder lines | One CalDAV request Maestro builds, or, for `watch`, what its calendars' folders say has changed, with no request / the next three days' reminders |
 | `ExportCalendarFile` / `ImportCalendarFile` | Calendar name and `.ics` text / None | Through Windows' Save and Open dialogs |
 | `PowerArm` / `PowerRun` / `PowerCancel` / `PowerAnyway` / `PowerNow` | An action / `action\|ticket` / None / None / `lock`, `display` | Guarded power actions with a single-use ticket; Lock and Turn off display at once |
 | `GetRecycleBin` / `GetAudioDevices` / `SelectAudioDevice` | None / None / a device name | The power tray |
@@ -262,6 +262,9 @@ The page sends text through `window.chrome.webview.postMessage()`: the message t
 | `SaveCommands` / `RunCommand` / `BrowseCommandTarget` | Up to 30 commands / an index 1–30 / `row\|app`, `row\|folder` | Custom commands |
 | `GetRoutines` / `SaveRoutines` / `RunRoutine` / `StopRoutine` | None / up to 30 routines as text / a name / None | Routines |
 | `SaveBackups` / `ChooseBackupsFolder` / `BackupNow` / `OpenBackupsFolder` | `0\|HHmm`, `1\|HHmm` / None | The daily backup; the folder comes from Windows' picker |
+| `GetPhoneSync` / `PairPhone` / `SetPhoneSync` | None / the iPhone's address and this PC's, both on a home network / `0`, `1` | How iPhone sync stands / pair, or pair again / turn sync off or on (on only once the firewall rule is right) |
+| `AllowPhoneFirewall` / `RemovePhoneFirewall` / `ForgetPhone` / `ShowPhoneCertificate` | None | Add or put right the firewall rule, through Windows' prompt / remove a forgotten iPhone's rule / delete the pairing / show the certificate file in Explorer |
+| `DismissPhoneRefused` | The newest one's time and how many were shown | Dismiss the iPhone's refused changes; none, if another was refused since |
 | `GetStorage` / `SetCacheLimit` / `ClearCache` | None / `100`, `250`, `500`, `1000` / `images`, `almanac`, `forecast` | The caches' sizes / the image cache's limit in MB / clears a cache, deleting only files named as Maestro's own |
 | `GameNotesWindowState` / `ToggleGameNotes` | The running game's note as JSON (up to 220,000 characters) / None | Passed to the game notes window, which checks it / opens or closes that window |
 | `GetConsoles` / `PushPayload` / `GetPayloadBytes` / `SetPayloadChoice` / `ChoosePayloadFolder` | None or `refresh` / a payload's place in Maestro's list / the same / its place (0 for none) and `0` or `1` / None | The console hub; Maestro keeps the payloads' paths, and the page hashes the bytes it's sent |
@@ -293,7 +296,7 @@ AutoHotkey sends JSON with `PostWebMessageAsJson()`: views to show (`navigate`, 
 - The **game notes window** is a second WebView with the same settings, origin and policy. It accepts messages only from its own page, with a short list of its own: an edit for a note named by a checked key, a timestamp, opening the note in Maestro, and closing. It writes nothing itself: the main page changes the note and saves it as every other note.
 - The Content Security Policy allows only Maestro's own scripts, styles, fonts and images (inline styles and data images too) and no connections, so the page has no network access.
 - Nothing in the bridge runs arbitrary commands. Custom commands run only validated entries from `data\commands.ini`, referred to by index. The page never sends a file path: files are named by ids Maestro checks, or chosen in Windows' own dialogs.
-- Maestro asks for no elevation and opens no network listener other than the calendar server on 127.0.0.1. Restrict write access to `C:\Maestro` to the installing account, Administrators and SYSTEM, and don't run Maestro elevated.
+- Maestro listens on the network only through its calendar servers: the one for Maestro on 127.0.0.1, and, once an iPhone is paired and sync turned on, the iPhone's on this PC's home-network address. It asks for administrator rights only to add, put right or remove the iPhone's firewall rule, each time through Windows' prompt. Restrict write access to `C:\Maestro` to the installing account, Administrators and SYSTEM, and don't run Maestro elevated.
 
 ### Network use
 
@@ -303,12 +306,14 @@ Every request names the client `Maestro/<version> (Aeolionware)` with no contact
 - **Wikipedia almanac**, off until turned on; two fixed feeds a day; links are never taken from the feeds.
 - **RetroAchievements**, opt-in through `data\secrets.ini`; fixed API addresses with a validated user name and game ids; images only from `media.retroachievements.org`, by numbers Maestro checks, PNG-signature-checked and capped. The key is never sent to the page or logged.
 - **3D printer**, only while its module shows, and not a web request: one connection to the address under `[Printer]`, which must be on the home network (10/8, 172.16/12 or 192.168/16), on port 8883, MQTT over TLS. The printer's certificate must match the SHA-256 fingerprint under `[Printer]` before the access code is sent. The helper, `lib\printer_status.py` (Python's standard library only), reads `secrets.ini` itself, so the code is never on a command line, logged or sent to the page; it signs in, subscribes to the printer's own reports and keeps the connection alive, and has no code that sends the printer a request or a command. It stops itself 20 seconds after Maestro stops asking, or once Maestro exits, so Maestro never ends a process by its number, and a second helper for the same data folder exits at once (a named mutex). Filament color names come from Bambu Studio's table of Bambu's colors, and the printer's model from its printer definitions, each read once, read-only and size-capped; only the names reach the page, as text. Each change of the printer's state goes in Maestro's log, never the access code.
+- **iPhone sync** makes no request: the iPhone connects to Maestro. Its server listens on the paired PC address and port 5240, with TLS 1.3 alone, only while sync is on, the PC is on the paired network (its id and the router's hardware address) and the firewall rule is right.
 - Everything else (covers, sounds, fonts, music) is local; nothing is downloaded.
 
 ### Data and actions
 
 - **Power actions** need a completed press-and-hold, then a single-use 10-second ticket from Maestro; shutdowns are never forced, are counted down by Maestro and can be canceled. None is on a hotkey, quick action or the palette.
 - **Calendar:** Radicale listens on 127.0.0.1 only, with a random password Maestro keeps (the page never sees it), and was installed from hash-pinned wheels. The password goes only to Maestro's own server: before each request, the one process on the port must be the one started with Maestro's config, so a program that takes the port first, or after the server stops, gets nothing. The page names an operation; Maestro builds the one request and guards edits with `If-Match` / `If-None-Match`.
+- **iPhone sync:** a second Radicale, from the same hash-pinned install, serves the same calendars to one account with a password kept only as a hash. Pairing makes a private certificate authority whose name constraints let it vouch only for this PC's address, and whose key is never saved; the pairing lives in `data\radicale\phone`, which only the signed-in account and SYSTEM can open, and backups leave it out. The password is shown once, in a window whose text can't be selected and which Windows leaves out of screenshots and screen sharing, and is never sent to the page or logged. The firewall rule lets in TCP on port 5240 from the iPhone's address to this PC's, on Wi-Fi, for the server's Python alone; Maestro reads it back through Windows Firewall's own interface and starts the server only while the rule says exactly that, and not while the firewall is off for that network, a rule blocks the port, or another rule lets in more, to the server's Python or to every program. It changes only its own rule, through `netsh` in Windows' prompt, whose details show the command; other rules are named, never removed. The page sends only the two addresses, on or off, and which button was pressed. A test build (`maestro try`) pairs in its copy of the data, and the pairing goes with the copy; its server and firewall rule are real ones.
 - **Files Maestro writes** (notes, settings, songs, exercises, rhythms, chords, sounds) are validated in AutoHotkey on save and on read, written through a temporary file and moved into place. Leveled sound copies go only into `ASCS Leveled`; Windows sounds change only for 19 allowlisted events, with the previous value kept for Restore; deletions go to the Recycle Bin.
 - **Notes:** Markdown never becomes HTML and images are never loaded; a link opens only on Ctrl + click and only as a checked http(s) address. Notes are pasted through the clipboard (restored afterwards), never typed as keystrokes.
 - **Consoles:** a payload is pushed only by TegraRcmGUI's own sender, with a path Maestro read from TegraRcmGUI's files or your folder and checked (a .bin, no characters the command line would read); the page names it only by its place in the list. Maestro listens for USB devices to see a Switch in RCM mode; with automatic pushing on (off unless you turn it on), any device that names itself as one is sent the chosen payload, so leave it off where others can plug a device in. It reads SD cards without changing them: their config files are copied into `data\consoles`, and the album is copied, never moved or overwritten. Release pages open in the browser; Maestro checks nothing online.
@@ -336,6 +341,73 @@ Every request names the client `Maestro/<version> (Aeolionware)` with no contact
 4. Restrict write access as described in [Security](#8-security).
 5. Run `pwsh -File C:\Maestro\tools\Install-Shortcut.ps1`: it creates a Start Menu shortcut and registers the launcher, which owns **Ctrl + Alt + Shift + A** (start Maestro, or save notes and reload it). `-Startup` also starts Maestro at sign-in; `-Remove` undoes it all.
 6. Press Ctrl + Alt + Shift + A. Maestro starts hidden; tap Super, or click the tray icon, to show it.
+
+### iPhone calendar sync
+
+One iPhone syncs Maestro's calendars over the home network, set up from Preferences › iPhone Sync. Parts A to E are done once, in order.
+
+#### A. Before pairing
+
+1. Calendar must work in Maestro: if it doesn't, run `tools\Install-Radicale.ps1` with Maestro closed, then start Maestro.
+2. On the iPhone, open Settings › Wi-Fi and tap ⓘ beside the home network. Set **Private Wi-Fi Address** to **Fixed**. If **Wi-Fi 6E Mode** is there and this PC is on the 6 GHz band, turn it **Off**: a router may not pass traffic between two devices on 6 GHz, and the iPhone then can't reach the PC. Note the **IP Address**.
+3. On the router, reserve that address for the iPhone, and one for this PC, so neither changes. This PC's reservation holds only with **Random hardware addresses** off for the home network (Settings › Network & internet › Wi-Fi).
+4. Give the iPhone a passcode if it has none: iOS asks for it to install the certificate, and it guards the account's password.
+5. A VPN on the iPhone or the PC must let home-network traffic through (in ProtonVPN, **Allow LAN connections**), or the iPhone can't reach the PC.
+
+#### B. Pair, and let the iPhone in
+
+1. In Preferences › iPhone Sync, type the iPhone's address. **This PC's address** is filled in; when the PC has more than one on a network with a router, it offers the one on the iPhone's. Select **Pair**. If it can't pair, the module says why, and the log keeps it.
+2. A window shows the iPhone's password, the server's address, the user (`maestro`) and the certificate's SHA-256 fingerprint. Its text can't be copied, and Windows leaves it out of screenshots and screen sharing. Maestro keeps only the password's hash, so leave the window open until part D is done; if it's closed too soon, **Pair again…** makes a new password and certificate.
+3. Beside **Firewall**, select **Allow…**. Under **Show more details**, Windows' prompt shows the command: `netsh advfirewall firewall add rule name="Maestro iPhone sync"` with `localport=5240`, `localip=` this PC's address, `remoteip=` the iPhone's and `interfacetype=wireless`. Check those, then allow it. The row then reads **Lets in the iPhone alone, on Wi-Fi.**
+4. Turn on **Sync with the iPhone**. It reads **Running. No sync since it started.**
+
+#### C. Install the certificate on the iPhone
+
+1. Select the folder button beside **Certificate**: Explorer shows `ca.cer`. Send it to the iPhone, for example by mail to yourself. It holds no secret, and the fingerprint check below catches a file changed on the way.
+2. On the iPhone, open the file, then go to Settings › General › VPN & Device Management and tap **Maestro iPhone sync** under Downloaded Profile.
+3. Before installing, tap **More Details**, then the certificate, and compare its **SHA-256** fingerprint, pair by pair, with the one in the password window (also under **SHA-256…** in the module). If any pair differs, don't install it: remove the profile and send the file again.
+4. Install it (iOS asks for the passcode), then go to Settings › General › About › Certificate Trust Settings and turn on full trust for **Maestro iPhone sync**. iOS warns that this lets others see private data sent to websites. The warning is about an authority whose key somebody holds. This one can vouch only for this PC's address, and its key was discarded once the pairing was made, so nobody can use it to vouch for anything else.
+
+#### D. Add the calendar account on the iPhone
+
+1. Go to Settings › Apps › Calendar › Calendar Accounts › Add Account › Other › **Add CalDAV Account** (before iOS 18, Settings › Calendar › Accounts).
+2. Server: the module's **Server** address, `https://<this PC's address>:5240/maestro/`. User Name: `maestro`. Password: the one in the window. Description: any name, such as Maestro. Tap **Next**.
+3. If iOS says **Cannot Connect Using SSL** and offers to go on without it, or says it can't verify the server's identity, tap **Cancel**, never Continue: going on without SSL sends the password over Wi-Fi unencrypted, and an unverified server could be anything that answers. The SSL message can show when the iPhone hasn't reached the PC at all, even with everything right. Check the certificate's full trust (C4), that the module says Running and the firewall row, then tap **Next** again.
+4. Leave **Calendars** on, turn **Reminders** off (Maestro shows no tasks), and **Save**.
+5. Close the password window with **Done**. After the iPhone's first sync, the module reads **Running. Last synced …**.
+
+#### E. Keep events out of iCloud
+
+Maestro's calendars sync with this PC alone. These keep the iPhone from putting events in iCloud instead.
+
+1. Move any iCloud event you want in Maestro: open it in Calendar, tap **Edit**, then **Calendar**, and choose one of Maestro's. Delete any you don't want left in iCloud.
+2. In Settings › your name › iCloud, tap **See All** beside Saved to iCloud and turn **iCloud Calendar** off. If iOS asks, **Delete from My iPhone** takes those calendars off the iPhone; what's in them stays in iCloud.
+3. In Settings › Apps › Calendar › **Default Calendar**, choose one of Maestro's. New events go to it unless you pick another.
+4. Apple lists calendar events among what iCloud Backup keeps, and doesn't say whether another account's are included. To be certain, back the iPhone up to this PC instead: in Apple's Apple Devices app, with **Encrypt local backup** on, then turn **iCloud Backup** off in Settings › your name › iCloud. This affects everything iCloud Backup keeps, not only calendars.
+
+#### F. Everyday use
+
+- **To sync, open Calendar on the iPhone, tap Calendars and pull down on the list.** Opening Calendar alone doesn't always start a sync, and the PC can't start one.
+- The iPhone syncs while this PC is awake with Maestro running and both are on the home network; until then, changes on either side wait.
+- A change made on the iPhone shows on Maestro's Calendar page within seconds of its sync. A change made in Maestro waits for the iPhone's next one: beside **Calendars**, the page says how many are waiting, or **iPhone up to date**, and the module says the same.
+- **Sync before changing the same event on the iPhone.** If an event is changed in Maestro and then on the iPhone, with no sync in between, Maestro's change is kept and the iPhone's is refused: sync, then make it again. All the dates of a repeating event count as one event. Maestro says when it happens, beside **Calendars**, on the attention list and in the module's heading; **View changes** on the attention list, or the module's button, lists the event until you select **Dismiss**. It can't say what the change was.
+- Otherwise the iPhone syncs when iOS chooses. Under Settings › Apps › Calendar › Calendar Accounts › **Fetch New Data**, **Automatically** fetches while the iPhone charges on Wi-Fi; a schedule, such as Every 15 Minutes, is tried but not always kept; **Manually** leaves it to you.
+- An event made in Maestro can alert you on the iPhone only once the iPhone has synced it: after adding one with a reminder, sync the iPhone.
+- The module shows when the iPhone last synced and connections the server refused. Refusals you can't explain are a reason to pair again.
+- When the firewall row says **The rule isn't right**, **Put right…** sets it back, through the same prompt.
+- 30 days before the certificate expires (it lasts about two and a quarter years), the module and the attention list say so. Select **Pair again…**; on the iPhone, remove the old profile, install the new certificate (part C) and type the new password into the account (Settings › Apps › Calendar › Calendar Accounts › the account › Password).
+
+#### G. A lost or replaced iPhone
+
+1. Select **Forget iPhone…** at once: sync stops, and the certificates, key and password hash are deleted, so the old password and certificate open nothing.
+2. Erase a lost iPhone with Find My.
+3. A new iPhone starts again at part A. At the same reserved address, the firewall rule serves it as it is; at another, **Put right…** changes it. With no new iPhone, **Remove…** takes the rule away.
+
+#### H. Removing it
+
+1. On the iPhone, delete the account (Settings › Apps › Calendar › Calendar Accounts › the account › Delete Account) and the certificate (Settings › General › VPN & Device Management › Maestro iPhone sync › Remove Profile).
+2. In Maestro, select **Forget iPhone…**, then **Remove…** beside the firewall rule; Windows asks first.
+3. The router's reservations can stay. iCloud Calendar and iCloud Backup, if you turned them off in part E, can be turned on again.
 
 ### Developing and running apart
 
@@ -372,6 +444,7 @@ pwsh -File C:\Maestro\tests\run-tests.ps1
 - **smoke:** `tests\smoke.js` runs the real page with a stand-in for WebView2: every view opens without a script error, every message is in the allowlist, every text is one of the seven sizes, every control is in the house style, and each feature's main paths work.
 - **noframes:** the smoke page again, with animation frames that never come, so no check passes only when a frame happens to arrive in time.
 - **printer:** `tests\printer.tests.py`, on the Python the helper runs on, covers the Printer module's helper against a stand-in printer: its settings, the certificate check before the access code, that it sends nothing but its sign-in, subscription and keep-alive, what it reads from the printer's reports (the extra details and named colors included) and how it writes them, how fresh it says it is, a printer that goes quiet, one helper per file, and a recording played to its end.
+- **radicale:** `tests\radicale.tests.ps1` covers the calendar installer's renaming of the account and its order, the iPhone's certificates and password, and every button of Preferences › iPhone Sync, from pairing to an event synced by a stand-in for the iPhone, a calendar and a Reminders list it makes, what the Calendar page is told of them, and changes the server refuses, against a real server on 127.0.0.1. It needs a home network with a router.
 - **cli:** `tests\cli.tests.ps1` covers the `maestro` command against throwaway repositories.
 
 `tests\preview\preview.ps1` screenshots the real page in any state, at any window and text size, and `-Audit` measures each scene (text sizes, contrast, overflow, focus rings). Its browsers run at idle priority, so a long run gives way to everything else, and a scene whose browser stalls is tried once more. The tests never touch the running Maestro or `data\` (the chords suite's key codes go to the window in front, which ignores them), and their browsers don't use Edge Sync.
@@ -409,12 +482,13 @@ The current version, and each release's contents and checks, are in [CHANGELOG.m
   - **Library and timing:** saved chords ignore the capo, and the library holds 200. The metronome and tones play through Windows' default output.
   - **Quiz:** in a 1600 × 1000 window with the neck shown, the Quiz's taller kinds need the tab scrolled; hiding the neck gives them the room.
 - **Printer:** Bambu Lab printers on the home network, read only: no camera, no control, one printer. It needs the printer's address, serial, LAN access code and certificate fingerprint under `[Printer]` in `secrets.ini`, and the Python the calendar server uses. A step of a print is named only for the steps Maestro knows; a refused access code or a changed certificate waits for `secrets.ini` to change. Colors and the model are named only with Bambu Studio installed, and colors only for Bambu's own filaments; fans are reported in 16 steps, shown to the nearest 10%. The maintenance log is the one you keep: the printer's own maintenance data is undocumented, so Maestro doesn't read it, and the log counts days, not hours of printing (12 tasks, 20 days each).
+- **iPhone sync:** one iPhone, on one Wi-Fi network, at an address that doesn't change (reserve it in the router), and this PC's address likewise. The server runs only while Maestro does; Maestro looks for the paired network every 30 seconds, and after a server that stopped or a firewall rule that isn't right, tries again five minutes later (at once when the rule is put right from the module). Pairing needs PowerShell 7, from the Microsoft Store or in Program Files. The certificate lasts about two and a quarter years; pairing again renews it, and the new one has to be installed on the iPhone. The iPhone decides when it syncs; opening its Calendar is the sure way. Task lists made on it aren't shown in Maestro.
 - **Logs:** the diagnostic log rotates at 1 MiB; the activity feed keeps 50 entries.
 - **Super:** chords work for 30 seconds of one press; after a longer hold, press Super again.
 
 ## 14. Development Roadmap
 
-**Next:** **iPhone calendar sync** (a second Radicale on the home network with a private certificate authority, after its setup guide is reviewed), then **tasks on the calendar server**. Later, **more meters** for the four-part exercises and melodies: compound ones such as 6/8, and 2/2 and 3/2.
+**Next:** **tasks on the calendar server**. Later, **more meters** for the four-part exercises and melodies: compound ones such as 6/8, and 2/2 and 3/2.
 
 **Held** until they can be tested here, with a microphone and a MIDI device: one gate that refuses every WebView2 permission request except those named, from Maestro's own page; a tuner that uses the microphone; and MIDI in for the Trainer, the by-ear quiz and Counterpoint.
 

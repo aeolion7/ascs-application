@@ -404,7 +404,7 @@ body.sidebar-collapsed .nav .nav-key {
 
 /* The page's name matters more than the search box's label: the box stays,
    as an icon with its name kept for screen readers. */
-@media (max-width: 1700px) {
+@media (max-width: 1810px) {
   .titlebar-command {
     flex: 0 0 var(--height-field);
     justify-content: center;

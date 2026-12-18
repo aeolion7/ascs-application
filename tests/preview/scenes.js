@@ -132,6 +132,42 @@ const PreviewScenes = (() => {
             { id: "forecast", bytes: 5120, files: 1 }] });
     }
 
+    // Preferences › Backups, set up, its last backup good.
+    const backupsData = () => say({ type: "backups", enabled: true, time: "1800", folder: "J:\\Maestro-Backups", running: false, off: false, lastTime: "20261110180004", lastResult: "ok", lastDetail: "4,190 files, 72.8 MB", goodTime: "20261110180004" });
+
+    // 2.18.0: Preferences › iPhone Sync, paired and syncing, with `changes`.
+    // The last sync is 47 minutes ago, as the server's log writes the time.
+    function phoneData(changes = {}) {
+        const seen = new Date(Date.now() - 47 * 60000);
+        const two = n => String(n).padStart(2, "0");
+        const logTime = `${seen.getFullYear()}-${two(seen.getMonth() + 1)}-${two(seen.getDate())} ${two(seen.getHours())}:${two(seen.getMinutes())}:${two(seen.getSeconds())}`;
+        say({ type: "phoneSync", full: true, installed: true, pairing: false, changingFirewall: false,
+            state: "running", message: "", port: 5240, user: "maestro", paired: true, phone: "192.168.68.52", address: "192.168.68.53",
+            networkName: "jowifi 6", fingerprint: "C7DB1801968820A66BD6A2FDB845ED97E4683A3ABB0912B57DF38DF62B89C4F3", daysLeft: 812, enabled: true, waiting: 0,
+            addresses: ["192.168.68.53"], firewall: { state: "ready", rule: "right", detail: "" },
+            log: { seen: logTime, seenFrom: "192.168.68.52", failures: 0, lastFailure: "", failedFrom: "", handshakes: 0 }, ...changes });
+    }
+
+    // The newest `count` changes the iPhone's server refused, an hour apart.
+    function phoneRefused(count) {
+        const at = hours => Math.floor(Date.now() / 1000) - hours * 3600;
+        return { count, items: [
+            { at: at(1), method: "PUT", status: 412, there: true, title: "Piano lesson" },
+            { at: at(2), method: "DELETE", status: 412, there: true, title: "Quarterly planning with the whole team" },
+            { at: at(26), method: "PUT", status: 412, there: false, title: "" },
+            ...Array.from({ length: 17 }, (_, i) => ({ at: at(27 + i), method: "PUT", status: 412, there: true, title: `Practice ${i + 1}` }))
+        ].slice(0, count) };
+    }
+
+    // Before pairing, with an address typed ("" for none) and this PC's `addresses`.
+    function phoneUnpaired(addresses, typed = "192.168.68.52") {
+        commandsData(); storageData(); backupsData(); navigate("settings");
+        say({ type: "phoneSync", full: true, installed: true, pairing: false, changingFirewall: false, state: "off", message: "", port: 5240, user: "maestro", paired: false,
+            addresses, firewall: { state: "", rule: "missing", detail: "" } });
+        $("phoneAddress").value = typed;
+        $("phoneAddress").dispatchEvent(new Event("input"));
+    }
+
     function commandsData() {
         baseData();
         navigate("commands");
@@ -242,6 +278,17 @@ const PreviewScenes = (() => {
         calState.loaded = true;
         calState.mode = mode;
         calState.cursor = new Date(2026, 10, 8).getTime();
+    }
+
+    // 2.18.0: the calendars with two events their organizers called off.
+    function cancelledEvents(mode) {
+        calendar(mode)();
+        [["personal", "offsite", "Team offsite", "DTSTART:20261111T140000\r\nDTEND:20261111T153000"], ["work", "conference", "Conference", "DTSTART;VALUE=DATE:20261113\r\nDTEND;VALUE=DATE:20261114"]]
+            .forEach(([calendar, name, summary, times]) => {
+                const text = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:${name}\r\n${times}\r\nSUMMARY:${summary}\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+                calState.resources.set(`${calendar}/${name}`, { calendar, name, etag: "1", text, parsed: Cal.readResource(text), editable: true });
+            });
+        renderCalendar();
     }
 
     function homeData() {
@@ -1077,6 +1124,10 @@ const PreviewScenes = (() => {
         "notes-markdown-end": () => { PreviewScenes["notes-markdown"](); setTimeout(() => { $("notePreview").scrollTop = $("notePreview").scrollHeight; }, 60); },
         "notes-empty": () => { say({ type: "notes", recovered: false, data: '{"version":2,"activeId":null,"notes":[]}' }); navigate("notes"); },
         "calendar-month": calendar("month"),
+        // 2.18.0: beside Calendars, whether the iPhone has what changed here.
+        "calendar-phone": () => { calendar("month")(); calState.phoneWaiting = 0; renderPhoneWaiting(); },
+        "calendar-phone-waiting": () => { calendar("month")(); calState.phoneWaiting = 12; renderPhoneWaiting(); },
+        "calendar-phone-refused": () => { calendar("month")(); calState.phoneWaiting = 12; phoneData({ refused: phoneRefused(2) }); },
         "calendar-week": calendar("week"),
         "calendar-day": calendar("day"),
         "calendar-agenda": calendar("agenda"),
@@ -1084,6 +1135,20 @@ const PreviewScenes = (() => {
         "calendar-loading": () => { baseData(); navigate("calendar"); calState.server = { state: "running", message: "" }; renderCalendar(); },
         "calendar-problem": () => { calendar("month")(); calState.server = { state: "stopped", message: "The calendar server isn't running. It stopped three times in a row, so Maestro has stopped restarting it. The log has the details." }; renderCalendar(); },
         "calendar-editor": () => { calendar("week")(); setTimeout(() => openEventEditor({ date: calState.cursor }), 60); },
+        // 2.18.0: an iPhone's event: a repeat the editor can't show, and an alert in words.
+        "calendar-editor-custom": () => {
+            calendar("week")();
+            const text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:rent\r\nDTSTART;VALUE=DATE:20261130\r\nDTEND;VALUE=DATE:20261201\r\nSUMMARY:Rent due\r\n"
+                + "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15H\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+            calState.resources.set("personal/rent", { calendar: "personal", name: "rent", etag: "1", text, parsed: Cal.readResource(text), editable: true });
+            renderCalendar();
+            const rent = visibleOccurrences(new Date(2026, 10, 1).getTime(), new Date(2026, 11, 1).getTime(), true).find(o => o.event.summary === "Rent due");
+            setTimeout(() => openEventEditor({ occurrence: rent }), 60);
+        },
+        // 2.18.0: events called off, timed and all-day, struck through.
+        "calendar-cancelled": () => cancelledEvents("month"),
+        "calendar-cancelled-week": () => cancelledEvents("week"),
+        "calendar-cancelled-agenda": () => cancelledEvents("agenda"),
         workspaces: () => { baseData(); navigate("workspaces"); workspacesData(); },
         "workspaces-empty": open("workspaces"),
         "workspaces-loading": () => navigate("workspaces"),
@@ -1157,7 +1222,41 @@ const PreviewScenes = (() => {
         "commands-routines-apps": () => { routinesData(); $("routineList").querySelectorAll(".rt-item")[4].click(); },
         "commands-routines-empty": () => { commandsData(); say({ type: "routines", items: [] }); commandsSections.show("routines"); },
         "palette-routines": () => { routinesData(); navigate("home"); openLauncher("all"); $("launcherSearch").value = "routine"; $("launcherSearch").dispatchEvent(new Event("input")); },
-        settings: () => { commandsData(); storageData(); say({ type: "backups", enabled: true, time: "1800", folder: "J:\\Maestro-Backups", running: false, off: false, lastTime: "20261110180004", lastResult: "ok", lastDetail: "4,190 files, 72.8 MB", goodTime: "20261110180004" }); navigate("settings"); },
+        settings: () => { commandsData(); storageData(); phoneData(); say({ type: "backups", enabled: true, time: "1800", folder: "J:\\Maestro-Backups", running: false, off: false, lastTime: "20261110180004", lastResult: "ok", lastDetail: "4,190 files, 72.8 MB", goodTime: "20261110180004" }); navigate("settings"); },
+        // 2.18.0: iPhone Sync before pairing, with an address typed; waiting for
+        // the firewall, the certificate due for renewal; and stopped, with
+        // another rule letting more in and sign-ins refused.
+        "settings-phone-unpaired": () => phoneUnpaired(["192.168.68.53"]),
+        "settings-phone-empty": () => phoneUnpaired(["192.168.68.53"], ""),
+        "settings-phone-waiting": () => { commandsData(); storageData(); backupsData(); navigate("settings"); phoneData({ waiting: 2 }); },
+        // A change from the iPhone refused: the button in the heading row, its list,
+        // with three and a Dismiss that failed, with more than fit; and the attention list.
+        "settings-phone-refused": () => { commandsData(); storageData(); backupsData(); navigate("settings"); phoneData({ refused: phoneRefused(1) }); },
+        "settings-phone-refused-list": () => { PreviewScenes["settings-phone-refused"](); $("phoneRefusedOpen").click(); },
+        "settings-phone-refused-failed": () => {
+            commandsData(); storageData(); backupsData(); navigate("settings"); phoneData({ refused: phoneRefused(3) });
+            $("phoneRefusedOpen").click();
+            $("phoneRefusedDismiss").click();
+            say({ type: "phoneSyncAnswer", ok: false, message: "That couldn't be saved, so it's still listed." });
+        },
+        "settings-phone-refused-many": () => { commandsData(); storageData(); backupsData(); navigate("settings"); phoneData({ refused: phoneRefused(23) }); $("phoneRefusedOpen").click(); },
+        "attention-phone-refused": () => { PreviewScenes["settings-phone-refused"](); navigate("home"); toggleAttention(true); },
+        // With a VPN's address to choose from too, after a pairing that failed.
+        "settings-phone-problem": () => {
+            phoneUnpaired(["10.2.0.2", "192.168.68.53"]);
+            say({ type: "phoneSyncAnswer", ok: false, message: "PowerShell 7 isn't installed, and pairing needs it. Install it from the Microsoft Store, then try again." });
+        },
+        "settings-phone-fingerprint": () => { commandsData(); storageData(); backupsData(); navigate("settings"); phoneData(); $("phoneFingerprintOpen").click(); },
+        "settings-phone-firewall": () => {
+            commandsData(); storageData(); backupsData(); navigate("settings");
+            phoneData({ enabled: false, state: "off", daysLeft: 21, firewall: { state: "missing", rule: "missing", detail: "" }, log: { seen: "", seenFrom: "", failures: 0, lastFailure: "", failedFrom: "", handshakes: 0 } });
+        },
+        "settings-phone-failed": () => {
+            commandsData(); storageData(); backupsData(); navigate("settings");
+            phoneData({ state: "failed", message: "The iPhone's server stopped: An exception occurred during startup: [WinError 10048] Only one usage of each socket address",
+                firewall: { state: "wider", rule: "right", detail: "Another firewall rule lets other devices reach the calendar's Python. Remove it in Windows Defender Firewall's advanced settings." },
+                log: { seen: "", seenFrom: "", failures: 3, lastFailure: "2026-12-11 19:38:23", failedFrom: "192.168.68.99", handshakes: 1 } });
+        },
         "settings-storage-full": () => { commandsData(); storageData(472); say({ type: "backups", enabled: true, time: "1800", folder: "J:\\Maestro-Backups", running: false, off: false, lastTime: "20261110180004", lastResult: "ok", lastDetail: "4,190 files, 72.8 MB", goodTime: "20261110180004" }); navigate("settings"); },
         "settings-backup-failed": () => { commandsData(); storageData(); say({ ...{ type: "backups", enabled: true, time: "1800", folder: "J:\\Maestro-Backups", running: false, off: false, lastTime: "20261110180004", lastResult: "ok", lastDetail: "4,190 files, 72.8 MB", goodTime: "20261110180004" }, lastTime: "20261110180004", lastResult: "failed", lastDetail: "Drive J: isn't available.", goodTime: "20261109180003" }); navigate("settings"); },
         "settings-no-backups": () => { commandsData(); storageData(); say({ type: "backups", enabled: false, time: "1800", folder: "", running: false, off: false, lastTime: "", lastResult: "", lastDetail: "", goodTime: "" }); navigate("settings"); },
@@ -1191,6 +1290,9 @@ const PreviewScenes = (() => {
         toast: open("home", () => showNotice("Saved Default: 5 windows across 2 desktops.")),
         help: open("home", () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "F1", bubbles: true, cancelable: true }))),
         "attention": open("home", () => { updateSystemStatus({ cpu: 12, ram: 40, drives: [{ online: true, letter: "J:", usage: 94, used: 3500, total: 3700 }] }); notePageError("Example error in app.js"); toggleAttention(true); }),
+        // 2.18.0: the top bar at its fullest, the metronome playing while something needs attention.
+        "top-bar-full": () => { PreviewScenes["attention-closed"](); metro.running = true; renderMetroChip(); },
+        "top-bar-full-settings": () => { PreviewScenes.settings(); updateSystemStatus({ cpu: 12, ram: 40, drives: [{ online: true, letter: "J:", usage: 94, used: 3500, total: 3700 }] }); metro.running = true; renderMetroChip(); },
         "attention-closed": open("home", () => updateSystemStatus({ cpu: 12, ram: 40, drives: [{ online: true, letter: "J:", usage: 94, used: 3500, total: 3700 }] })),
         "test-build": open("home", () => { isTestBuild = true; renderTopStatus(); }),
         "power-blocked": open("home", () => { togglePowerTray(true); say({ type: "recycleBin", items: 12, bytes: 4000000 }); document.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyS", key: "s", bubbles: true })); document.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyR", key: "r", bubbles: true })); }),

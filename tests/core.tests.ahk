@@ -829,7 +829,10 @@ Equal("calendar port: the one already known isn't looked up again", calLookups, 
 
 Equal("calendar id", ValidateCalendarId("personal"), "personal")
 Throws("calendar id: a path", () => ValidateCalendarId("../ascs"), "calendar id")
-Throws("calendar id: uppercase", () => ValidateCalendarId("Work"), "calendar id")
+Equal("calendar id: in capitals, as an iPhone names one", ValidateCalendarId("F090856E-B371-4B6E-A450-CFEA396920EB"), "F090856E-B371-4B6E-A450-CFEA396920EB")
+Throws("calendar id: a folder of another", () => ValidateCalendarId("work\..\x"), "calendar id")
+Throws("calendar id: a device name Windows doesn't keep as a folder", () => ValidateCalendarId("Nul"), "calendar id")
+Equal("calendar id: a name that starts like one", ValidateCalendarId("console"), "console")
 Throws("calendar id: empty", () => ValidateCalendarId(""), "calendar id")
 Equal("event uid", ValidateEventUid("ascs-20261103-ab12@ascs"), "ascs-20261103-ab12@ascs")
 Throws("event uid: slash", () => ValidateEventUid("a/b"), "event id")
@@ -846,21 +849,21 @@ Equal("ics: accepted", ValidateIcs(ics), ics)
 Throws("ics: not a calendar", () => ValidateIcs("<html></html>"), "iCalendar")
 Throws("ics: two calendars", () => ValidateIcs(ics ics), "one calendar")
 Throws("ics: control characters", () => ValidateIcs(StrReplace(ics, "UID:x", "UID:x" Chr(1))), "control")
-r := CalDavRequest("ascs", "calendars")
-Equal("caldav: list calendars", r["method"] " " r["path"] " depth " r["headers"]["Depth"], "PROPFIND /ascs/ depth 1")
-r := CalDavRequest("ascs", "createCalendar", "gaming", , , "Gaming & <Retro>`n#E3C072")
-Equal("caldav: create calendar", r["method"] " " r["path"], "MKCOL /ascs/gaming/")
+r := CalDavRequest("maestro", "calendars")
+Equal("caldav: list calendars", r["method"] " " r["path"] " depth " r["headers"]["Depth"], "PROPFIND /maestro/ depth 1")
+r := CalDavRequest("maestro", "createCalendar", "gaming", , , "Gaming & <Retro>`n#E3C072")
+Equal("caldav: create calendar", r["method"] " " r["path"], "MKCOL /maestro/gaming/")
 Equal("caldav: names are escaped", InStr(r["body"], "Gaming &amp; &lt;Retro&gt;") > 0 && !InStr(r["body"], "<Retro>"), true)
 Equal("caldav: color with alpha", InStr(r["body"], "#E3C072FF") > 0, true)
-r := CalDavRequest("ascs", "putEvent", "personal", "abc@ascs", "", ics)
-Equal("caldav: a new event never overwrites", r["method"] " " r["path"] " " r["headers"]["If-None-Match"], "PUT /ascs/personal/abc@ascs.ics *")
-r := CalDavRequest("ascs", "putEvent", "personal", "abc@ascs", '"e1"', ics)
+r := CalDavRequest("maestro", "putEvent", "personal", "abc@ascs", "", ics)
+Equal("caldav: a new event never overwrites", r["method"] " " r["path"] " " r["headers"]["If-None-Match"], "PUT /maestro/personal/abc@ascs.ics *")
+r := CalDavRequest("maestro", "putEvent", "personal", "abc@ascs", '"e1"', ics)
 Equal("caldav: an edit needs the shown version", r["headers"]["If-Match"] (r["headers"].Has("If-None-Match") ? " and none-match" : ""), '"e1"')
-r := CalDavRequest("ascs", "deleteEvent", "work", "abc", '"e2"')
-Equal("caldav: delete an event", r["method"] " " r["path"] " " r["headers"]["If-Match"], 'DELETE /ascs/work/abc.ics "e2"')
-Throws("caldav: unknown operation", () => CalDavRequest("ascs", "propfindEverything"), "Unknown")
+r := CalDavRequest("maestro", "deleteEvent", "work", "abc", '"e2"')
+Equal("caldav: delete an event", r["method"] " " r["path"] " " r["headers"]["If-Match"], 'DELETE /maestro/work/abc.ics "e2"')
+Throws("caldav: unknown operation", () => CalDavRequest("maestro", "propfindEverything"), "Unknown")
 Throws("caldav: another account", () => CalDavRequest("../root", "calendars"), "account")
-Throws("caldav: a path as calendar", () => CalDavRequest("ascs", "events", "../../etc"), "calendar id")
+Throws("caldav: a path as calendar", () => CalDavRequest("maestro", "events", "../../etc"), "calendar id")
 calFile := "BEGIN:VCALENDAR`r`nVERSION:2.0`r`nBEGIN:VEVENT`r`nUID:a`r`nEND:VEVENT`r`nBEGIN:VEVENT`r`nUID:b`r`nEND:VEVENT`r`nEND:VCALENDAR`r`n"
 Equal("calendar file: two events, a leading BOM dropped", SubStr(ValidateCalendarFile(Chr(0xFEFF) calFile), 1, 15), "BEGIN:VCALENDAR")
 Throws("calendar file: not iCalendar", () => ValidateCalendarFile("<html>"), "iCalendar")
@@ -2092,6 +2095,215 @@ Equal("slow: a request named, in the first two minutes", SlowMessageLine("GetRec
 Equal("slow: later, no time from the start", SlowMessageLine("GetAudioDevices", 1500, 600000), "Slow: GetAudioDevices took 1500 ms.")
 Equal("slow: a name that isn't a plain word isn't logged", SlowMessageLine("Get`tX|y", 2000, 600000), "Slow: A request took 2000 ms.")
 Equal("slow: nor an empty one", SlowMessageLine("", 2000, 600000), "Slow: A request took 2000 ms.")
+
+; ---- iPhone sync (2.18.0)
+Equal("phone: a home address", ValidatePrivateAddress("192.168.68.53") "|" ValidatePrivateAddress("10.0.0.2") "|" ValidatePrivateAddress("172.31.255.1"), "192.168.68.53|10.0.0.2|172.31.255.1")
+for bad in ["127.0.0.1", "8.8.8.8", "172.32.0.1", "192.169.0.1", "192.168.68.256", "192.168.068.53", "192.168.68", "192.168.68.53 ", " 192.168.68.53", "192.168.68.53/24", "", "::1", "192.168.68.53`n"]
+    Throws("phone: not a home address: [" bad "]", ValidatePrivateAddress.Bind(bad), "home network")
+Check("phone: an address, asked whether it's one", IsPrivateAddress("10.0.0.2") && !IsPrivateAddress("8.8.8.8") && !IsPrivateAddress(""))
+homeAdapters := [Map("up", true, "addresses", ["192.168.56.1"], "routers", []), Map("up", true, "addresses", ["192.168.68.53"], "routers", ["192.168.68.1"]),
+    Map("up", false, "addresses", ["10.0.0.9"], "routers", ["10.0.0.1"]), Map("up", true, "addresses", ["8.8.4.4", "172.16.0.5"], "routers", ["172.16.0.1"]),
+    Map("up", true, "addresses", ["192.168.9.9"], "routers", ["0.0.0.0"]), Map("up", true, "addresses", ["127.0.0.1"], "routers", [])]
+homeFound := ""
+for ip in RoutedHomeAddresses(homeAdapters)
+    homeFound .= ip " "
+Equal("phone: this PC's addresses are those with a router, so not a virtual machine's", homeFound, "192.168.68.53 172.16.0.5 ")
+Equal("phone: none when nothing has one", RoutedHomeAddresses([homeAdapters[1]]).Length, 0)
+Equal("phone: a hardware address, from colons and lower case", NormalizeMac("78:20:51:2f:95:8c"), "78-20-51-2F-95-8C")
+for bad in ["00-00-00-00-00-00", "78-20-51-2F-95", "78-20:51-2F-95-8C", "78205 12F958C", "zz-20-51-2F-95-8C"]
+    Throws("phone: not a hardware address: [" bad "]", NormalizeMac.Bind(bad), "hardware address")
+
+config := PhoneServerConfig("192.168.68.53", "C:\M\data\radicale\phone", "C:\M\data\radicale\collections")
+Check("phone: the server listens on the address and port alone", InStr(config, "`r`nhosts = 192.168.68.53:5240`r`n") && !InStr(config, "0.0.0.0") && !InStr(config, "127.0.0.1"))
+Check("phone: with TLS 1.3 and the pairing's certificate", InStr(config, "ssl = True`r`nprotocol = TLSv1.3`r`ncertificate = C:\M\data\radicale\phone\cert.pem`r`nkey = C:\M\data\radicale\phone\key.pem`r`n"))
+Check("phone: its own users, the same calendars", InStr(config, "htpasswd_filename = C:\M\data\radicale\phone\users`r`n") && InStr(config, "filesystem_folder = C:\M\data\radicale\collections`r`n"))
+Check("phone: no deleting or replacing a whole calendar, no web page", InStr(config, "type = owner_only`r`npermit_delete_collection = False`r`npermit_overwrite_collection = False`r`n") && InStr(config, "[web]`r`ntype = none`r`n"))
+Check("phone: requests are logged, for the status", InStr(config, "[logging]`r`nlevel = info`r`n"))
+Throws("phone: the server never listens beyond the home network", PhoneServerConfig.Bind("0.0.0.0", "C:\x", "C:\y"), "home network")
+
+pairingRaw := Map("Phone", "192.168.68.52", "Address", "192.168.68.53", "Network", "{4e4ac8b8-aa52-459e-834d-040bf4934e4d}",
+    "NetworkName", "jowifi 6", "Gateway", "192.168.68.1", "GatewayMac", "78-20-51-2f-95-8c",
+    "Fingerprint", "c7db1801968820a66bd6a2fdb845ed97e4683a3abb0912b57df38df62b89c4f3", "Expires", "20290310193216", "Enabled", "1")
+pairing := ParsePhonePairing(pairingRaw)
+Equal("phone: a pairing read, its ids in capitals", pairing["Network"] "|" pairing["GatewayMac"] "|" SubStr(pairing["Fingerprint"], 1, 6) "|" pairing["Enabled"], "{4E4AC8B8-AA52-459E-834D-040BF4934E4D}|78-20-51-2F-95-8C|C7DB18|1")
+for key, bad in Map("Phone", "8.8.8.8", "Address", "", "Gateway", "x", "Network", "4e4ac8b8-aa52-459e-834d-040bf4934e4d", "NetworkName", "", "GatewayMac", "00-00-00-00-00-00",
+    "Fingerprint", "c7db18", "Expires", "20291340000000", "Enabled", "yes") {
+    broken := pairingRaw.Clone(), broken[key] := bad
+    Throws("phone: a pairing with a bad " key, ParsePhonePairing.Bind(broken), key)
+}
+broken := pairingRaw.Clone(), broken["Phone"] := "192.168.68.53"
+Throws("phone: a pairing giving the iPhone the PC's address", ParsePhonePairing.Bind(broken), "PC's own address")
+broken := pairingRaw.Clone(), broken.Delete("Fingerprint")
+Throws("phone: a pairing missing a value", ParsePhonePairing.Bind(broken), "Fingerprint")
+
+home := [Map("id", "{D4008F1B-918E-4361-B707-0024FDB81AB8}", "name", "ProtonVPN", "mac", ""), Map("id", "{4E4AC8B8-AA52-459E-834D-040BF4934E4D}", "name", "jowifi 6", "mac", "78-20-51-2F-95-8C")]
+ips := ["192.168.56.1", "192.168.68.53", "10.2.0.2"]
+Check("phone: at home", PhoneNetworkMatches(pairing, ips, home))
+Check("phone: not when the PC has another address", !PhoneNetworkMatches(pairing, ["192.168.68.54"], home))
+Check("phone: not on another network with the same address", !PhoneNetworkMatches(pairing, ips, [Map("id", "{11111111-2222-3333-4444-555555555555}", "name", "Cafe", "mac", "78-20-51-2F-95-8C")]))
+Check("phone: not behind another router on the same network", !PhoneNetworkMatches(pairing, ips, [Map("id", pairing["Network"], "name", "jowifi 6", "mac", "AA-BB-CC-DD-EE-FF")]))
+Check("phone: not when the router isn't known", !PhoneNetworkMatches(pairing, ips, [Map("id", pairing["Network"], "name", "jowifi 6", "mac", "")]))
+Check("phone: not when nothing could be read", !PhoneNetworkMatches(pairing, [], []) && !PhoneNetworkMatches(pairing, ips, []))
+
+serverLog := "[2026-12-11 19:38:17 -0500] [12972] [INFO] Listening on '192.168.68.53:5240' with SSL`n"
+    . "[2026-12-11 19:38:20 -0500] [12972/Thread-1 (process_request_thread)] [INFO] PROPFIND request for '/maestro/' with depth '0' received from 192.168.68.52 TLSv1.3 TLS_AES_256_GCM_SHA384`r`n"
+    . "[2026-12-11 19:38:21 -0500] [12972/Thread-2 (process_request_thread)] [INFO] PROPFIND request for '/maestro/' with depth '0' received from 192.168.68.99 TLSv1.3 TLS_AES_256_GCM_SHA384`n"
+    . "[2026-12-11 19:38:22 -0500] [12972/Thread-1 (process_request_thread)] [INFO] Successful login: 'maestro' (htpasswd)`n"
+    . "[2026-12-11 19:38:23 -0500] [12972/Thread-2 (process_request_thread)] [WARNING] Failed login attempt from 192.168.68.99: 'maestro' (htpasswd)`n"
+    . "[2026-12-11 19:38:24 -0500] [12972/Thread-3 (process_request_thread)] [ERROR] An exception occurred during request: SSL handshake failed: [SSL: UNSUPPORTED_PROTOCOL] unsupported protocol (_ssl.c:1081) client 192.168.68.52`n"
+    . "not a log line`n[2026-12-11 19:38:25 -0500] [12972] [CRITICAL] An exception occurred during startup: [WinError 10048] Only one usage of each socket address`n"
+logStatus := PhoneLogStatus(serverLog)
+Equal("phone log: listening, and the last sign-in and where from", logStatus["listening"] "|" logStatus["seen"] "|" logStatus["seenFrom"], "2026-12-11 19:38:17|2026-12-11 19:38:22|192.168.68.52")
+Equal("phone log: a sign-in refused", logStatus["failures"] "|" logStatus["lastFailure"] "|" logStatus["failedFrom"], "1|2026-12-11 19:38:23|192.168.68.99")
+Equal("phone log: a handshake that wasn't TLS 1.3, apart from errors", logStatus["handshakes"] "|" SubStr(logStatus["error"], 1, 45), "1|An exception occurred during startup: [WinErr")
+; What the iPhone collected, from the lines of a real sync (2026-12-13): a calendar's
+; events listed, what changed in one, and looks that asked for neither.
+syncLog := ""
+for line in ["19:31:43 -0500] [1/Thread-21 (p)] [INFO] PROPFIND response status for '/maestro/work/' with depth '0' in 0.411 seconds gzip 319 bytes (sync-token getctag): 207 Multi-Status",
+    "19:31:45 -0500] [1/Thread-24 (p)] [INFO] PROPFIND response status for '/maestro/work/' with depth '1' in 0.392 seconds gzip 404 bytes (getetag): 207 Multi-Status",
+    "19:31:46 -0500] [1/Thread-27 (p)] [INFO] REPORT response status for '/maestro/work/' in 0.390 seconds gzip 637 bytes (getetag): 207 Multi-Status",
+    "19:34:13 -0500] [1/Thread-32 (p)] [INFO] REPORT response status for '/maestro/personal/' with depth '1' in 0.394 seconds gzip 364 bytes (getetag sync-collection): 207 Multi-Status",
+    "19:34:20 -0500] [1/Thread-36 (p)] [INFO] REPORT response status for '/maestro/gaming/' with depth '1' in 0.394 seconds gzip 364 bytes (sync-token getetag sync-collection): 207 Multi-Status",
+    "19:35:00 -0500] [1/Thread-33 (p)] [NOTICE] REPORT response status for '/maestro/personal/' with depth '1' in 0.394 seconds gzip 364 bytes (getetag sync-collection): 404 Not Found",
+    "19:36:00 -0500] [1/Thread-34 (p)] [INFO] PROPFIND response status for '/maestro/' with depth '1' in 0.404 seconds gzip 1709 bytes (sync-token getctag): 207 Multi-Status",
+    "19:36:00 -0500] [1/Thread-35 (p)] [INFO] PROPFIND response status for '/maestro/F090856E-B371-4B6E-A450-CFEA396920EB/' with depth '1' in 0.404 seconds gzip 1709 bytes (getetag): 207 Multi-Status"]
+    syncLog .= "[2026-12-13 " line "`n"
+fetched := PhoneLogStatus(syncLog)["fetched"]
+Equal("phone log: when each calendar was last collected, and only then, the iPhone's own too", PhoneFetchedText(fetched),
+    "F090856E-B371-4B6E-A450-CFEA396920EB`t1797208560`ngaming`t1797208460`npersonal`t1797208453`nwork`t1797208305`n")
+Equal("phone log: its times are the same moment whatever the clock's offset", UnixFromLogTime("2026-07-01 12:00:00", "-0400") "|" UnixFromLogTime("2026-07-01 21:30:00", "+0530"), "1782921600|1782921600")
+Equal("phone fetched: read back", PhoneFetchedText(ParsePhoneFetched(PhoneFetchedText(fetched))), PhoneFetchedText(fetched))
+Equal("phone fetched: anything else in the file is left out", PhoneFetchedText(ParsePhoneFetched("..\x`t1797208453`nwork`tsoon`nWo rk`t1797208453`r`nFamily-1`t1797208453`r`n")), "Family-1`t1797208453`n")
+Check("calendar folder: one that says nothing of what it holds, or holds events, counts",
+    CollectionHoldsEvents('{"D:displayname": "Work", "tag": "VCALENDAR"}') && CollectionHoldsEvents('{"C:supported-calendar-component-set": "VEVENT,VTODO", "tag": "VCALENDAR"}'))
+Check("calendar folder: an iPhone's Reminders list doesn't", !CollectionHoldsEvents('{"C:supported-calendar-component-set": "VTODO", "D:displayname": "Reminders", "tag": "VCALENDAR"}'))
+Equal("phone fetched: the later time wins", PhoneFetchedText(MergePhoneFetched(Map("work", 1797208305, "gaming", 1797208000), Map("work", 1797208300, "personal", 1797208453))),
+    "gaming`t1797208000`npersonal`t1797208453`nwork`t1797208305`n")
+writtenFile := A_Temp "\maestro-core-tests-written.txt"
+try FileDelete(writtenFile)
+FileAppend("x", writtenFile)
+Check("file time: a file written now", Abs(UnixFromFileTime(FileWrittenAt(writtenFile)) - DateDiff(A_NowUTC, "19700101000000", "Seconds")) <= 2)
+FileDelete(writtenFile)
+Equal("file time: none for what isn't there", FileWrittenAt(writtenFile), 0)
+; Changes of the iPhone's that were refused, from the lines of a real one
+; (2026-12-14), with the answers that lose nothing among them.
+item := (name, calendar := "gaming") => calendar "/" name ".ics"
+answered := (time, thread, method, path, answer) => "[2026-12-14 " time " -0500] [1/Thread-" thread " (p)] [NOTICE] " method " response status for '/maestro/" path "' in 0.395 seconds gzip 40 bytes: " answer "`n"
+refusedLog := answered("21:36:54", 65, "PUT", item("118E549C-5545"), "201 Created")
+    . "[2026-12-14 21:47:13 -0500] [1/Thread-86 (p)] [WARNING] Precondition failed on PUT request for '/maestro/gaming/118E549C-5545.ics' (HTTP_IF_MATCH: `"47eda5`", item has different etag: `"6130d2`")`n"
+    . answered("21:47:13", 86, "PUT", item("118E549C-5545"), "412 Precondition Failed")
+    . answered("21:47:20", 87, "DELETE", item("Lesson", "F090856E-B371"), "412 Precondition Failed")
+    . answered("21:47:21", 88, "DELETE", item("Gone"), "404 Not Found")
+    . answered("21:47:22", 89, "PUT", item("Stranger"), "401 Unauthorized")
+    . answered("21:47:23", 90, "PUT", item("Slow"), "408 Request Timeout")
+    . "[2026-12-14 21:47:24 -0500] [1/Thread-91 (p)] [WARNING] Precondition failed on PUT request for '/maestro/gaming/Twice.ics' (HTTP_IF_NONE_MATCH: *, creation requested but item found with etag: `"1`")`n"
+    . answered("21:47:24", 91, "PUT", item("Twice"), "412 Precondition Failed")
+    . answered("21:47:25", 92, "PUT", item("Full"), "507 Insufficient Storage")
+    . answered("21:47:26", 93, "PUT", item("Bad"), "400 Bad Request")
+    . answered("21:48:00", 94, "PUT", item("Full"), "204 No Content")
+    . answered("21:48:01", 95, "PUT", item("118E549C-5545"), "204 No Content")
+    . answered("21:48:02", 96, "PUT", "gaming/..\..\x.ics", "412 Precondition Failed")
+    . answered("21:48:03", 97, "PUT", "gaming/.Radicale.props", "412 Precondition Failed")
+refusedNow := PhoneLogStatus(refusedLog)["refused"]
+Equal("phone refused: what changed here first, and what the server can't take; a later change leaves the first listed", PhoneRefusedText(refusedNow, 0),
+    "1797302840`tDELETE`t412`tF090856E-B371/Lesson.ics`n1797302833`tPUT`t412`tgaming/118E549C-5545.ics`n1797302846`tPUT`t400`tgaming/Bad.ics`n")
+newest := ""
+for path in NewestPhoneRefused(refusedNow)
+    newest .= path " "
+Equal("phone refused: the newest first", newest, "gaming/Bad.ics F090856E-B371/Lesson.ics gaming/118E549C-5545.ics ")
+readBack := ParsePhoneRefused(PhoneRefusedText(refusedNow, 1797302000))
+Equal("phone refused: kept and read back, with when they were last dismissed", PhoneRefusedText(readBack["changes"], readBack["dismissed"]), PhoneRefusedText(refusedNow, 1797302000))
+Equal("phone refused: anything else in the file is left out", PhoneRefusedText(ParsePhoneRefused("dismissed`tnever`n1797302833`tPUT`t412`t..\x.ics`n1797302833`tPUT`t412`twork/../../x.ics`n"
+    . "1797302833`tPUT`t412`twork/C:x.ics`n1797302833`tRUN`t412`twork/a.ics`nsoon`tPUT`t412`twork/a.ics`n1797302833`tPUT`t412`twork/a b@c.ics`r`n")["changes"], 0), "1797302833`tPUT`t412`twork/a b@c.ics`n")
+Equal("phone refused: dismissed ones go, and only those", PhoneRefusedText(MergePhoneRefused(Map(), refusedNow, 1797302840), 0), "1797302846`tPUT`t400`tgaming/Bad.ics`n")
+Equal("phone refused: the later refusal of an event counts", PhoneRefusedText(MergePhoneRefused(Map("work/a.ics", Map("at", 1797302000, "method", "PUT", "status", 412)),
+    Map("work/a.ics", Map("at", 1797302900, "method", "DELETE", "status", 412)), 0), 0), "1797302900`tDELETE`t412`twork/a.ics`n")
+ics := "BEGIN:VCALENDAR`r`nBEGIN:VEVENT`r`nUID:a`r`nRECURRENCE-ID:20261221T220000`r`nSUMMARY:One date`r`nEND:VEVENT`r`n"
+    . "BEGIN:VEVENT`r`nUID:a`r`nBEGIN:VALARM`r`nSUMMARY:An alert`r`nEND:VALARM`r`nSUMMARY;X-A=`"b:c`":Gaming\, then a long`r`n er dinner\; C:\\new\nHome`r`nEND:VEVENT`r`nEND:VCALENDAR`r`n"
+Equal("event title: the series' own, unfolded and unescaped, not its alert's or one date's", IcsEventTitle(ics), "Gaming, then a longer dinner; C:\new Home")
+Equal("event title: one changed date's when that's all there is", IcsEventTitle("BEGIN:VEVENT`nRECURRENCE-ID:1`nSUMMARY:Moved`nEND:VEVENT`n"), "Moved")
+Equal("event title: none, and no more than 120 characters", IcsEventTitle("BEGIN:VEVENT`nUID:a`nEND:VEVENT") "|" StrLen(IcsEventTitle("BEGIN:VEVENT`nSUMMARY:" Format("{:0200}", 1) "`nEND:VEVENT")), "|120")
+emptyStatus := PhoneLogStatus("")
+Equal("phone log: an empty log says nothing", emptyStatus["listening"] emptyStatus["seen"] emptyStatus["failures"] emptyStatus["handshakes"] emptyStatus["error"], "00")
+
+Equal("phone: days left on the certificate", PhoneCertificateDaysLeft("20290310193216", "20261211193216"), 820)
+Equal("phone: none left once it's expired", PhoneCertificateDaysLeft("20261210000000", "20261211000000"), -1)
+
+bytes := Buffer(20, 0)
+loop 20
+    NumPut("UChar", (A_Index - 1) * 13 + 7, bytes, A_Index - 1)
+password := PhonePassword(bytes)
+Check("phone: a password of four groups of five, easy letters only (" password ")", RegExMatch(password, "^[a-km-np-z2-9]{5}(-[a-km-np-z2-9]{5}){3}$"))
+NumPut("UChar", 255, bytes, 0)
+Equal("phone: each byte picks one of 32", SubStr(PhonePassword(bytes), 1, 1), "9")
+Throws("phone: the password needs 20 bytes", PhonePassword.Bind(Buffer(19, 0)), "20 random bytes")
+
+Equal("phone: the fingerprint as iOS shows it, two lines of 16 pairs", PhoneFingerprintLines("c7db1801968820a66bd6a2fdb845ed97e4683a3abb0912b57df38df62b89c4f3"),
+    "C7 DB 18 01 96 88 20 A6 6B D6 A2 FD B8 45 ED 97`nE4 68 3A 3A BB 09 12 B5 7D F3 8D F6 2B 89 C4 F3")
+Equal("phone: nothing for what isn't a fingerprint", PhoneFingerprintLines("c7db18") PhoneFingerprintLines("zz" SubStr(Format("{:064}", 0), 3)) PhoneFingerprintLines(Format("{:064}", 0) "`n"), "")
+
+; ---- iPhone sync's firewall rule (2.18.0)
+Equal("firewall: a public network's profile, then private and domain", PhoneFirewallProfile(0) "|" PhoneFirewallProfile(1) "|" PhoneFirewallProfile(2), "4|2|1")
+Equal("firewall: no profile for a category Windows doesn't have", PhoneFirewallProfile(3) "|" PhoneFirewallProfile(""), "0|0")
+Equal("firewall: one address, as the firewall writes it", FirewallAddress("192.168.68.53/255.255.255.255") "|" FirewallAddress("192.168.68.53/32") "|" FirewallAddress("192.168.68.53"), "192.168.68.53|192.168.68.53|192.168.68.53")
+Equal("firewall: a range, a list or anything stays as written", FirewallAddress("192.168.68.0/255.255.255.0") "|" FirewallAddress("192.168.68.52,192.168.68.54") "|" FirewallAddress("*"), "192.168.68.0/255.255.255.0|192.168.68.52,192.168.68.54|*")
+fwProgram := "C:\Users\me\AppData\Local\Python\pythoncore-3.14-64\pythonw.exe"
+Equal("firewall: the program, a full path to pythonw", CheckFirewallProgram(fwProgram), fwProgram)
+for bad in ["pythonw.exe", "C:\Python\python.exe", 'C:\Py"thon\pythonw.exe', "C:\%TEMP%\pythonw.exe", "\\server\share\pythonw.exe", "C:\Python\pythonw.exe`r`nx", "C:\Python\pythonw.exe`n"]
+    Throws("firewall: not a program for a rule: [" bad "]", CheckFirewallProgram.Bind(bad), "firewall rule")
+fwExpected := Map("program", fwProgram, "address", "192.168.68.53", "phone", "192.168.68.52", "profile", 4)
+Equal("firewall: adding the rule names everything it allows",
+    PhoneFirewallCommand("add", fwExpected),
+    'advfirewall firewall add rule name="Maestro iPhone sync" dir=in action=allow enable=yes program="' fwProgram '" protocol=TCP localport=5240 remoteport=any localip=192.168.68.53 remoteip=192.168.68.52 profile=public interfacetype=wireless edge=no')
+Check("firewall: putting it right sets all of it anew, by name", InStr(PhoneFirewallCommand("set", fwExpected), 'advfirewall firewall set rule name="Maestro iPhone sync" new dir=in action=allow enable=yes program="') = 1)
+Equal("firewall: removing it, by name alone", PhoneFirewallCommand("delete"), 'advfirewall firewall delete rule name="Maestro iPhone sync"')
+Check("firewall: a private network's rule is for private networks", InStr(PhoneFirewallCommand("add", Map("program", fwProgram, "address", "192.168.68.53", "phone", "192.168.68.52", "profile", 2)), " profile=private "))
+Throws("firewall: no other action", PhoneFirewallCommand.Bind("show", fwExpected), "firewall action")
+Throws("firewall: no profile Windows doesn't have", PhoneFirewallCommand.Bind("add", Map("program", fwProgram, "address", "192.168.68.53", "phone", "192.168.68.52", "profile", 7)), "kind of network")
+Throws("firewall: no address beyond the home network", PhoneFirewallCommand.Bind("add", Map("program", fwProgram, "address", "192.168.68.53", "phone", "any", "profile", 4)), "home network")
+Throws("firewall: no program netsh would read otherwise", PhoneFirewallCommand.Bind("add", Map("program", 'C:\a" dir=out x="\pythonw.exe', "address", "192.168.68.53", "phone", "192.168.68.52", "profile", 4)), "firewall rule")
+
+fwRule := Map("direction", 1, "action", 1, "enabled", -1, "protocol", 6, "localPorts", "5240", "remotePorts", "*",
+    "localAddresses", "192.168.68.53/255.255.255.255", "remoteAddresses", "192.168.68.52/255.255.255.255", "profiles", 4,
+    "interfaceTypes", "Wireless", "edge", 0, "program", StrLower(fwProgram))
+Equal("firewall: the rule as netsh makes it is right (the program's case aside)", PhoneFirewallRuleDiff(fwRule, fwExpected), "")
+for key, bad in Map("direction", 2, "action", 0, "enabled", 0, "program", "C:\Other\pythonw.exe", "protocol", 17, "localPorts", "5232",
+    "remotePorts", "443", "localAddresses", "*", "remoteAddresses", "192.168.68.0/255.255.255.0", "profiles", 6, "interfaceTypes", "All", "edge", -1) {
+    changed := fwRule.Clone(), changed[key] := bad
+    Check("firewall: a rule with another " key " isn't right", PhoneFirewallRuleDiff(changed, fwExpected) != "")
+}
+fwGuarded := Map("enabled", -1, "allowsIn", false, "blocksAll", 0)
+fwState := (own, others := [], profile := fwGuarded) => PhoneFirewallState(own, others, profile, fwExpected)["state"]
+Equal("firewall: ready with the rule, and nothing else for the program", fwState([fwRule]), "ready")
+Equal("firewall: missing with no rule", fwState([]), "missing")
+wrongRule := fwRule.Clone(), wrongRule["remoteAddresses"] := "*"
+Equal("firewall: differs, saying how, when a rule of its name isn't right", fwState([fwRule, wrongRule]) "|" PhoneFirewallState([wrongRule], [], fwGuarded, fwExpected)["detail"], "differs|it lets in another address than the iPhone's")
+Equal("firewall: another rule letting the program in is wider", fwState([fwRule], [Map("direction", 1, "action", 1, "enabled", -1, "profiles", 7)]), "wider")
+Equal("firewall: one that blocks it wins over the rule", fwState([fwRule], [Map("direction", 1, "action", 0, "enabled", -1, "profiles", 4)]), "blocked")
+Equal("firewall: rules that are off, outgoing or for other networks don't count", fwState([fwRule], [Map("direction", 1, "action", 1, "enabled", 0, "profiles", 4),
+    Map("direction", 2, "action", 1, "enabled", -1, "profiles", 4), Map("direction", 1, "action", 0, "enabled", -1, "profiles", 3)]), "ready")
+; Rules as Windows keeps them in the registry. Microsoft's own that name no program are each for an app's package.
+openRule := "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=5240|Name=Everything in|"
+opens := (text, profile := 4) => FirewallOpenRule(text, 5240, profile)
+Equal("firewall: a rule for every program on the port is found, by name", opens(openRule), "Everything in")
+for name, text in Map("with no port", "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|Name=x|", "with no protocol", "v2.33|Action=Allow|Active=TRUE|Dir=In|Name=x|",
+    "any protocol", "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=256|Name=x|", "one port of several", "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=80|LPort=5240|Name=x|",
+    "a range", "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort2_10=5000-6000|Name=x|", "on public networks", "v2.33|Action=Allow|Active=TRUE|Dir=In|Profile=Private|Profile=Public|Name=x|",
+    "from some addresses", "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=5240|RA4=LocalSubnet|Name=x|", "with an owner alone", "v2.33|Action=Allow|Active=TRUE|Dir=In|Name=x|LUOwn=S-1-5-21-1|")
+    Equal("firewall: so is one " name, opens(text), "x")
+Equal("firewall: and one with no name", opens("v2.33|Action=Allow|Active=TRUE|Dir=In|"), "a rule with no name")
+for name, text in Map("for a program", openRule "App=C:\x.exe|", "for a service", openRule "Svc=RpcSs|", "for an app's package", openRule "PFN=Microsoft.XboxGamingOverlay_8wekyb3d8bbwe|LUOwn=S-1-5-21-1|",
+    "for an app by its id", openRule "AppPkgId=S-1-15-2-1|", "that's off", StrReplace(openRule, "Active=TRUE", "Active=FALSE"), "that blocks", StrReplace(openRule, "Action=Allow", "Action=Block"),
+    "for outgoing", StrReplace(openRule, "Dir=In", "Dir=Out"), "for UDP", StrReplace(openRule, "Protocol=6", "Protocol=17"), "for another port", StrReplace(openRule, "5240", "5232"),
+    "for a range beside it", StrReplace(openRule, "LPort=5240", "LPort2_10=5241-5300"), "for a named port", StrReplace(openRule, "LPort=5240", "LPort=RPC-EPMap"),
+    "for private networks", openRule "Profile=Private|")
+    Equal("firewall: not one " name, opens(text), "")
+Equal("firewall: a private network's rule counts there", opens(openRule "Profile=Private|", 2), "Everything in")
+openState := PhoneFirewallState([fwRule], [Map("direction", 1, "action", 1, "enabled", true, "profiles", 4, "name", "Everything in")], fwGuarded, fwExpected)
+Check("firewall: such a rule keeps the server from starting, and is named", openState["state"] = "wider" && InStr(openState["detail"], "“Everything in”") && InStr(openState["detail"], "port 5240"))
+Equal("firewall: off for the network's kind, the server never starts", fwState([fwRule], [], Map("enabled", 0, "allowsIn", false, "blocksAll", 0)), "off")
+Equal("firewall: nor when it lets everything in by default", fwState([fwRule], [], Map("enabled", -1, "allowsIn", true, "blocksAll", 0)), "off")
+Equal("firewall: blocking everything incoming is said", fwState([fwRule], [], Map("enabled", -1, "allowsIn", false, "blocksAll", -1)), "blocked")
 
 SameBytes(a, b) {
     if (a.Size != b.Size)

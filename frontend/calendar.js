@@ -2,7 +2,7 @@
 
 // Pure logic for the Calendar page (1.8.0): iCalendar reading and writing,
 // time zones, repeating events, reminders, and the week view's layout. Edits
-// change only the properties ASCS manages and keep everything else in the
+// change only the properties Maestro manages and keep everything else in the
 // event (an iPhone's own properties, attendees, other components), so events
 // round-trip intact. Nothing here touches the page.
 (function (global) {
@@ -157,14 +157,9 @@
         const t = new Date(ms);
         return `${t.getFullYear()}${pad(t.getMonth() + 1)}${pad(t.getDate())}`;
     }
-    function formatLocalDateTime(ms) {
-        const t = new Date(ms);
-        return `${formatDate(ms)}T${pad(t.getHours())}${pad(t.getMinutes())}${pad(t.getSeconds())}`;
-    }
-    function formatUtc(ms) {
-        const t = new Date(ms);
-        return `${t.getUTCFullYear()}${pad(t.getUTCMonth() + 1)}${pad(t.getUTCDate())}T${pad(t.getUTCHours())}${pad(t.getUTCMinutes())}${pad(t.getUTCSeconds())}Z`;
-    }
+    const formatWall = wall => `${wall.y}${pad(wall.mo + 1)}${pad(wall.d)}T${pad(wall.h)}${pad(wall.mi)}${pad(wall.s)}`;
+    const formatLocalDateTime = ms => formatWall(instantToWall(ms, ""));
+    const formatUtc = ms => `${formatWall(instantToWall(ms, "UTC"))}Z`;
 
     function parseDuration(text) {
         const m = /^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(String(text || "").trim());
@@ -173,25 +168,62 @@
         return m[1] === "-" ? -ms : ms;
     }
 
+    // A negative number is an alert after the start (2.18.0), as an iPhone's
+    // "on the day at 9 AM" is for an all-day event.
     function formatTrigger(minutesBefore) {
         if (!minutesBefore) return "PT0S";
-        if (minutesBefore % 1440 === 0) return `-P${minutesBefore / 1440}D`;
-        if (minutesBefore % 60 === 0) return `-PT${minutesBefore / 60}H`;
-        return `-PT${minutesBefore}M`;
+        const sign = minutesBefore < 0 ? "" : "-", minutes = Math.abs(minutesBefore);
+        if (minutes % 1440 === 0) return `${sign}P${minutes / 1440}D`;
+        if (minutes % 60 === 0) return `${sign}PT${minutes / 60}H`;
+        return `${sign}PT${minutes}M`;
+    }
+
+    // Words for a reminder the editor's list doesn't have (2.18.0), such as an
+    // iPhone's "1 day before at 9:00 AM" for an all-day event (-PT15H).
+    function describeReminder(minutesBefore, allDay) {
+        const many = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+        const clock = minutes => `${(Math.floor(minutes / 60) + 11) % 12 + 1}:${pad(minutes % 60)} ${minutes < 720 ? "AM" : "PM"}`;
+        if (allDay) {
+            if (minutesBefore <= 0) return `On the day at ${clock(Math.min(1439, -minutesBefore))}`;
+            const days = Math.ceil(minutesBefore / 1440), at = days * 1440 - minutesBefore;
+            return `${many(days, "day")} before${at ? ` at ${clock(at)}` : ""}`;
+        }
+        const minutes = Math.abs(minutesBefore), after = minutesBefore < 0 ? "after it starts" : "before";
+        const parts = minutes % 1440 === 0 ? [many(minutes / 1440, "day")]
+            : [Math.floor(minutes / 60) ? many(Math.floor(minutes / 60), "hour") : "", minutes % 60 ? many(minutes % 60, "minute") : ""].filter(Boolean);
+        return `${parts.join(" ")} ${after}`;
     }
 
     // ---- events
 
+    // A repeat rule (2.18.0: every part an iPhone writes). `text` is the rule
+    // as written, so one that isn't changed is written back as it was: until
+    // then Maestro wrote its own version, which lost BYMONTH, BYSETPOS and
+    // WKST, so "the last weekday of the month" became every weekday. Times
+    // within a day (BYHOUR and the like) are left to the start's; a part that
+    // changes the dates in a way Maestro doesn't work out makes the rule
+    // `unknown`, and only its first date is shown. `fits`: the editor's
+    // controls can show it (see fitsEditor).
+    const RULE_PARTS = new Set(["FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "BYMONTHDAY", "BYMONTH", "BYSETPOS", "WKST"]);
+    const RULE_TIMES = new Set(["BYHOUR", "BYMINUTE", "BYSECOND"]);
     function parseRrule(value) {
+        const text = String(value || "").trim();
         const rule = {};
-        String(value || "").split(";").forEach(part => {
-            const [k, v] = part.split("=");
-            if (k && v !== undefined) rule[k.toUpperCase()] = v;
+        text.split(";").forEach(part => {
+            const eq = part.indexOf("=");
+            if (eq > 0) rule[part.slice(0, eq).trim().toUpperCase()] = part.slice(eq + 1).trim();
         });
-        if (!["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(rule.FREQ)) return null;
-        const out = { freq: rule.FREQ, interval: Math.max(1, Math.min(999, parseInt(rule.INTERVAL, 10) || 1)) };
+        if (!rule.FREQ) return null;
+        const out = { freq: rule.FREQ.toUpperCase(), interval: Math.max(1, Math.min(999, parseInt(rule.INTERVAL, 10) || 1)), wkst: 1, text };
+        const names = Object.keys(rule);
+        out.unknown = !["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(out.freq) || names.some(k => !RULE_PARTS.has(k) && !RULE_TIMES.has(k) && !k.startsWith("X-"));
+        out.extra = names.some(k => !RULE_PARTS.has(k));
         if (rule.COUNT) out.count = Math.max(1, Math.min(5000, parseInt(rule.COUNT, 10) || 1));
-        if (rule.UNTIL) out.until = parseDateValue({ value: rule.UNTIL, params: {} })?.ms ?? null;
+        if (rule.UNTIL) {
+            const until = parseDateValue({ value: rule.UNTIL, params: {} });
+            out.until = until?.ms ?? null;
+            out.untilAllDay = Boolean(until?.allDay);
+        }
         if (rule.BYDAY) {
             out.byday = rule.BYDAY.split(",").map(item => {
                 const m = /^([+-]?\d{1,2})?(SU|MO|TU|WE|TH|FR|SA)$/.exec(item.trim().toUpperCase());
@@ -200,21 +232,86 @@
         }
         if (rule.BYMONTHDAY) out.bymonthday = rule.BYMONTHDAY.split(",").map(n => parseInt(n, 10)).filter(n => n && Math.abs(n) <= 31);
         if (rule.BYMONTH) out.bymonth = rule.BYMONTH.split(",").map(n => parseInt(n, 10) - 1).filter(n => n >= 0 && n < 12);
+        if (rule.BYSETPOS) out.bysetpos = rule.BYSETPOS.split(",").map(n => parseInt(n, 10)).filter(n => n && Math.abs(n) <= 366);
+        if (WEEKDAYS.includes((rule.WKST || "").toUpperCase())) out.wkst = WEEKDAYS.indexOf(rule.WKST.toUpperCase());
         return out;
     }
 
-    function formatRrule(rule) {
+    // UNTIL as an event of that kind writes it: a date for an all-day event,
+    // otherwise a UTC time (an all-day UNTIL becomes the end of its day).
+    function formatUntil(rule, allDay) {
+        if (allDay) return formatDate(rule.until);
+        if (!rule.untilAllDay) return formatUtc(rule.until);
+        const t = new Date(rule.until);
+        return formatUtc(new Date(t.getFullYear(), t.getMonth(), t.getDate(), 23, 59, 59).getTime());
+    }
+
+    // The rule's text. One read from an event is written as it was, its UNTIL
+    // rewritten only if the event changed between all-day and timed.
+    function formatRrule(rule, allDay = rule?.untilAllDay) {
         if (!rule) return "";
+        if (rule.text) {
+            if (!rule.until || Boolean(allDay) === Boolean(rule.untilAllDay)) return rule.text;
+            return rule.text.replace(/(^|;)UNTIL=[^;]*/i, `$1UNTIL=${formatUntil(rule, allDay)}`);
+        }
         const parts = [`FREQ=${rule.freq}`];
         if (rule.interval > 1) parts.push(`INTERVAL=${rule.interval}`);
         if (rule.byday?.length) parts.push(`BYDAY=${rule.byday.map(b => `${b.n || ""}${WEEKDAYS[b.day]}`).join(",")}`);
         if (rule.bymonthday?.length) parts.push(`BYMONTHDAY=${rule.bymonthday.join(",")}`);
         if (rule.count) parts.push(`COUNT=${rule.count}`);
-        else if (rule.until) parts.push(`UNTIL=${rule.untilAllDay ? formatDate(rule.until) : formatUtc(rule.until)}`);
+        else if (rule.until) parts.push(`UNTIL=${formatUntil(rule, allDay)}`);
+        // Weeks from Sunday, as the editor's day buttons are, where it matters.
+        if (rule.freq === "WEEKLY" && rule.interval > 1 && (rule.byday?.length ?? 0) > 1 && Number.isInteger(rule.wkst) && rule.wkst !== 1) parts.push(`WKST=${WEEKDAYS[rule.wkst]}`);
         return parts.join(";");
     }
 
+    // Whether the editor's controls show a rule exactly, for a date of it
+    // starting at `start` (2.18.0): otherwise the editor calls it custom and
+    // keeps it. The controls give the start's day of the month or its place
+    // in the month ("the second Tuesday", "the last Friday").
+    function fitsEditor(rule, start) {
+        if (!rule) return true;
+        if (rule.unknown || rule.extra || rule.interval > 99 || rule.count > 999 || (rule.count && rule.until) || rule.bymonth?.length || rule.bysetpos?.length) return false;
+        const byday = rule.byday || [], bymonthday = rule.bymonthday || [];
+        const t = new Date(start), date = t.getDate();
+        if (rule.freq === "DAILY" || rule.freq === "YEARLY") return !byday.length && !bymonthday.length;
+        if (rule.freq === "WEEKLY") {
+            const days = new Set(byday.map(b => b.day));
+            return !bymonthday.length && byday.every(b => !b.n) && !(rule.interval > 1 && days.size > 1 && days.has(0) && rule.wkst !== 0);
+        }
+        if (byday.length) {
+            const { n, day } = byday[0];
+            const last = date + 7 > new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+            return byday.length === 1 && !bymonthday.length && day === t.getDay() && (n === -1 ? last : n >= 1 && n <= 4 && n === Math.ceil(date / 7));
+        }
+        return !bymonthday.length || (bymonthday.length === 1 && bymonthday[0] === date);
+    }
+
     const propOf = (component, name) => component.props.find(p => p.name === name);
+
+    // An event's alerts: at a time, or an offset from its start (or from its
+    // end, RELATED=END). An iPhone's placeholder that means "no alert"
+    // (ACTION:NONE) isn't one. `node` is the VALARM it was read from.
+    function alarmsOf(vevent) {
+        return vevent.children.filter(c => c.name === "VALARM").map(node => {
+            const trigger = propOf(node, "TRIGGER");
+            if (!trigger || (propOf(node, "ACTION")?.value || "").toUpperCase() === "NONE") return null;
+            if (trigger.params.VALUE === "DATE-TIME") {
+                const at = parseDateValue(trigger)?.ms;
+                return Number.isFinite(at) ? { at, node } : null;
+            }
+            const offset = parseDuration(trigger.value);
+            if (offset === null) return null;
+            return (trigger.params.RELATED || "").toUpperCase() === "END" ? { offset, fromEnd: true, node } : { offset, node };
+        }).filter(Boolean);
+    }
+
+    // The alert the editor shows: the first one set before or after the
+    // start, in minutes before it (negative after it), or null.
+    function shownAlarm(alarms) {
+        return (alarms || []).find(a => a.offset !== undefined && !a.fromEnd) || null;
+    }
+    const reminderOf = alarms => { const alarm = shownAlarm(alarms); return alarm ? Math.round(-alarm.offset / 60000) : null; };
 
     function readEvent(vevent) {
         const start = parseDateValue(propOf(vevent, "DTSTART"));
@@ -227,16 +324,17 @@
         if (end.ms < start.ms) end = { ...end, ms: start.ms };
         const exdates = vevent.props.filter(p => p.name === "EXDATE").flatMap(p =>
             String(p.value).split(",").map(v => parseDateValue({ value: v, params: p.params })?.ms).filter(Number.isFinite));
-        const alarms = vevent.children.filter(c => c.name === "VALARM").map(alarm => {
-            const trigger = propOf(alarm, "TRIGGER");
-            if (!trigger) return null;
-            if (trigger.params.VALUE === "DATE-TIME") {
-                const at = parseDateValue(trigger)?.ms;
-                return Number.isFinite(at) ? { at } : null;
-            }
-            const offset = parseDuration(trigger.value);
-            return offset === null ? null : { offset };
-        }).filter(Boolean);
+        // Dates added to a series (RDATE, 2.18.0): a day, a time, or a period
+        // with its own end. Until then they weren't shown.
+        const rdates = vevent.props.filter(p => p.name === "RDATE").flatMap(p => String(p.value).split(",").map(v => {
+            const [from, to] = v.trim().split("/");
+            const params = { ...p.params, VALUE: p.params.VALUE === "DATE" ? "DATE" : undefined };
+            const at = parseDateValue({ value: from, params })?.ms;
+            if (!Number.isFinite(at)) return null;
+            const until = to === undefined ? null : parseDateValue({ value: to, params })?.ms ?? (at + (parseDuration(to) ?? NaN));
+            return { start: at, end: Number.isFinite(until) && until >= at ? until : null };
+        })).filter(Boolean);
+        const alarms = alarmsOf(vevent);
         const rid = propOf(vevent, "RECURRENCE-ID");
         return {
             uid: unescapeText(propOf(vevent, "UID")?.value || ""),
@@ -245,7 +343,7 @@
             description: unescapeText(propOf(vevent, "DESCRIPTION")?.value || ""),
             start: start.ms, end: end.ms, allDay: start.allDay, zone: start.zone,
             rrule: parseRrule(propOf(vevent, "RRULE")?.value),
-            exdates, alarms,
+            exdates, rdates, alarms,
             recurrenceId: rid ? parseDateValue(rid)?.ms ?? null : null,
             status: (propOf(vevent, "STATUS")?.value || "").toUpperCase()
         };
@@ -284,79 +382,141 @@
         return [...new Set(days)].sort((a, b) => a - b);
     }
 
+    // The days of a month that BYMONTHDAY and BYDAY give (BYDAY only limits
+    // BYMONTHDAY), or the start's day; a day the month lacks is skipped.
+    function monthDays(rule, y, mo, startDay) {
+        const total = daysInMonth(y, mo);
+        let days;
+        if (rule.bymonthday?.length) {
+            days = rule.bymonthday.map(d => (d < 0 ? total + d + 1 : d)).filter(d => d >= 1 && d <= total);
+            if (rule.byday?.length) days = days.filter(d => rule.byday.some(b => b.day === weekdayOf({ y, mo, d })));
+        } else {
+            days = rule.byday?.length ? monthDaysByDay(y, mo, rule.byday) : (startDay <= total ? [startDay] : []);
+        }
+        return [...new Set(days)].sort((a, b) => a - b);
+    }
+
+    // The weekdays of a year matching BYDAY entries like 20MO or -1FR.
+    function yearDaysByDay(y, byday, base) {
+        const out = [];
+        byday.forEach(({ n, day }) => {
+            const matches = [];
+            for (let wall = { ...base, y, mo: 0, d: 1 }; wall.y === y; wall = addDays(wall, 1)) if (weekdayOf(wall) === day) matches.push(wall);
+            if (!n) out.push(...matches);
+            else if (matches[n > 0 ? n - 1 : matches.length + n]) out.push(matches[n > 0 ? n - 1 : matches.length + n]);
+        });
+        return out;
+    }
+
+    const wallOrder = (a, b) => a.y - b.y || a.mo - b.mo || a.d - b.d;
+
+    // A rule's periods (2.18.0): for period k (a day, a week from WKST, a month
+    // or a year on from the start's), the day it begins and the dates the rule
+    // gives in it, in order. BYMONTH, BYMONTHDAY and BYDAY expand or limit as
+    // RFC 5545 has them for each frequency, then BYSETPOS picks from what's
+    // left. What doesn't change from one period to the next is worked out once.
+    function periodsOf(rule, base) {
+        const months = rule.bymonth?.length ? new Set(rule.bymonth) : null;
+        const pick = dates => {
+            if (!rule.bysetpos?.length || !dates.length) return dates;
+            return [...new Set(rule.bysetpos.map(p => dates[p > 0 ? p - 1 : dates.length + p]).filter(Boolean))].sort(wallOrder);
+        };
+        if (rule.freq === "DAILY") {
+            const weekdays = rule.byday?.length ? new Set(rule.byday.map(b => b.day)) : null;
+            return k => {
+                const day = addDays(base, k);
+                const fits = (!months || months.has(day.mo)) && (!weekdays || weekdays.has(weekdayOf(day)))
+                    && (!rule.bymonthday?.length || monthDays({ bymonthday: rule.bymonthday }, day.y, day.mo, day.d).includes(day.d));
+                return { begins: day, dates: fits ? [day] : [] };
+            };
+        }
+        if (rule.freq === "WEEKLY") {
+            const wkst = Number.isInteger(rule.wkst) ? rule.wkst : 1;      // Monday, unless the rule says
+            const first = addDays(base, -((weekdayOf(base) - wkst + 7) % 7));
+            const offsets = [...new Set((rule.byday?.length ? rule.byday.map(b => b.day) : [weekdayOf(base)]).map(day => (day - wkst + 7) % 7))].sort((a, b) => a - b);
+            return k => {
+                const begins = addDays(first, 7 * k);
+                return { begins, dates: pick(offsets.map(offset => addDays(begins, offset)).filter(wall => !months || months.has(wall.mo))) };
+            };
+        }
+        if (rule.freq === "MONTHLY") {
+            return k => {
+                const total = base.mo + k, y = base.y + Math.floor(total / 12), mo = total % 12;
+                const dates = !months || months.has(mo) ? monthDays(rule, y, mo, base.d).map(d => ({ ...base, y, mo, d })) : [];
+                return { begins: { ...base, y, mo, d: 1 }, dates: pick(dates) };
+            };
+        }
+        const inYear = months ? [...months].sort((a, b) => a - b) : [base.mo];
+        const byYear = !months && !rule.bymonthday?.length && rule.byday?.length;
+        return k => {
+            const y = base.y + k;
+            const dates = byYear ? yearDaysByDay(y, rule.byday, base) : inYear.flatMap(mo => monthDays(rule, y, mo, base.d).map(d => ({ ...base, y, mo, d })));
+            return { begins: { ...base, y, mo: 0, d: 1 }, dates: pick(dates.sort(wallOrder)) };
+        };
+    }
+
     // Start instants of a repeating event, from its start to `until` (ms), at
     // most `limit` of them. Dates are worked out on the wall clock of the
-    // event's zone, so a weekly 9:00 meeting stays at 9:00 across DST.
-    function expandStarts(event, until, limit = 5000) {
+    // event's zone, so a weekly 9:00 meeting stays at 9:00 across DST. The
+    // start is always the first (RFC 5545), even where the rule wouldn't give
+    // it; a rule Maestro can't work out shows only that. Periods that end
+    // before `after` are passed over, a period early to be safe (2.18.0): until
+    // then the dates were counted from the start, so a daily series begun
+    // about 14 years ago ran out (at 5000) before today. A rule with a COUNT
+    // is counted from its start.
+    function expandStarts(event, until, limit = 5000, after = -Infinity) {
         const rule = event.rrule;
+        if (!rule || rule.unknown) return [event.start];
         const zone = event.allDay ? "" : event.zone;
         const base = instantToWall(event.start, zone);
         const toMs = wall => (event.allDay ? new Date(wall.y, wall.mo, wall.d).getTime() : wallToInstant(wall, zone));
-        if (!rule) return [event.start];
-        const out = [];
         const stopAt = Math.min(until, rule.until ?? Infinity);
-        let produced = 0, guard = 0;
-        const accept = wall => {
-            const ms = toMs(wall);
-            if (ms < event.start) return true;
-            if (ms > stopAt) return false;
-            produced++;
-            out.push(ms);
-            return !(rule.count && produced >= rule.count) && out.length < limit;
-        };
-        const step = rule.interval;
-        if (rule.freq === "DAILY") {
-            for (let wall = base; guard++ < 20000; wall = addDays(wall, step)) {
-                if (rule.byday?.length && !rule.byday.some(b => b.day === weekdayOf(wall))) { if (toMs(wall) > stopAt) break; continue; }
-                if (!accept(wall)) break;
+        if (event.start > stopAt) return [];
+        const out = [event.start];
+        const done = () => (rule.count && out.length >= rule.count) || out.length >= limit;
+        const periods = { DAILY: 20000, WEEKLY: 5000, MONTHLY: 2000, YEARLY: 500 }[rule.freq];
+        const period = periodsOf(rule, base);
+        let from = 0;
+        if (!rule.count && after > event.start) {
+            const w = instantToWall(after, zone);
+            const days = Math.floor((Date.UTC(w.y, w.mo, w.d) - Date.UTC(base.y, base.mo, base.d)) / DAY);
+            const units = { DAILY: days, WEEKLY: Math.floor(days / 7), MONTHLY: (w.y - base.y) * 12 + w.mo - base.mo, YEARLY: w.y - base.y }[rule.freq];
+            from = Math.max(0, Math.floor((units - 1) / rule.interval) * rule.interval);
+        }
+        outer: for (let k = from, guard = 0; !done() && guard++ < periods; k += rule.interval) {
+            const { begins, dates } = period(k);
+            // A period with no dates ends the search once it begins after the
+            // end; one with dates ends it at its first date after.
+            if (!dates.length) {
+                if (toMs({ ...begins, h: 0, mi: 0, s: 0 }) > stopAt) break;
+                continue;
             }
-        } else if (rule.freq === "WEEKLY") {
-            const days = (rule.byday?.length ? rule.byday.map(b => b.day) : [weekdayOf(base)]).sort((a, b) => a - b);
-            let weekStart = addDays(base, -weekdayOf(base));         // the Sunday of the first week
-            outer: for (; guard++ < 5000; weekStart = addDays(weekStart, 7 * step)) {
-                for (const day of days) if (!accept(addDays(weekStart, day))) break outer;
-            }
-        } else if (rule.freq === "MONTHLY") {
-            for (let i = 0; guard++ < 2000; i += step) {
-                const y = base.y + Math.floor((base.mo + i) / 12), mo = (base.mo + i) % 12;
-                const days = rule.byday?.length ? monthDaysByDay(y, mo, rule.byday)
-                    : (rule.bymonthday?.length ? rule.bymonthday : [base.d]).map(d => (d < 0 ? daysInMonth(y, mo) + d + 1 : d)).filter(d => d >= 1 && d <= daysInMonth(y, mo)).sort((a, b) => a - b);
-                let stop = false;
-                for (const d of days) if (!accept({ ...base, y, mo, d })) { stop = true; break; }
-                if (stop || toMs({ ...base, y, mo, d: 1 }) > stopAt) break;
-            }
-        } else if (rule.freq === "YEARLY") {
-            const months = rule.bymonth?.length ? rule.bymonth : [base.mo];
-            for (let i = 0; guard++ < 500; i += step) {
-                const y = base.y + i;
-                let stop = false;
-                for (const mo of months) {
-                    const days = rule.byday?.length ? monthDaysByDay(y, mo, rule.byday) : (rule.bymonthday?.length ? rule.bymonthday : [base.d]);
-                    for (const d of days) {
-                        if (d < 1 || d > daysInMonth(y, mo)) continue;      // Feb 29 in other years: skipped
-                        if (!accept({ ...base, y, mo, d })) { stop = true; break; }
-                    }
-                    if (stop) break;
-                }
-                if (stop || toMs({ ...base, y, mo: 0, d: 1 }) > stopAt) break;
+            for (const wall of dates) {
+                const ms = toMs(wall);
+                if (ms <= event.start) continue;
+                if (ms > stopAt) break outer;
+                out.push(ms);
+                if (done()) break outer;
             }
         }
         return out;
     }
 
-    // Occurrences of a resource overlapping [from, to).
+    // Occurrences of a resource overlapping [from, to): the rule's dates from
+    // shortly before `from` (an earlier one can run into it), and the dates
+    // added to it, a period keeping its own end.
     function occurrences(resource, from, to) {
         const { master, overrides } = resource;
         const length = master.end - master.start;
         const skip = new Set(master.exdates);
-        const replaced = new Map(overrides.map(o => [o.recurrenceId, o]));
+        const replaced = new Set(overrides.map(o => o.recurrenceId));
         const out = [];
-        expandStarts(master, to).forEach(start => {
-            if (skip.has(start)) return;
-            const override = replaced.get(start);
-            if (override) return;                    // added below in its own right
-            let end = start + length;
-            if (master.allDay) {                     // whole days, whatever DST does
+        const dates = new Map(expandStarts(master, to, 5000, from - length - DAY).map(start => [start, null]));
+        (master.rdates || []).forEach(r => { if (r.start < to && !dates.has(r.start)) dates.set(r.start, r.end); });
+        dates.forEach((own, start) => {
+            if (skip.has(start) || replaced.has(start)) return;   // an override is added below in its own right
+            let end = own ?? start + length;
+            if (own === null && master.allDay) {     // whole days, whatever DST does
                 const days = Math.round(length / DAY);
                 const t = new Date(start);
                 end = new Date(t.getFullYear(), t.getMonth(), t.getDate() + days).getTime();
@@ -370,13 +530,19 @@
         return out.sort((a, b) => a.start - b.start);
     }
 
+    // An event its organizer called off (STATUS:CANCELLED, 2.18.0): it's still
+    // shown, struck through, so it can be opened and deleted, but it reminds
+    // no one and isn't next up. Until then it showed as if it were on.
+    const isCancelled = event => event?.status === "CANCELLED";
+
     // Reminders due in [from, to): { at, title, start }.
     function reminders(resource, from, to) {
         const out = [];
         const horizon = to + 8 * DAY;                // a reminder can be days before its event
         occurrences(resource, from - 8 * DAY, horizon).forEach(occ => {
+            if (isCancelled(occ.event)) return;
             (occ.event.alarms || []).forEach(alarm => {
-                const at = alarm.at ?? occ.start + alarm.offset;
+                const at = alarm.at ?? (alarm.fromEnd ? occ.end : occ.start) + alarm.offset;
                 if (at >= from && at < to) out.push({ at, title: occ.event.summary || "(No title)", start: occ.start, allDay: occ.allDay, location: occ.event.location || "" });
             });
         });
@@ -389,31 +555,57 @@
         return `ascs-${formatUtc(now).replace(/[TZ]/g, "").slice(0, 14)}-${Math.floor(random() * 0x100000000).toString(16).padStart(8, "0")}`;
     }
 
-    function dateProps(name, ms, allDay) {
-        return allDay ? { name, params: { VALUE: "DATE" }, value: formatDate(ms) } : { name, params: {}, value: formatLocalDateTime(ms) };
+    // A time as `zone` writes it: "" (no zone) as this PC's clock, which is how
+    // Maestro writes its own events, "UTC", or the clock of a named zone.
+    function dateProps(name, ms, allDay, zone = "") {
+        if (allDay) return { name, params: { VALUE: "DATE" }, value: formatDate(ms) };
+        if (zone === "UTC") return { name, params: {}, value: formatUtc(ms) };
+        return { name, params: zone ? { TZID: zone } : {}, value: formatWall(instantToWall(ms, zone)) };
     }
 
-    // Applies the fields ASCS edits to a VEVENT component, keeping all others.
+    // The zones an event's start and end are written in (2.18.0). They can
+    // differ, as a flight's do; an end that isn't there has the start's.
+    function zonesOf(vevent) {
+        const start = parseDateValue(propOf(vevent, "DTSTART"))?.zone ?? "";
+        return { start, end: parseDateValue(propOf(vevent, "DTEND"))?.zone ?? start };
+    }
+
+    // Applies the fields Maestro edits to a VEVENT component, keeping all others.
     // fields: summary, location, description, start, end, allDay, rrule (or
-    // null), exdates (ms list), reminder (minutes before, or null).
+    // null), exdates (ms list), reminder (minutes before, or null). The times
+    // stay in the zones the event has, or take `zones` (2.18.0): until then any
+    // change rewrote them as this PC's clock, and an iPhone's event lost its zone.
+    // Alerts change only when the reminder does (2.18.0): until then every
+    // change rewrote them as one, so a second alert was lost, and one the
+    // editor couldn't show became 15 minutes before. A new reminder takes the
+    // shown alert's place and keeps the others; none removes them all. The
+    // iPhone's map pin for a place goes when the place's text changes. Dates
+    // added to a series (rdates) are kept unless `fields` gives them.
     const MANAGED = new Set(["DTSTART", "DTEND", "DURATION", "SUMMARY", "LOCATION", "DESCRIPTION", "RRULE", "EXDATE", "DTSTAMP", "LAST-MODIFIED", "SEQUENCE"]);
-    function applyFields(vevent, fields, now = Date.now()) {
+    function applyFields(vevent, fields, now = Date.now(), zones = zonesOf(vevent)) {
         const sequence = parseInt(propOf(vevent, "SEQUENCE")?.value, 10) || 0;
-        const kept = vevent.props.filter(p => !MANAGED.has(p.name));
+        const moved = (fields.location || "") !== unescapeText(propOf(vevent, "LOCATION")?.value || "");
+        const kept = vevent.props.filter(p => !MANAGED.has(p.name) && !(moved && p.name === "X-APPLE-STRUCTURED-LOCATION")
+            && !(fields.rdates !== undefined && p.name === "RDATE"));
         const props = [];
         props.push({ name: "DTSTAMP", params: {}, value: formatUtc(now) });
-        props.push(dateProps("DTSTART", fields.start, fields.allDay));
-        props.push(dateProps("DTEND", fields.end, fields.allDay));
+        props.push(dateProps("DTSTART", fields.start, fields.allDay, zones.start));
+        props.push(dateProps("DTEND", fields.end, fields.allDay, zones.end));
         if (fields.summary) props.push({ name: "SUMMARY", params: {}, value: escapeText(fields.summary) });
         if (fields.location) props.push({ name: "LOCATION", params: {}, value: escapeText(fields.location) });
         if (fields.description) props.push({ name: "DESCRIPTION", params: {}, value: escapeText(fields.description) });
-        if (fields.rrule) props.push({ name: "RRULE", params: {}, value: formatRrule(fields.rrule) });
-        (fields.exdates || []).forEach(ms => props.push(dateProps("EXDATE", ms, fields.allDay)));
+        if (fields.rrule) props.push({ name: "RRULE", params: {}, value: formatRrule(fields.rrule, fields.allDay) });
+        (fields.exdates || []).forEach(ms => props.push(dateProps("EXDATE", ms, fields.allDay, zones.start)));
+        (fields.rdates || []).forEach(r => props.push(r.end === null
+            ? dateProps("RDATE", r.start, fields.allDay, zones.start)
+            : { name: "RDATE", params: { VALUE: "PERIOD" }, value: `${formatUtc(r.start)}/${formatUtc(r.end)}` }));
         props.push({ name: "LAST-MODIFIED", params: {}, value: formatUtc(now) });
         props.push({ name: "SEQUENCE", params: {}, value: String(sequence + (vevent.props.length ? 1 : 0)) });
         vevent.props = [...kept.filter(p => p.name === "UID"), ...props, ...kept.filter(p => p.name !== "UID")];
-        if (fields.reminder !== undefined) {
-            vevent.children = vevent.children.filter(c => c.name !== "VALARM");
+        const alarms = alarmsOf(vevent);
+        if (fields.reminder !== undefined && fields.reminder !== reminderOf(alarms)) {
+            const shown = shownAlarm(alarms)?.node;
+            vevent.children = vevent.children.filter(c => (fields.reminder === null ? c.name !== "VALARM" : c !== shown));
             if (fields.reminder !== null) {
                 vevent.children.push({ name: "VALARM", props: [
                     { name: "ACTION", params: {}, value: "DISPLAY" },
@@ -425,16 +617,30 @@
         return vevent;
     }
 
-    // A whole new resource for an event.
-    function newResource(uid, fields, now = Date.now()) {
+    // Whether two repeat rules give a series the same dates (over ten years,
+    // or the first 600): the editor keeps the rule as it was written when what
+    // it would write instead comes to the same (2.18.0).
+    function sameRepeat(event, a, b) {
+        if (!a || !b || a.unknown || b.unknown) return a === b;
+        const until = event.start + 3660 * DAY;
+        const dates = rule => expandStarts({ ...event, rrule: rule }, until, 600).join(",");
+        return dates(a) === dates(b);
+    }
+
+    // A whole new resource for an event. `like` is the resource it was part of,
+    // for one date of a series moved to another calendar: it keeps the series'
+    // time zones and what defines them.
+    function newResource(uid, fields, now = Date.now(), like = "") {
         const vevent = { name: "VEVENT", props: [{ name: "UID", params: {}, value: uid }], children: [] };
-        applyFields(vevent, fields, now);
+        const from = like ? parseComponent(like) : null;
+        const series = from && masterNodeOf(from);
+        applyFields(vevent, fields, now, series ? zonesOf(series) : undefined);
         vevent.props = vevent.props.filter(p => p.name !== "SEQUENCE").concat({ name: "SEQUENCE", params: {}, value: "0" });
         const calendar = { name: "VCALENDAR", props: [
             { name: "VERSION", params: {}, value: "2.0" },
-            { name: "PRODID", params: {}, value: "-//Aeolionware//ASCS 2.17.0//EN" },
+            { name: "PRODID", params: {}, value: "-//Aeolionware//ASCS 2.18.0//EN" },
             { name: "CALSCALE", params: {}, value: "GREGORIAN" }
-        ], children: [vevent] };
+        ], children: [...(from ? from.children.filter(c => c.name === "VTIMEZONE") : []), vevent] };
         return serializeComponent(calendar) + "\r\n";
     }
 
@@ -493,16 +699,19 @@
         const masterNode = calendar && masterNodeOf(calendar);
         if (!masterNode) return null;
         const master = readEvent(masterNode);
+        const zones = zonesOf(masterNode);
         const existing = calendar.children.find(c => overrideIdOf(c) === original);
         if (matchesSeries(master, original, fields)) {
             calendar.children = calendar.children.filter(c => c !== existing);
         } else {
+            // A date changed for the first time starts with the series' alerts,
+            // all of them, which it would otherwise lose (it replaces that date).
             const node = existing || { name: "VEVENT", props: [
                 { name: "UID", params: {}, value: propOf(masterNode, "UID")?.value || "" },
-                dateProps("RECURRENCE-ID", original, master.allDay)
-            ], children: [] };
+                dateProps("RECURRENCE-ID", original, master.allDay, zones.start)
+            ], children: JSON.parse(JSON.stringify(masterNode.children.filter(c => c.name === "VALARM"))) };
             if (!existing) calendar.children.push(node);
-            applyFields(node, { ...fields, rrule: null, exdates: [] }, now);
+            applyFields(node, { ...fields, rrule: null, exdates: [] }, now, existing ? undefined : zones);
         }
         return serializeComponent(calendar) + "\r\n";
     }
@@ -515,6 +724,83 @@
         return serializeComponent(calendar) + "\r\n";
     }
 
+    // How a whole series moves when one of its dates goes from `from` to `to`
+    // (2.18.0): by the same days and the same change of clock time, on the clock
+    // of the series' zone, so its other dates land where its rule puts them,
+    // whatever daylight saving does here or there.
+    function seriesMove(from, to, zone) {
+        const a = instantToWall(from, zone), b = instantToWall(to, zone);
+        const days = Math.round((Date.UTC(b.y, b.mo, b.d) - Date.UTC(a.y, a.mo, a.d)) / DAY);
+        const seconds = wall => (wall.h * 60 + wall.mi) * 60 + wall.s;
+        const clock = seconds(b) - seconds(a);
+        return ms => {
+            const wall = instantToWall(ms, zone);
+            return wallToInstant({ ...wall, d: wall.d + days, s: wall.s + clock }, zone);
+        };
+    }
+
+    // A series' rule as the series moves (2.18.0): the days it names move
+    // with it, so every date moves by the same amount. Until then they stayed,
+    // and a weekly series dragged from Tuesday to Wednesday began on that
+    // Wednesday and went on on Tuesdays. A date's place in its month ("the
+    // second Tuesday") becomes the new date's place, and the end date (UNTIL)
+    // moves by the same days, so no date is lost; every other part is kept as
+    // written. Gives the rule itself when no day changes, or null for one that
+    // can't move that way (BYSETPOS, a day of the month other than the
+    // start's, more than one place in the month).
+    function moveRule(event, move) {
+        const rule = event.rrule;
+        if (!rule) return rule;
+        const zone = event.allDay ? "" : event.zone;
+        const a = instantToWall(event.start, zone), b = instantToWall(move(event.start), zone);
+        const days = Math.round((Date.UTC(b.y, b.mo, b.d) - Date.UTC(a.y, a.mo, a.d)) / DAY);
+        if (!days) return rule;
+        if (rule.unknown || rule.bysetpos?.length) return null;
+        const byday = rule.byday || [], bymonthday = rule.bymonthday || [], bymonth = rule.bymonth || [];
+        const turn = day => WEEKDAYS[((day + days) % 7 + 7) % 7];
+        const turned = () => byday.map(entry => turn(entry.day)).join(",");
+        const plain = byday.every(entry => !entry.n);
+        // A date's place in its month, counted from the start, or (n < 0) the end.
+        const place = (wall, n) => (n > 0 ? Math.ceil(wall.d / 7) : -Math.floor((daysInMonth(wall.y, wall.mo) - wall.d) / 7) - 1);
+        const parts = {};
+        if (rule.freq === "DAILY" || rule.freq === "WEEKLY") {
+            if (bymonth.length || bymonthday.length || !plain) return null;
+            if (byday.length) parts.BYDAY = turned();
+            // Weeks begin as many days later, so days that shared a week still do.
+            if (rule.freq === "WEEKLY" && rule.interval > 1 && new Set(byday.map(entry => entry.day)).size > 1) parts.WKST = turn(rule.wkst);
+        } else {
+            if (bymonth.length > 1 || (bymonth.length && (rule.freq === "MONTHLY" || bymonth[0] !== a.mo)) || (byday.length && bymonthday.length)) return null;
+            if (bymonth.length) parts.BYMONTH = String(b.mo + 1);
+            if (byday.length && plain) {
+                parts.BYDAY = turned();
+            } else if (byday.length) {
+                const [{ n, day }] = byday;
+                if (byday.length > 1 || (rule.freq === "YEARLY" && !bymonth.length) || day !== weekdayOf(a) || n !== place(a, n)) return null;
+                parts.BYDAY = `${place(b, n)}${WEEKDAYS[weekdayOf(b)]}`;
+            } else if (bymonthday.length) {
+                const dayOf = wall => (bymonthday[0] > 0 ? wall.d : wall.d - daysInMonth(wall.y, wall.mo) - 1);
+                if (bymonthday.length > 1 || bymonthday[0] !== dayOf(a)) return null;
+                parts.BYMONTHDAY = String(dayOf(b));
+            }
+        }
+        let text = rule.text || formatRrule(rule);
+        if (rule.until) {
+            const written = /(?:^|;)UNTIL=([^;]*)/i.exec(text)?.[1] || "";
+            const t = new Date(rule.until), w = instantToWall(rule.until, zone);
+            parts.UNTIL = rule.untilAllDay ? formatDate(new Date(t.getFullYear(), t.getMonth(), t.getDate() + days).getTime())
+                : /Z$/i.test(written) ? formatUtc(wallToInstant({ ...w, d: w.d + days }, zone))
+                : formatWall(instantToWall(wallToInstant({ ...w, d: w.d + days }, zone), ""));
+        }
+        Object.entries(parts).forEach(([name, value]) => {
+            const part = new RegExp(`(^|;)${name}=[^;]*`, "i");
+            text = part.test(text) ? text.replace(part, `$1${name}=${value}`) : `${text};${name}=${value}`;
+        });
+        return parseRrule(text);
+    }
+
+    // Whether an event is a series: it repeats, or has dates added (RDATE).
+    const isSeries = event => Boolean(event?.rrule || event?.rdates?.length);
+
     // When the whole series moves (move: old start -> new start), its
     // overrides move with it, keeping their own changes; the one being
     // edited (at `edited`, before the move) takes `fields` instead.
@@ -523,12 +809,13 @@
         const masterNode = calendar && masterNodeOf(calendar);
         if (!masterNode) return null;
         const allDay = readEvent(masterNode).allDay;
+        const zone = zonesOf(masterNode).start;
         calendar.children.forEach(node => {
             const id = overrideIdOf(node);
             if (id === null) return;
             const event = readEvent(node);
             node.props = node.props.filter(p => p.name !== "RECURRENCE-ID");
-            node.props.splice(1, 0, dateProps("RECURRENCE-ID", move(id), allDay));
+            node.props.splice(1, 0, dateProps("RECURRENCE-ID", move(id), allDay, zone));
             const own = id === edited && fields
                 ? { ...fields, rrule: null, exdates: [] }
                 : { ...fieldsOf(event), start: move(event.start), end: move(event.start) + (event.end - event.start), rrule: null, exdates: [], reminder: undefined };
@@ -664,11 +951,10 @@
     }
 
     function fieldsOf(event) {
-        const alarm = (event.alarms || []).find(a => a.offset !== undefined && a.offset <= 0);
         return {
             summary: event.summary, location: event.location, description: event.description,
             start: event.start, end: event.end, allDay: event.allDay, rrule: event.rrule, exdates: event.exdates || [],
-            reminder: alarm ? Math.round(-alarm.offset / 60000) : null
+            reminder: reminderOf(event.alarms)
         };
     }
 
@@ -680,6 +966,12 @@
         if (doc.getElementsByTagName("parsererror").length) return [];
         const DAV = "DAV:", CAL = "urn:ietf:params:xml:ns:caldav";
         const text = (el, ns, name) => el.getElementsByTagNameNS(ns, name)[0]?.textContent ?? "";
+        // What a collection is for; one that doesn't say takes anything. The
+        // iPhone's Reminders makes one for tasks alone, which isn't a calendar here.
+        const holdsEvents = parts => {
+            const kinds = parts.flatMap(ps => [...ps.getElementsByTagNameNS(CAL, "comp")]).map(kind => kind.getAttribute("name"));
+            return !kinds.length || kinds.includes("VEVENT");
+        };
         return [...doc.getElementsByTagNameNS(DAV, "response")].map(response => {
             const ok = [...response.getElementsByTagNameNS(DAV, "propstat")].filter(ps => /\s200\s/.test(text(ps, DAV, "status")));
             const pick = (ns, name) => ok.map(ps => text(ps, ns, name)).find(Boolean) || "";
@@ -690,7 +982,7 @@
                 color: pick("http://apple.com/ns/ical/", "calendar-color"),
                 etag: pick(DAV, "getetag"),
                 data: pick(CAL, "calendar-data"),
-                isCalendar: Boolean(type && type.getElementsByTagNameNS(CAL, "calendar").length)
+                isCalendar: Boolean(type && type.getElementsByTagNameNS(CAL, "calendar").length) && holdsEvents(ok)
             };
         });
     }
@@ -822,7 +1114,7 @@
             uid,
             text: serializeComponent({ name: "VCALENDAR", props: [
                 { name: "VERSION", params: {}, value: "2.0" },
-                { name: "PRODID", params: {}, value: "-//Aeolionware//ASCS 2.17.0//EN" }
+                { name: "PRODID", params: {}, value: "-//Aeolionware//ASCS 2.18.0//EN" }
             ], children: [...zones, ...vevents] }) + "\r\n"
         }));
     }
@@ -852,7 +1144,7 @@
                 else if (c.name === "VEVENT") events.push(c);
             });
         });
-        const props = [{ name: "VERSION", params: {}, value: "2.0" }, { name: "PRODID", params: {}, value: "-//Aeolionware//ASCS 2.17.0//EN" }, { name: "CALSCALE", params: {}, value: "GREGORIAN" }];
+        const props = [{ name: "VERSION", params: {}, value: "2.0" }, { name: "PRODID", params: {}, value: "-//Aeolionware//ASCS 2.18.0//EN" }, { name: "CALSCALE", params: {}, value: "GREGORIAN" }];
         if (name) props.push({ name: "X-WR-CALNAME", params: {}, value: escapeText(name) });
         return serializeComponent({ name: "VCALENDAR", props, children: [...zones.values(), ...events] }) + "\r\n";
     }
@@ -951,7 +1243,7 @@
     // put a holiday weeks away above tonight.
     function nextUp(occurrences, now, limit = 5) {
         const day = ms => { const t = new Date(ms); return new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime(); };
-        return occurrences.filter(occ => occ.end > now)
+        return occurrences.filter(occ => occ.end > now && !isCancelled(occ.event))
             .sort((a, b) => day(a.start) - day(b.start) || (b.allDay - a.allDay) || a.start - b.start || a.end - b.end)
             .slice(0, limit);
     }
@@ -959,10 +1251,10 @@
     global.ASCSCalendar = {
         countdownDays, nextUp,
         DAY, WEEKDAYS, unfold, parseLine, parseComponent, serializeComponent, escapeText, unescapeText, fold,
-        parseDateValue, parseDuration, formatTrigger, parseRrule, formatRrule, wallToInstant, zoneOffset,
+        parseDateValue, parseDuration, formatTrigger, parseRrule, formatRrule, fitsEditor, sameRepeat, describeReminder, wallToInstant, zoneOffset,
         readEvent, readResource, expandStarts, occurrences, reminders, uidNew, newResource, editResource, skipOccurrence, snapStart,
         resizeEdge, daysBetween, shiftDays, timeParts, stepTime, setTimePart, dateParts, stepDate, setDatePart,
-        overrideOccurrence, restoreOccurrence, moveOverrides, matchesSeries,
+        overrideOccurrence, restoreOccurrence, moveOverrides, seriesMove, moveRule, isSeries, isCancelled, matchesSeries,
         fieldsOf, parseMultistatus, layoutDay, spansDays, layoutSpans, parseQuickAdd, splitIcs, joinIcs, resourceNameFor, formatDate, formatLocalDateTime, formatUtc
     };
 })(globalThis);

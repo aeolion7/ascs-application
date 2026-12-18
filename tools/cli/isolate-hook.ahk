@@ -53,7 +53,8 @@ Isolate_End() {
     ExitApp(0)
 }
 
-; Logs a call that was stopped. True, so a stopped call reads as handled.
+; Logs a call that was stopped. True, so a stopped call reads as handled (a
+; program started through CreateProcessW, 2.18.0, reads as having no process).
 Isolate_Stub(name, args*) {
     Isolate_Note("blocked", name (args.Length ? "(" Isolate_Join(args) ")" : ""))
     return true
@@ -246,6 +247,17 @@ Isolate_FileOpen(fileName, flags, encoding?) {
         throw Error("maestro isolate: no writing outside the copy.", -1, fileName)
     }
     return IsSet(encoding) ? FileOpen(fileName, flags, encoding) : FileOpen(fileName, flags)
+}
+
+; A file Windows opens through a DLL call (2.18.0: the iPhone server's log,
+; through CreateFileW), its name the call's first argument: opened only inside
+; the copy. Otherwise logged, and refused as Windows refuses one, with
+; INVALID_HANDLE_VALUE.
+Isolate_DllFile(name, args*) {
+    if (args.Length >= 2 && RegExMatch(args[1], "i)^[AW]?Str$") && Isolate_Inside(args[2]))
+        return DllCall(name, args*)
+    Isolate_Note("blocked", name "(" Isolate_Join(args) ")")
+    return -1
 }
 
 ; Brings forward only the copy's own windows, and the taskbar, which maestro

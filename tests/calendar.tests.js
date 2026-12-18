@@ -72,8 +72,133 @@
     equal("override: a moved occurrence replaces the original", C.occurrences(overridden, local(2026, 11, 1), local(2026, 12, 1)).map(o => `${ymdhm(o.start)} ${o.event.summary}`).join(", "),
         "2026-11-03 09:00 Standup, 2026-11-10 11:30 Standup (moved), 2026-11-17 09:00 Standup");
     equal("rule: round trip", C.formatRrule(C.parseRrule("FREQ=MONTHLY;INTERVAL=2;BYDAY=-1FR;COUNT=5")), "FREQ=MONTHLY;INTERVAL=2;BYDAY=-1FR;COUNT=5");
-    equal("rule: unknown frequency ignored", C.parseRrule("FREQ=SECONDLY"), null);
+    equal("rule: an unknown frequency shows only its first date", starts(["DTSTART:20261101T070000", "DTEND:20261101T073000", "RRULE:FREQ=HOURLY;COUNT=5"], local(2026, 10, 1), local(2026, 12, 1)).join(", "), "2026-11-01 07:00");
     check("rule: a daily rule from long ago stays bounded", starts(["DTSTART:19000101T000000", "DTEND:19000101T010000", "RRULE:FREQ=DAILY"], local(2026, 1, 1), local(2026, 1, 2)).length <= 1);
+
+    // 2.18.0: repeats as an iPhone writes them
+    const lineOf = (text, name) => C.unfold(text).filter(line => line.startsWith(name)).join("|");
+    equal("iPhone rule: the last weekday of the month (BYSETPOS)", starts(["DTSTART:20261130T090000", "DTEND:20261130T100000", "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1"], local(2026, 11, 1), local(2027, 3, 1)).join(", "),
+        "2026-11-30 09:00, 2026-12-31 09:00, 2027-01-29 09:00, 2027-02-26 09:00");
+    equal("iPhone rule: the first Monday of January and July (BYMONTH)", starts(["DTSTART;VALUE=DATE:20260105", "DTEND;VALUE=DATE:20260106", "RRULE:FREQ=YEARLY;BYMONTH=1,7;BYDAY=1MO"], local(2026, 1, 1), local(2027, 2, 1)).join(", "),
+        "2026-01-05 00:00, 2026-07-06 00:00, 2027-01-04 00:00");
+    equal("iPhone rule: the 1st and 15th", starts(["DTSTART:20261101T120000", "DTEND:20261101T130000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=1,15"], local(2026, 11, 1), local(2027, 1, 1)).join(", "),
+        "2026-11-01 12:00, 2026-11-15 12:00, 2026-12-01 12:00, 2026-12-15 12:00");
+    equal("iPhone rule: every other week, weeks from Sunday (WKST=SU)", starts(["DTSTART:20261101T180000", "DTEND:20261101T190000", "RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU"], local(2026, 11, 1), local(2026, 12, 1)).join(", "),
+        "2026-11-01 18:00, 2026-11-02 18:00, 2026-11-15 18:00, 2026-11-16 18:00, 2026-11-29 18:00, 2026-11-30 18:00");
+    equal("iPhone rule: and from Monday, as a rule that doesn't say has them", starts(["DTSTART:20261101T180000", "DTEND:20261101T190000", "RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO"], local(2026, 11, 1), local(2026, 12, 1)).join(", "),
+        "2026-11-01 18:00, 2026-11-09 18:00, 2026-11-15 18:00, 2026-11-23 18:00, 2026-11-29 18:00");
+    equal("rule: the start is the first date, and counts, even off the rule", starts(["DTSTART:20261104T090000", "DTEND:20261104T100000", "RRULE:FREQ=WEEKLY;BYDAY=TH;COUNT=3"], local(2026, 11, 1), local(2027, 1, 1)).join(", "),
+        "2026-11-04 09:00, 2026-11-05 09:00, 2026-11-12 09:00");
+    equal("iPhone rule: a reminder only on its real dates", C.reminders(C.readResource(cal(...ev("DTSTART:20261130T090000", "DTEND:20261130T100000", "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
+        "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT15M", "END:VALARM"))), local(2026, 12, 1), local(2026, 12, 31)).length, 0);
+
+    // ... and written back as written: an unchanged rule isn't Maestro's version of it
+    const lastWeekday = cal(...ev("DTSTART:20261130T090000", "DTEND:20261130T100000", "SUMMARY:Rent", "RRULE:FREQ=MONTHLY;INTERVAL=1;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;WKST=SU"));
+    const rent = C.fieldsOf(C.readResource(lastWeekday).master);
+    equal("rule: kept as the iPhone wrote it", lineOf(C.editResource(lastWeekday, { ...rent, summary: "Rent due" }), "RRULE"), "RRULE:FREQ=MONTHLY;INTERVAL=1;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;WKST=SU");
+    equal("rule: moved with its series, too", lineOf(C.editResource(lastWeekday, { ...rent, start: rent.start + 3600000, end: rent.end + 3600000 }), "RRULE"), "RRULE:FREQ=MONTHLY;INTERVAL=1;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;WKST=SU");
+    const holidays = cal(...ev("DTSTART;VALUE=DATE:20261126", "DTEND;VALUE=DATE:20261127", "RRULE:FREQ=WEEKLY;UNTIL=20261231"));
+    equal("rule: an all-day series' last date stays a date", lineOf(C.editResource(holidays, { ...C.fieldsOf(C.readResource(holidays).master), summary: "x" }), "RRULE"), "RRULE:FREQ=WEEKLY;UNTIL=20261231");
+    equal("rule: ... and its day's end when the event gets a time", C.formatRrule(C.parseRrule("FREQ=WEEKLY;UNTIL=20261231"), false), `FREQ=WEEKLY;UNTIL=${C.formatUtc(local(2026, 12, 31, 23, 59) + 59000)}`);
+    equal("rule: a time's date when the event becomes all-day", C.formatRrule(C.parseRrule("FREQ=DAILY;UNTIL=20261231T045959Z"), true), `FREQ=DAILY;UNTIL=${C.formatDate(Date.UTC(2026, 11, 31, 4, 59, 59))}`);
+    equal("rule: an all-day UNTIL made in the editor is a date", C.formatRrule({ freq: "DAILY", interval: 1, until: local(2026, 12, 31), untilAllDay: true }, true), "FREQ=DAILY;UNTIL=20261231");
+    equal("rule: the editor's every-other-week counts weeks from Sunday", C.formatRrule({ freq: "WEEKLY", interval: 2, byday: [{ n: 0, day: 0 }, { n: 0, day: 1 }], wkst: 0 }), "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU");
+
+    // What the editor's controls can show; the rest is "Custom" there
+    const fits = (rule, y, mo, d) => C.fitsEditor(C.parseRrule(rule), local(y, mo, d, 9));
+    equal("editor: shows weekly days, a day of the month and its place", [fits("FREQ=WEEKLY;BYDAY=TU,TH", 2026, 11, 3), fits("FREQ=MONTHLY;BYMONTHDAY=15", 2026, 11, 15), fits("FREQ=MONTHLY;BYDAY=2TU", 2026, 11, 10), fits("FREQ=MONTHLY;BYDAY=-1FR", 2026, 11, 27), fits("FREQ=YEARLY;COUNT=5", 2026, 3, 15)].join(), "true,true,true,true,true");
+    equal("editor: not the last weekday, several days, other months, another weekday's place or a week from Monday", [fits("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1", 2026, 11, 30), fits("FREQ=MONTHLY;BYMONTHDAY=1,15", 2026, 11, 1),
+        fits("FREQ=YEARLY;BYMONTH=1,7;BYDAY=1MO", 2026, 1, 5), fits("FREQ=MONTHLY;BYDAY=2WE", 2026, 11, 10), fits("FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO", 2026, 11, 1), fits("FREQ=DAILY;BYHOUR=9,17", 2026, 11, 1), fits("FREQ=HOURLY", 2026, 11, 1)].join(), "false,false,false,false,false,false,false");
+    equal("editor: a week from Sunday it can show", fits("FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU", 2026, 11, 1), true);
+    const thursdays = C.readResource(cal(...ev("DTSTART:20261105T090000", "DTEND:20261105T100000", "RRULE:FREQ=WEEKLY;BYDAY=TH;WKST=SU"))).master;
+    equal("editor: what it would write instead gives the same dates, or doesn't", `${C.sameRepeat(thursdays, thursdays.rrule, { freq: "WEEKLY", interval: 1, byday: [{ n: 0, day: 4 }], wkst: 0 })} ${C.sameRepeat(thursdays, thursdays.rrule, { freq: "WEEKLY", interval: 1, byday: [{ n: 0, day: 5 }], wkst: 0 })}`, "true false");
+
+    // Alerts stay as they are unless the reminder changes
+    const twoAlerts = cal(...ev("DTSTART:20261110T150000", "DTEND:20261110T160000", "SUMMARY:Flight", "LOCATION:JFK Terminal 4", "X-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-TITLE=JFK Terminal 4:geo:40.64,-73.78",
+        "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT1H", "X-WR-ALARMUID:A1", "END:VALARM", "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-P1D", "END:VALARM"));
+    const flightFields = C.fieldsOf(C.readResource(twoAlerts).master);
+    const triggers = text => lineOf(text, "TRIGGER");
+    equal("alerts: both kept when the reminder isn't changed", triggers(C.editResource(twoAlerts, { ...flightFields, summary: "Flight home" })), "TRIGGER:-PT1H|TRIGGER:-P1D");
+    equal("alerts: a new reminder takes the shown one's place", triggers(C.editResource(twoAlerts, { ...flightFields, reminder: 30 })), "TRIGGER:-P1D|TRIGGER:-PT30M");
+    equal("alerts: none removes them all", triggers(C.editResource(twoAlerts, { ...flightFields, reminder: null })), "");
+    const nineAm = cal(...ev("DTSTART;VALUE=DATE:20261126", "DTEND;VALUE=DATE:20261127", "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT15H", "END:VALARM"));
+    const nineFields = C.fieldsOf(C.readResource(nineAm).master);
+    equal("alerts: the day before at 9 AM is read as it is, and kept", `${nineFields.reminder} ${triggers(C.editResource(nineAm, { ...nineFields, summary: "x" }))}`, "900 TRIGGER:-PT15H");
+    equal("alerts: in words when the list hasn't them", [C.describeReminder(900, true), C.describeReminder(2340, true), C.describeReminder(-540, true), C.describeReminder(90, false), C.describeReminder(4320, false), C.describeReminder(-10, false)].join(" | "),
+        "1 day before at 9:00 AM | 2 days before at 9:00 AM | On the day at 9:00 AM | 1 hour 30 minutes before | 3 days before | 10 minutes after it starts");
+    equal("alerts: on the day at 9 AM is after the start", `${C.fieldsOf(C.readResource(cal(...ev("DTSTART;VALUE=DATE:20261126", "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:PT9H", "END:VALARM"))).master).reminder} ${C.formatTrigger(-540)}`, "-540 PT9H");
+    equal("alerts: the iPhone's 'no alert' placeholder isn't one", C.readResource(cal(...ev("DTSTART:20261110T150000", "BEGIN:VALARM", "ACTION:NONE", "TRIGGER;VALUE=DATE-TIME:19760401T005545Z", "END:VALARM"))).master.alarms.length, 0);
+    const beforeEnd = C.reminders(C.readResource(cal(...ev("DTSTART:20261110T150000", "DTEND:20261110T160000", "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER;RELATED=END:-PT5M", "END:VALARM"))), local(2026, 11, 10), local(2026, 11, 11));
+    equal("alerts: one set from the end", beforeEnd.length && ymdhm(beforeEnd[0].at), "2026-11-10 15:55");
+    const weeklyAlerts = cal(...ev("DTSTART:20261103T090000", "DTEND:20261103T100000", "RRULE:FREQ=WEEKLY", "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT1H", "END:VALARM", "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-P1D", "END:VALARM"));
+    const weeklyFields = C.fieldsOf(C.readResource(weeklyAlerts).master);
+    const onceMoved = C.overrideOccurrence(weeklyAlerts, local(2026, 11, 10, 9), { ...weeklyFields, start: local(2026, 11, 10, 11), end: local(2026, 11, 10, 12), rrule: null });
+    equal("alerts: one date changed keeps the series' alerts", triggers(onceMoved), "TRIGGER:-PT1H|TRIGGER:-P1D|TRIGGER:-PT1H|TRIGGER:-P1D");
+    check("place: the map pin stays with its place", C.editResource(twoAlerts, { ...flightFields, summary: "x" }).includes("X-APPLE-STRUCTURED-LOCATION"));
+    check("place: and goes when the place is changed here", !C.editResource(twoAlerts, { ...flightFields, location: "LGA" }).includes("X-APPLE-STRUCTURED-LOCATION"));
+
+    // A series begun long ago still reaches today; passing over the years
+    // before gives the dates counting from the start would.
+    equal("rule: a daily series begun in 2000 still shows today", starts(["DTSTART:20000101T080000", "DTEND:20000101T083000", "RRULE:FREQ=DAILY"], local(2026, 11, 10), local(2026, 11, 12)).join(", "),
+        "2026-11-10 08:00, 2026-11-11 08:00");
+    equal("rule: and every weekday since 1990", starts(["DTSTART:19900101T080000", "DTEND:19900101T083000", "RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR"], local(2026, 11, 13), local(2026, 11, 17)).join(", "),
+        "2026-11-13 08:00, 2026-11-16 08:00");
+    const fromTheStart = rule => {
+        const resource = C.readResource(cal(...ev("DTSTART:20100105T100000", "DTEND:20100105T110000", `RRULE:${rule}`)));
+        const from = local(2026, 11, 1), to = local(2027, 3, 1);
+        const counted = C.expandStarts(resource.master, to, 100000).filter(ms => ms >= from && ms < to).map(ymdhm).join(", ");
+        return counted !== "" && counted === C.occurrences(resource, from, to).map(o => ymdhm(o.start)).join(", ");
+    };
+    equal("rule: passing over the years before gives the same dates", ["FREQ=DAILY;INTERVAL=3", "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,WE;WKST=SU", "FREQ=MONTHLY;INTERVAL=5;BYDAY=-1FR", "FREQ=YEARLY;INTERVAL=4;BYMONTH=12,1;BYDAY=1TU"].map(fromTheStart).join(), "true,true,true,true");
+    check("rule: a COUNT is still counted from the start", starts(["DTSTART:20000101T080000", "DTEND:20000101T083000", "RRULE:FREQ=DAILY;COUNT=3"], local(2026, 11, 1), local(2026, 12, 1)).length === 0);
+
+    // A series moved to other days takes its rule with it
+    const master = (...lines) => C.readResource(cal(...ev(...lines))).master;
+    const moveBy = (event, days, ms = days * C.DAY) => C.moveRule(event, C.seriesMove(event.start, event.start + ms, ""));
+    const movedRule = (start, rule, days) => C.formatRrule(moveBy(master(`DTSTART${start.length === 8 ? ";VALUE=DATE" : ""}:${start}`, `RRULE:${rule}`), days)) || "refused";
+    equal("move: a weekly day goes with the series", movedRule("20261110T090000", "FREQ=WEEKLY;BYDAY=TU", 1), "FREQ=WEEKLY;BYDAY=WE");
+    equal("move: every day it names does", movedRule("20261110T090000", "FREQ=WEEKLY;BYDAY=TU,TH", -1), "FREQ=WEEKLY;BYDAY=MO,WE");
+    equal("move: other parts stay as written", movedRule("20261110T090000", "FREQ=WEEKLY;INTERVAL=1;BYDAY=TU;WKST=SU;X-ORDER=1", 1), "FREQ=WEEKLY;INTERVAL=1;BYDAY=WE;WKST=SU;X-ORDER=1");
+    equal("move: every other weekend, its weeks begin a day later", movedRule("20261114T090000", "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA,SU", 1), "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=TU");
+    const sameDatesMoved = (start, rule, days) => {
+        const before = master(`DTSTART:${start}`, `DTEND:${start}`, `RRULE:${rule}`);
+        const move = C.seriesMove(before.start, before.start + days * C.DAY, "");
+        const after = { ...before, start: move(before.start), end: move(before.end), rrule: C.moveRule(before, move) };
+        const until = local(2027, 6, 1);
+        return C.expandStarts(after, until).join() === C.expandStarts(before, until + 7 * C.DAY).map(move).filter(ms => ms <= until).join();
+    };
+    equal("move: each date moves by the same days", [sameDatesMoved("20261114T090000", "FREQ=WEEKLY;INTERVAL=2;BYDAY=SA,SU", 1), sameDatesMoved("20261110T090000", "FREQ=WEEKLY;BYDAY=TU,TH,SA", 2),
+        sameDatesMoved("20261109T090000", "FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR", -1), sameDatesMoved("20261110T090000", "FREQ=MONTHLY;BYDAY=TU", 1)].join(), "true,true,true,true");
+    equal("move: a place in the month becomes the new date's", [movedRule("20261110T190000", "FREQ=MONTHLY;BYDAY=2TU", 1), movedRule("20261127T170000", "FREQ=MONTHLY;BYDAY=-1FR", 1),
+        movedRule("20261126", "FREQ=YEARLY;BYMONTH=11;BYDAY=4TH", 1)].join(" | "), "FREQ=MONTHLY;BYDAY=2WE | FREQ=MONTHLY;BYDAY=-1SA | FREQ=YEARLY;BYMONTH=11;BYDAY=4FR");
+    equal("move: a day of the month, counted from either end, and a month", [movedRule("20261115T120000", "FREQ=MONTHLY;BYMONTHDAY=15", 2), movedRule("20261130T120000", "FREQ=MONTHLY;BYMONTHDAY=-1", -1),
+        movedRule("20261130", "FREQ=YEARLY;BYMONTH=11", 1)].join(" | "), "FREQ=MONTHLY;BYMONTHDAY=17 | FREQ=MONTHLY;BYMONTHDAY=-2 | FREQ=YEARLY;BYMONTH=12");
+    equal("move: its last date moves too, as it was written", [movedRule("20261110", "FREQ=WEEKLY;BYDAY=TU;UNTIL=20261222", 1), movedRule("20261110T090000", "FREQ=WEEKLY;BYDAY=TU;UNTIL=20261222T235959", 1),
+        movedRule("20261110T090000", "FREQ=WEEKLY;UNTIL=20261223T045959Z", -1)].join(" | "),
+        `FREQ=WEEKLY;BYDAY=WE;UNTIL=20261223 | FREQ=WEEKLY;BYDAY=WE;UNTIL=20261223T235959 | FREQ=WEEKLY;UNTIL=${C.formatUtc(Date.UTC(2026, 11, 23, 4, 59, 59) - C.DAY)}`);
+    equal("move: refused where it can't go with the series", [movedRule("20261130T090000", "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1", 1), movedRule("20261101T120000", "FREQ=MONTHLY;BYMONTHDAY=1,15", 1),
+        movedRule("20261103T190000", "FREQ=MONTHLY;BYDAY=2TU", 1), movedRule("20260105", "FREQ=YEARLY;BYDAY=1MO", 1), movedRule("20261101T070000", "FREQ=HOURLY", 1)].join(), "refused,refused,refused,refused,refused");
+    const lastWeekdayMaster = master("DTSTART:20261130T090000", "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1");
+    check("move: within its day, any rule stays itself", moveBy(lastWeekdayMaster, 0, 3600000) === lastWeekdayMaster.rrule);
+
+    // Dates added to a series (RDATE)
+    const clinic = C.readResource(cal(...ev("DTSTART:20261103T120000", "DTEND:20261103T130000", "SUMMARY:Clinic", "RRULE:FREQ=WEEKLY;COUNT=2", "RDATE:20261119T120000,20261110T120000",
+        "RDATE;VALUE=PERIOD:20261125T150000/PT3H", "EXDATE:20261119T120000")));
+    equal("added dates: shown, once each, a period with its own end, less a skipped one", C.occurrences(clinic, local(2026, 11, 1), local(2026, 12, 1)).map(o => `${ymdhm(o.start)}-${ymdhm(o.end).slice(11)}`).join(", "),
+        "2026-11-03 12:00-13:00, 2026-11-10 12:00-13:00, 2026-11-25 15:00-18:00");
+    const onlyAdded = C.readResource(cal(...ev("DTSTART;VALUE=DATE:20261103", "DTEND;VALUE=DATE:20261104", "RDATE;VALUE=DATE:20261201")));
+    equal("added dates: with no rule, it's a series all the same", `${C.isSeries(onlyAdded.master)} ${C.occurrences(onlyAdded, local(2026, 11, 1), local(2027, 1, 1)).map(o => ymdhm(o.start)).join(", ")}`, "true 2026-11-03 00:00, 2026-12-01 00:00");
+    const clinicText = cal(...ev("DTSTART:20261103T120000", "DTEND:20261103T130000", "RDATE:20261119T120000", "RDATE;VALUE=PERIOD:20261125T150000Z/20261125T180000Z"));
+    const clinicFields = C.fieldsOf(C.readResource(clinicText).master);
+    equal("added dates: kept as written unless given", lineOf(C.editResource(clinicText, { ...clinicFields, summary: "x" }), "RDATE"), "RDATE:20261119T120000|RDATE;VALUE=PERIOD:20261125T150000Z/20261125T180000Z");
+    equal("added dates: given, they're written; none removes them", `${lineOf(C.editResource(clinicText, { ...clinicFields, rdates: [{ start: local(2026, 11, 20, 12), end: null }] }), "RDATE")}|${lineOf(C.editResource(clinicText, { ...clinicFields, rdates: [] }), "RDATE")}`,
+        "RDATE:20261120T120000|");
+
+    // An event called off
+    const calledOff = C.readResource(cal(...ev("DTSTART:20261118T150000", "DTEND:20261118T160000", "STATUS:CANCELLED", "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT10M", "END:VALARM")));
+    const offShown = C.occurrences(calledOff, local(2026, 11, 18), local(2026, 11, 19));
+    equal("cancelled: still shown, marked", `${offShown.length} ${C.isCancelled(offShown[0]?.event)}`, "1 true");
+    equal("cancelled: no reminder, and not next up", `${C.reminders(calledOff, local(2026, 11, 18), local(2026, 11, 19)).length} ${C.nextUp(offShown, local(2026, 11, 18)).length}`, "0 0");
 
     const skipped = C.skipOccurrence(C.serializeComponent(overridden.calendar), local(2026, 11, 10, 9, 0));
     equal("skip one: the moved override is gone and the date skipped", C.occurrences(C.readResource(skipped), local(2026, 11, 1), local(2026, 12, 1)).map(o => ymdhm(o.start)).join(", "),
@@ -99,18 +224,68 @@
     equal("edit: new title and time", (r => `${r.master.summary} ${ymdhm(r.master.start)}`)(C.readResource(edited)), "Edited in ASCS 2026-11-10 16:00");
     const noAlarm = C.editResource(iphone, { summary: "x", start: local(2026, 11, 10, 16), end: local(2026, 11, 10, 17), allDay: false, rrule: null, exdates: [], reminder: null });
     equal("edit: removing the reminder", noAlarm.includes("VALARM"), false);
+
+    // 2.18.0: an event keeps the time zones it has, whatever Maestro changes
+    const away = cal("BEGIN:VTIMEZONE", "TZID:Asia/Tokyo", "END:VTIMEZONE", "BEGIN:VEVENT", "UID:away-1", "DTSTART;TZID=Asia/Tokyo:20261111T090000",
+        "DTEND;TZID=Asia/Tokyo:20261111T100000", "SUMMARY:Call", "RRULE:FREQ=WEEKLY", "EXDATE;TZID=Asia/Tokyo:20261118T090000", "END:VEVENT");
+    const call = C.fieldsOf(C.readResource(away).master);
+    const renamed = C.editResource(away, { ...call, summary: "Renamed" });
+    equal("zone: a new title leaves the times as they were", `${lineOf(renamed, "DTSTART")}|${lineOf(renamed, "DTEND")}|${lineOf(renamed, "EXDATE")}`,
+        "DTSTART;TZID=Asia/Tokyo:20261111T090000|DTEND;TZID=Asia/Tokyo:20261111T100000|EXDATE;TZID=Asia/Tokyo:20261118T090000");
+    const hourLater = C.editResource(away, { ...call, start: call.start + 3600000, end: call.end + 3600000 });
+    equal("zone: a new time is written on the event's own clock", `${lineOf(hourLater, "DTSTART")}|${lineOf(hourLater, "DTEND")}`,
+        "DTSTART;TZID=Asia/Tokyo:20261111T100000|DTEND;TZID=Asia/Tokyo:20261111T110000");
+    equal("zone: and is the time chosen here", C.readResource(hourLater).master.start, call.start + 3600000);
+    const skipAway = C.skipOccurrence(away, Date.UTC(2026, 10, 25));
+    equal("zone: skipping one date", `${lineOf(skipAway, "DTSTART")}|${lineOf(skipAway, "EXDATE")}`,
+        "DTSTART;TZID=Asia/Tokyo:20261111T090000|EXDATE;TZID=Asia/Tokyo:20261118T090000|EXDATE;TZID=Asia/Tokyo:20261125T090000");
+    const onceLater = C.overrideOccurrence(away, Date.UTC(2026, 10, 25), { ...call, start: Date.UTC(2026, 10, 25, 2), end: Date.UTC(2026, 10, 25, 3), rrule: null });
+    equal("zone: changing one date", `${lineOf(onceLater, "RECURRENCE-ID")}|${lineOf(onceLater, "DTSTART")}`,
+        "RECURRENCE-ID;TZID=Asia/Tokyo:20261125T090000|DTSTART;TZID=Asia/Tokyo:20261111T090000|DTSTART;TZID=Asia/Tokyo:20261125T110000");
+    const dayOn = C.moveOverrides(onceLater, ms => ms + C.DAY);
+    equal("zone: a changed date moves with its series", lineOf(dayOn, "RECURRENCE-ID"), "RECURRENCE-ID;TZID=Asia/Tokyo:20261126T090000");
+    const flight = cal(...ev("DTSTART;TZID=America/Los_Angeles:20260701T120000", "DTEND;TZID=America/New_York:20260701T203000", "SUMMARY:Flight"));
+    const flown = C.editResource(flight, { ...C.fieldsOf(C.readResource(flight).master), location: "Gate 4" });
+    equal("zone: the start's and the end's can differ", `${lineOf(flown, "DTSTART")}|${lineOf(flown, "DTEND")}`,
+        "DTSTART;TZID=America/Los_Angeles:20260701T120000|DTEND;TZID=America/New_York:20260701T203000");
+    const inUtc = cal(...ev("DTSTART:20260701T160000Z", "DURATION:PT30M"));
+    const utcEdited = C.editResource(inUtc, { ...C.fieldsOf(C.readResource(inUtc).master), summary: "x" });
+    equal("zone: UTC stays UTC, a length becoming an end", `${lineOf(utcEdited, "DTSTART")}|${lineOf(utcEdited, "DTEND")}`, "DTSTART:20260701T160000Z|DTEND:20260701T163000Z");
+    const outlook = cal(...ev("DTSTART;TZID=Tokyo Standard Time:20261111T090000", "DTEND;TZID=Tokyo Standard Time:20261111T100000"));
+    const outlookEdited = C.editResource(outlook, { ...C.fieldsOf(C.readResource(outlook).master), summary: "x" });
+    equal("zone: one this PC doesn't know is kept as written", lineOf(outlookEdited, "DTSTART"), "DTSTART;TZID=Tokyo Standard Time:20261111T090000");
+    const wholeDay = C.editResource(away, { ...call, start: local(2026, 11, 11), end: local(2026, 11, 12), allDay: true, rrule: null, exdates: [] });
+    equal("zone: none for an all-day event", lineOf(wholeDay, "DTSTART"), "DTSTART;VALUE=DATE:20261111");
+    equal("zone: none for an event made in Maestro", `${lineOf(fresh, "DTSTART")}|${lineOf(C.editResource(fresh, C.fieldsOf(back.master)), "DTSTART")}`, "DTSTART:20261112T200000|DTSTART:20261112T200000");
+    const elsewhere = C.newResource("moved@ascs", { ...call, rrule: null, exdates: [] }, 0, away);
+    equal("zone: one date moved to another calendar keeps the series' zone, and its definition", `${lineOf(elsewhere, "DTSTART")}|${elsewhere.includes("BEGIN:VTIMEZONE")}`, "DTSTART;TZID=Asia/Tokyo:20261111T090000|true");
+
+    // A series moves on its own clock: a day on from 9:00 in Los Angeles is 9:00
+    // there, either side of its clocks going back (November 1, 2026).
+    const onClock = C.seriesMove(Date.UTC(2026, 9, 20, 16), Date.UTC(2026, 9, 21, 17), "America/Los_Angeles");
+    equal("series move: the dragged date lands where it was put", onClock(Date.UTC(2026, 9, 20, 16)), Date.UTC(2026, 9, 21, 17));
+    equal("series move: a later date keeps the clock time", onClock(Date.UTC(2026, 9, 31, 16)), Date.UTC(2026, 10, 1, 18));
+    equal("series move: with no zone, on this PC's clock", ymdhm(C.seriesMove(local(2026, 10, 20, 9), local(2026, 10, 21, 8, 30), "")(local(2026, 10, 31, 9))), "2026-11-01 08:30");
     check("uid: shape", /^ascs-\d{14}-[0-9a-f]{8}$/.test(C.uidNew(Date.UTC(2026, 10, 3), () => 0.5)));
 
     // Server replies
     const xml = `<?xml version="1.0"?><multistatus xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:ICAL="http://apple.com/ns/ical/">
-        <response><href>/ascs/</href><propstat><prop><resourcetype><collection/></resourcetype></prop><status>HTTP/1.1 200 OK</status></propstat></response>
-        <response><href>/ascs/gaming/</href><propstat><prop><resourcetype><collection/><C:calendar/></resourcetype><displayname>Gaming &amp; Retro</displayname><ICAL:calendar-color>#E3C072FF</ICAL:calendar-color></prop><status>HTTP/1.1 200 OK</status></propstat>
+        <response><href>/maestro/</href><propstat><prop><resourcetype><collection/></resourcetype></prop><status>HTTP/1.1 200 OK</status></propstat></response>
+        <response><href>/maestro/gaming/</href><propstat><prop><resourcetype><collection/><C:calendar/></resourcetype><displayname>Gaming &amp; Retro</displayname><ICAL:calendar-color>#E3C072FF</ICAL:calendar-color></prop><status>HTTP/1.1 200 OK</status></propstat>
         <propstat><prop><getctag/></prop><status>HTTP/1.1 404 Not Found</status></propstat></response>
-        <response><href>/ascs/gaming/a%40ascs.ics</href><propstat><prop><getetag>"e1"</getetag><C:calendar-data>BEGIN:VCALENDAR&#13;
+        <response><href>/maestro/gaming/a%40ascs.ics</href><propstat><prop><getetag>"e1"</getetag><C:calendar-data>BEGIN:VCALENDAR&#13;
 END:VCALENDAR</C:calendar-data></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>`;
     const responses = C.parseMultistatus(xml);
-    equal("multistatus: calendars found", responses.filter(r => r.isCalendar).map(r => `${r.href} ${r.displayName} ${r.color}`).join(), "/ascs/gaming/ Gaming & Retro #E3C072FF");
-    equal("multistatus: event data and version", `${responses[2].href} ${responses[2].etag} ${responses[2].data.startsWith("BEGIN:VCALENDAR")}`, '/ascs/gaming/a@ascs.ics "e1" true');
+    equal("multistatus: calendars found", responses.filter(r => r.isCalendar).map(r => `${r.href} ${r.displayName} ${r.color}`).join(), "/maestro/gaming/ Gaming & Retro #E3C072FF");
+    equal("multistatus: event data and version", `${responses[2].href} ${responses[2].etag} ${responses[2].data.startsWith("BEGIN:VCALENDAR")}`, '/maestro/gaming/a@ascs.ics "e1" true');
+    // 2.18.0: what the iPhone's Reminders made when the account was added with
+    // Reminders on: a collection for tasks, which isn't a calendar of events.
+    const kinds = C.parseMultistatus(`<?xml version="1.0"?><multistatus xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">${[
+        ["F090856E-B371-4B6E-A450-CFEA396920EB", "DEFAULT_TASK_CALENDAR_NAME", "<C:comp name=\"VTODO\"/>"],
+        ["personal", "Personal", "<C:comp name=\"VEVENT\"/>"],
+        ["both", "Both", "<C:comp name=\"VTODO\"/><C:comp name=\"VEVENT\"/>"]
+    ].map(([id, name, kind]) => `<response><href>/maestro/${id}/</href><propstat><prop><resourcetype><collection/><C:calendar/></resourcetype><displayname>${name}</displayname><C:supported-calendar-component-set>${kind}</C:supported-calendar-component-set></prop><status>HTTP/1.1 200 OK</status></propstat></response>`).join("")}</multistatus>`);
+    equal("multistatus: a list of tasks isn't a calendar", kinds.filter(r => r.isCalendar).map(r => r.displayName).join(), "Personal,Both");
     equal("multistatus: garbage", C.parseMultistatus("<not xml").length, 0);
 
     // Quick add (reference: Tuesday 3 November 2026, 10:00)

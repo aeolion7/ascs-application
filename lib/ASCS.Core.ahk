@@ -2307,7 +2307,7 @@ ValidateLeveledGain(text) {
 }
 
 ; ---- Calendar (1.8.0)
-; The page asks for calendar operations; ASCS turns each into exactly one
+; The page asks for calendar operations; Maestro turns each into exactly one
 ; CalDAV request to the local Radicale server, from validated ids only, so the
 ; page can't reach any other path or method (and never sees the password).
 
@@ -2329,8 +2329,12 @@ CalendarListenerIsOwn(listeners, known, commandLine, config) {
     return (known && listeners[1] = known) || IsOwnCalendarServer(commandLine(listeners[1]), config)
 }
 
+; Letters, digits and dashes, so an id names only a folder of its own; capitals
+; since 2.18.0, as an iPhone names the calendars it makes (Radicale refuses a
+; name that differs from a folder's only in case). Not a device name (NUL, CON),
+; which Windows doesn't keep as a folder.
 ValidateCalendarId(id) {
-    if !RegExMatch(id, "^[a-z0-9][a-z0-9-]{0,47}$")
+    if !RegExMatch(id, "^[A-Za-z0-9][A-Za-z0-9-]{0,47}$") || RegExMatch(id, "i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])$")
         throw Error("That calendar id isn't valid.")
     return id
 }
@@ -4326,4 +4330,511 @@ PickLaunchedWindow(windows) {
             if (window["visible"] && window["cloak"] = rank[2] && (window["main"] || !rank[1]))
                 return window["hwnd"]
     return 0
+}
+
+; ---- iPhone sync (2.18.0)
+; A second Radicale server for one iPhone, on the PC's home-network address
+; alone, with HTTPS (TLS 1.3) and a password of its own, over the same
+; calendars as the Calendar page. It runs only while the PC is on the network
+; it was paired on, and nothing on the phone can delete or replace a whole
+; calendar. lib\features\PhoneSync.ahk runs it; these are its rules.
+
+PhoneSyncPort() => 5240
+; The server's log is begun again past this size, by starting the server again.
+PhoneLogLimit() => 1048576
+
+; An IPv4 address on a home network (10/8, 172.16/12, 192.168/16), written
+; plainly: four numbers up to 255, without leading zeros. Returns it, or throws.
+ValidatePrivateAddress(text) {
+    if !RegExMatch(text, "D)^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$", &m)   ; D: no newline after
+        throw Error("That isn't an address on a home network.")
+    loop 4
+        if (Integer(m[A_Index]) > 255)
+            throw Error("That isn't an address on a home network.")
+    a := Integer(m[1]), b := Integer(m[2])
+    if !(a = 10 || (a = 172 && b >= 16 && b <= 31) || (a = 192 && b = 168))
+        throw Error("That isn't an address on a home network.")
+    return text
+}
+
+; Whether `text` is such an address.
+IsPrivateAddress(text) {
+    try {
+        ValidatePrivateAddress(text)
+        return true
+    }
+    return false
+}
+
+; Of this PC's adapters (Maps of "up", "addresses" and "routers"), the addresses
+; an iPhone could reach: on a home network, on an adapter that's up and has a
+; router there. A virtual machine's adapter has none, so the iPhone never could.
+RoutedHomeAddresses(adapters) {
+    home := []
+    for adapter in adapters {
+        routed := false
+        for router in adapter["routers"]
+            routed := routed || IsPrivateAddress(router)
+        if (!adapter["up"] || !routed)
+            continue
+        for ip in adapter["addresses"]
+            if IsPrivateAddress(ip)
+                home.Push(ip)
+    }
+    return home
+}
+
+; A hardware (MAC) address as Windows writes it, 78-20-51-2F-95-8C, from that or
+; colons, in either case. An address of zeros (a neighbor not yet found) throws.
+NormalizeMac(text) {
+    if !RegExMatch(text, "i)^[0-9a-f]{2}([-:])[0-9a-f]{2}(\1[0-9a-f]{2}){4}$")
+        throw Error("That isn't a hardware address.")
+    mac := StrUpper(StrReplace(text, ":", "-"))
+    if (mac = "00-00-00-00-00-00")
+        throw Error("That isn't a hardware address.")
+    return mac
+}
+
+; The server's configuration: `address` on the phone's port only, TLS 1.3 with
+; the certificate and key in `folder`, its own users file, the calendars'
+; store, and no deleting or replacing a whole calendar. Logs every request at
+; info, which is how Maestro knows when the phone last synced.
+PhoneServerConfig(address, folder, collections) {
+    address := ValidatePrivateAddress(address)
+    return "# Written by Maestro each time the iPhone's server starts (2.18.0).`r`n"
+        . "[server]`r`nhosts = " address ":" PhoneSyncPort() "`r`n"
+        . "max_connections = 8`r`nmax_content_length = 10000000`r`ntimeout = 30`r`n"
+        . "ssl = True`r`nprotocol = TLSv1.3`r`n"
+        . "certificate = " folder "\cert.pem`r`nkey = " folder "\key.pem`r`n`r`n"
+        . "[encoding]`r`nrequest = utf-8`r`nstock = utf-8`r`n`r`n"
+        . "[auth]`r`ntype = htpasswd`r`nhtpasswd_filename = " folder "\users`r`n"
+        . "htpasswd_encryption = sha512`r`ndelay = 1`r`n`r`n"
+        . "[rights]`r`ntype = owner_only`r`npermit_delete_collection = False`r`npermit_overwrite_collection = False`r`n`r`n"
+        . "[storage]`r`nfilesystem_folder = " collections "`r`n`r`n"
+        . "[web]`r`ntype = none`r`n`r`n"
+        . "[logging]`r`nlevel = info`r`n"
+}
+
+; The pairing record, data\radicale\phone\phone.ini [Phone], as read: a Map of
+; its values as text. Returns them checked (Enabled as true or false), or
+; throws naming the first that isn't right; such a record counts as no pairing.
+ParsePhonePairing(raw) {
+    value := key => raw.Has(key) ? Trim(raw[key]) : ""
+    pairing := Map()
+    for key in ["Phone", "Address", "Gateway"] {
+        try pairing[key] := ValidatePrivateAddress(value(key))
+        catch
+            throw Error("The pairing's " key " isn't an address on a home network.")
+    }
+    if (pairing["Phone"] = pairing["Address"])
+        throw Error("The pairing gives the iPhone the PC's own address.")
+    if !RegExMatch(value("Network"), "i)^\{[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}$")
+        throw Error("The pairing's Network isn't a network id.")
+    pairing["Network"] := StrUpper(value("Network"))
+    name := value("NetworkName")
+    if (name = "" || StrLen(name) > 64 || RegExMatch(name, "[\x00-\x1F\x7F]"))
+        throw Error("The pairing's NetworkName isn't a network's name.")
+    pairing["NetworkName"] := name
+    try pairing["GatewayMac"] := NormalizeMac(value("GatewayMac"))
+    catch
+        throw Error("The pairing's GatewayMac isn't a hardware address.")
+    if !RegExMatch(value("Fingerprint"), "i)^[0-9a-f]{64}$")
+        throw Error("The pairing's Fingerprint isn't a SHA-256 fingerprint.")
+    pairing["Fingerprint"] := StrUpper(value("Fingerprint"))
+    expires := value("Expires")
+    if !RegExMatch(expires, "^\d{14}$") || !IsTime(expires)
+        throw Error("The pairing's Expires isn't a time.")
+    pairing["Expires"] := expires
+    if !(value("Enabled") ~= "^[01]$")
+        throw Error("The pairing's Enabled isn't 0 or 1.")
+    pairing["Enabled"] := value("Enabled") = "1"
+    return pairing
+}
+
+; Whether the PC is on the network it was paired on: it still has its address
+; (`ips`, the PC's addresses), and among the connected networks Windows knows
+; (`networks`, each a Map of "id" and the router's hardware address on it as
+; "mac", "" when unknown) is the same network with the same router. Anything
+; unread doesn't match.
+PhoneNetworkMatches(pairing, ips, networks) {
+    present := false
+    for ip in ips
+        if (ip = pairing["Address"])
+            present := true
+    if !present
+        return false
+    for network in networks
+        if (network["id"] = pairing["Network"] && network["mac"] != "" && network["mac"] = pairing["GatewayMac"])
+            return true
+    return false
+}
+
+; What the server's log says (its text, oldest first): "listening", when it
+; last began listening; "seen" and "seenFrom", the last sign-in and the address
+; it came from; "failures", "lastFailure" and "failedFrom", sign-ins refused;
+; "handshakes", connections that didn't speak TLS 1.3 with the certificate;
+; "error", the last other error. Times are as logged (local, to the second);
+; anything not found is "" (counts 0). "fetched" is when the iPhone last asked
+; for each calendar's events or what changed in it, and was told: a Map of
+; calendar ids to Unix seconds. It asks for a calendar only when there's
+; something new in it, so looking without asking isn't in it. "refused" is each
+; change of the iPhone's the server refused, the last for each event: a Map of
+; "<calendar>/<file>" to a Map of "at" (Unix seconds), "method" and "status".
+; The usual one is 412: the event changed here after the iPhone last collected
+; it. Left out, as nothing is lost: a wrong password, a request that timed out
+; (the iPhone sends it again), one for an event that's gone, and adding an event
+; that's already there (the iPhone asks again when an answer didn't reach it).
+; Any but a 412 is forgotten once the server takes a change to that event.
+PhoneLogStatus(text) {
+    status := Map("listening", "", "seen", "", "seenFrom", "", "failures", 0, "lastFailure", "",
+        "failedFrom", "", "handshakes", 0, "error", "", "fetched", Map(), "refused", Map())
+    fromThread := Map(), adding := Map()
+    changed := "^(PUT|DELETE|MOVE) response status for '/[^/']+/(" PhoneItemPattern() ")' .*: (\d{3}) "
+    loop parse text, "`n", "`r" {
+        if !RegExMatch(A_LoopField, "^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) ([+-]\d{4})\] \[([^\]]+)\] \[([A-Z]+)\] (.*)$", &m)
+            continue
+        time := m[1], thread := m[3], level := m[4], message := m[5]
+        if RegExMatch(message, "^Listening on '")
+            status["listening"] := time
+        else if RegExMatch(message, " received from (\d{1,3}(?:\.\d{1,3}){3})\b", &from)
+            fromThread[thread] := from[1]
+        else if RegExMatch(message, "^Successful login: ") {
+            status["seen"] := time
+            status["seenFrom"] := fromThread.Has(thread) ? fromThread[thread] : ""
+        } else if RegExMatch(message, "^Failed login attempt from (\d{1,3}(?:\.\d{1,3}){3}):", &from) {
+            status["failures"] += 1
+            status["lastFailure"] := time
+            status["failedFrom"] := from[1]
+        } else if RegExMatch(message, "^(?:REPORT|PROPFIND) response status for '/[^/']+/([A-Za-z0-9][A-Za-z0-9-]{0,47})/' with depth '1' .*\([^()]*\bgetetag\b[^()]*\): 207 ", &calendar)
+            status["fetched"][calendar[1]] := UnixFromLogTime(time, m[2])
+        else if RegExMatch(message, "^Precondition failed on PUT request for .* \(HTTP_IF_NONE_MATCH: ")
+            adding[thread] := true
+        else if RegExMatch(message, changed, &change) {
+            answer := Integer(change[3]), again := adding.Has(thread)
+            if again
+                adding.Delete(thread)
+            if (answer >= 400 && answer != 401 && answer != 404 && answer != 408 && !again)
+                status["refused"][change[2]] := Map("at", UnixFromLogTime(time, m[2]), "method", change[1], "status", answer)
+            else if (answer < 300 && status["refused"].Has(change[2]) && status["refused"][change[2]]["status"] != 412)
+                status["refused"].Delete(change[2])
+        }
+        else if InStr(message, "SSL handshake failed")
+            status["handshakes"] += 1
+        else if (level = "ERROR" || level = "CRITICAL")
+            status["error"] := SubStr(message, 1, 300)
+    }
+    return status
+}
+
+; A log time and its offset from UTC ("2026-12-14 01:09:25", "-0500") as Unix
+; seconds, so it compares with a file's time whatever the clocks did since.
+UnixFromLogTime(time, offset) {
+    ahead := (SubStr(offset, 2, 2) * 60 + SubStr(offset, 4, 2)) * 60 * (SubStr(offset, 1, 1) = "-" ? -1 : 1)
+    return DateDiff(RegExReplace(time, "\D"), "19700101000000", "Seconds") - ahead
+}
+
+; What the iPhone last collected, kept past the log it was read from: one
+; calendar a line, its id, a tab and Unix seconds. Anything else is left out.
+PhoneFetchedText(fetched) {
+    text := ""
+    for id, at in fetched
+        text .= id "`t" at "`n"
+    return text
+}
+
+ParsePhoneFetched(text) {
+    fetched := Map()
+    loop parse text, "`n", "`r"
+        if (fetched.Count < 500 && RegExMatch(A_LoopField, "^([A-Za-z0-9][A-Za-z0-9-]{0,47})\t(\d{9,11})$", &m))
+            fetched[m[1]] := Integer(m[2])
+    return fetched
+}
+
+; Whether a calendar's folder holds events, from its .Radicale.props: one that
+; names the kinds it holds without VEVENT (an iPhone's Reminders list) doesn't.
+CollectionHoldsEvents(props) {
+    if !RegExMatch(props, '"C:supported-calendar-component-set":\s*"([^"]*)"', &kinds)
+        return true
+    return !Trim(kinds[1]) || InStr(kinds[1], "VEVENT", true)
+}
+
+; Two such Maps as one, the later time for each calendar.
+MergePhoneFetched(older, newer) {
+    merged := older.Clone()
+    for id, at in newer
+        merged[id] := Max(at, merged.Get(id, 0))
+    return merged
+}
+
+; An event's place among the calendars, "<calendar>/<file>", as a pattern: a
+; plain file name in a calendar's own folder, so it can't lead anywhere else.
+PhoneItemPattern() => "[A-Za-z0-9][A-Za-z0-9-]{0,47}/(?!\.)[^/\\:*?`"<>|'\x00-\x1F]{1,200}\.ics"
+
+; The changes refused, kept past the log they were read from: when they were
+; last dismissed, if ever, then one change a line. Anything else is left out.
+PhoneRefusedText(changes, dismissed) {
+    text := dismissed ? "dismissed`t" dismissed "`n" : ""
+    for item, change in changes
+        text .= change["at"] "`t" change["method"] "`t" change["status"] "`t" item "`n"
+    return text
+}
+
+ParsePhoneRefused(text) {
+    changes := Map(), dismissed := 0
+    loop parse text, "`n", "`r" {
+        if RegExMatch(A_LoopField, "^dismissed\t(\d{9,11})$", &m)
+            dismissed := Integer(m[1])
+        else if (changes.Count < 200 && RegExMatch(A_LoopField, "^(\d{9,11})\t(PUT|DELETE|MOVE)\t([45]\d\d)\t(" PhoneItemPattern() ")$", &m))
+            changes[m[4]] := Map("at", Integer(m[1]), "method", m[2], "status", Integer(m[3]))
+    }
+    return Map("changes", changes, "dismissed", dismissed)
+}
+
+; Those kept and the log's as one, the later refusal of each event, without any
+; dismissed already.
+MergePhoneRefused(kept, logged, dismissed) {
+    merged := Map()
+    for source in [kept, logged]
+        for item, change in source
+            if (change["at"] > dismissed && (!merged.Has(item) || change["at"] >= merged[item]["at"]))
+                merged[item] := change
+    return merged
+}
+
+; Which events they were, the newest refusal first.
+NewestPhoneRefused(changes) {
+    newest := []
+    for item, change in changes {
+        place := 1
+        while (place <= newest.Length && changes[newest[place]]["at"] >= change["at"])
+            place++
+        newest.InsertAt(place, item)
+    }
+    return newest
+}
+
+; The title of the event in an .ics file, a series' own rather than one changed
+; date's: one line of at most 120 characters, "" when it has none.
+IcsEventTitle(text) {
+    title := "", inEvent := false, inPart := false, oneDate := false, said := ""
+    loop parse RegExReplace(StrReplace(text, "`r"), "\n[ \t]"), "`n" {       ; folded lines joined
+        if (A_LoopField = "BEGIN:VEVENT")
+            inEvent := true, inPart := false, oneDate := false, said := ""
+        else if !inEvent
+            continue
+        else if (A_LoopField = "END:VEVENT") {
+            inEvent := false
+            if (title = "" || !oneDate)
+                title := said
+            if !oneDate
+                break
+        } else if (InStr(A_LoopField, "BEGIN:") = 1)
+            inPart := true                                                   ; an alert, with a title of its own
+        else if (InStr(A_LoopField, "END:") = 1)
+            inPart := false
+        else if inPart
+            continue
+        else if (InStr(A_LoopField, "RECURRENCE-ID") = 1)
+            oneDate := true
+        else if RegExMatch(A_LoopField, 'i)^SUMMARY(?:;(?:[^":]|"[^"]*")*)?:(.*)$', &m)
+            said := m[1]
+    }
+    title := StrReplace(title, "\\", Chr(1))                                 ; an escaped backslash, kept apart
+    title := RegExReplace(RegExReplace(title, "i)\\n", " "), "\\([,;])", "$1")
+    title := RegExReplace(StrReplace(title, Chr(1), "\"), "[\x00-\x1F]+", " ")
+    return SubStr(Trim(title), 1, 120)
+}
+
+; When a file or folder was last written, in Windows' 100 ns units since 1601,
+; UTC; 0 when it can't be read. A folder is written when anything in it is
+; added, replaced or removed. The folder itself is asked: what its parent
+; lists can be behind.
+FileWrittenAt(path) {
+    data := Buffer(36, 0)                         ; WIN32_FILE_ATTRIBUTE_DATA
+    return DllCall("GetFileAttributesExW", "Str", path, "Int", 0, "Ptr", data) ? NumGet(data, 20, "Int64") : 0
+}
+
+UnixFromFileTime(time) => time // 10000000 - 11644473600
+
+; Whole days until the certificate expires; both times UTC, as yyyyMMddHHmmss.
+; Pairing again is due at 30 or fewer.
+PhoneCertificateDaysLeft(expires, now) => DateDiff(expires, now, "Days")
+
+; The phone's password from 20 random bytes: four groups of five from 32
+; letters and digits easy to read and type (no l, o, 0 or 1), joined by hyphens,
+; about 100 bits. Each byte picks one evenly, as 256 is a multiple of 32.
+PhonePassword(bytes) {
+    if (bytes.Size != 20)
+        throw Error("The password needs 20 random bytes.")
+    letters := "abcdefghijkmnpqrstuvwxyz23456789"
+    password := ""
+    loop 20
+        password .= (A_Index > 1 && Mod(A_Index - 1, 5) = 0 ? "-" : "") SubStr(letters, Mod(NumGet(bytes, A_Index - 1, "UChar"), 32) + 1, 1)
+    return password
+}
+
+; A SHA-256 fingerprint (64 hex digits) as iOS shows it, pairs apart, in two
+; lines of 16 pairs; "" for anything else.
+PhoneFingerprintLines(fingerprint) {
+    if !RegExMatch(fingerprint, "iD)^[0-9a-f]{64}$")
+        return ""
+    text := ""
+    loop 32
+        text .= (A_Index = 1 ? "" : A_Index = 17 ? "`n" : " ") StrUpper(SubStr(fingerprint, A_Index * 2 - 1, 2))
+    return text
+}
+
+; ---- iPhone sync's firewall rule (2.18.0)
+; One Windows Firewall rule lets the iPhone in: incoming TCP on the phone's
+; port, from the iPhone's address to the PC's, on Wi-Fi, for the calendar's
+; Python alone, on the kind of network the PC's home network is. Maestro adds
+; it with netsh, elevated, and reads it back before the server may start.
+
+PhoneFirewallRuleName() => "Maestro iPhone sync"
+
+; The firewall profile (1 domain, 2 private, 4 public) for Windows' category of
+; a network (0 public, 1 private, 2 domain), or 0 when it's none of those.
+PhoneFirewallProfile(category) {
+    for value, bits in Map(0, 4, 1, 2, 2, 1)
+        if (category = value)
+            return bits
+    return 0
+}
+
+; An address as the firewall writes it (192.168.68.53/255.255.255.255, or /32)
+; as the address alone; anything else (a range, a list, *) as written.
+FirewallAddress(text) {
+    return RegExMatch(text, "^(\d{1,3}(?:\.\d{1,3}){3})(?:/255\.255\.255\.255|/32)?$", &m) ? m[1] : text
+}
+
+; The rule's program: a full path to pythonw.exe that netsh can be given in
+; quotes. Returns it, or throws.
+CheckFirewallProgram(path) {
+    if !RegExMatch(path, "iD)^[a-z]:\\[^`"%<>|*?\r\n]*\\pythonw\.exe$")
+        throw Error("The calendar's Python isn't where it can be named in a firewall rule.")
+    return path
+}
+
+; netsh's words (after netsh.exe) to "add" the rule, "set" every rule of its
+; name to it, or "delete" them. `expected` is a Map of "program", "address"
+; (the PC's), "phone" and "profile" (1, 2 or 4).
+PhoneFirewallCommand(action, expected := 0) {
+    name := 'name="' PhoneFirewallRuleName() '"'
+    if (action = "delete")
+        return "advfirewall firewall delete rule " name
+    if (action != "add" && action != "set")
+        throw Error("That isn't a firewall action.")
+    profiles := Map(1, "domain", 2, "private", 4, "public")
+    if !profiles.Has(expected["profile"])
+        throw Error("That isn't a kind of network the firewall knows.")
+    rule := "dir=in action=allow enable=yes program=`"" CheckFirewallProgram(expected["program"]) "`" protocol=TCP"
+        . " localport=" PhoneSyncPort() " remoteport=any localip=" ValidatePrivateAddress(expected["address"])
+        . " remoteip=" ValidatePrivateAddress(expected["phone"]) " profile=" profiles[expected["profile"]]
+        . " interfacetype=wireless edge=no"
+    return "advfirewall firewall " (action = "add" ? "add rule " name " " : "set rule " name " new ") rule
+}
+
+; How one rule of that name differs from what it should be, or "" when it
+; doesn't. `rule` is a Map of what Windows says: "direction" (1 in), "action"
+; (1 allow), "enabled", "protocol" (6 TCP), "localPorts", "remotePorts",
+; "localAddresses", "remoteAddresses", "profiles", "interfaceTypes", "edge"
+; and "program" (environment variables already filled in).
+PhoneFirewallRuleDiff(rule, expected) {
+    if (rule["direction"] != 1)
+        return "it isn't for incoming connections"
+    if (rule["action"] != 1)
+        return "it blocks the iPhone"
+    if !rule["enabled"]
+        return "it's turned off"
+    if (rule["program"] != expected["program"])
+        return "it's for another program"
+    if (rule["protocol"] != 6 || rule["localPorts"] != String(PhoneSyncPort()) || rule["remotePorts"] != "*")
+        return "it's for other ports"
+    if (FirewallAddress(rule["localAddresses"]) != expected["address"])
+        return "it's for another address of this PC's"
+    if (FirewallAddress(rule["remoteAddresses"]) != expected["phone"])
+        return "it lets in another address than the iPhone's"
+    if (rule["profiles"] != expected["profile"])
+        return "it's for another kind of network"
+    if (rule["interfaceTypes"] != "Wireless")
+        return "it isn't for Wi-Fi alone"
+    if rule["edge"]
+        return "it lets in connections from beyond the router"
+    return ""
+}
+
+; The name of a firewall rule that lets every program on this PC take incoming
+; TCP connections on `port`, on one kind of network (1 domain, 2 private, 4
+; public), or "" for any other rule. `text` is the rule as Windows keeps it in the
+; registry, name=value between bars (the format of MS-GPFAS), where what isn't
+; said isn't limited. One that names a program, a service or an app's package is
+; for that alone. Whom it lets in doesn't matter: only the iPhone's own rule
+; should open the port.
+FirewallOpenRule(text, port, profile) {
+    name := "", on := false, incoming := false, allows := false
+    ports := [], profiles := 0
+    for field in StrSplit(text, "|") {
+        if !(at := InStr(field, "="))
+            continue
+        value := SubStr(field, at + 1)
+        switch SubStr(field, 1, at - 1), false {
+            case "Active": on := value = "TRUE"
+            case "Dir": incoming := value = "In"
+            case "Action": allows := value = "Allow"
+            case "Name": name := value
+            case "App", "Svc", "PFN", "AppPkgId":
+                if (value != "")
+                    return ""
+            case "Protocol":
+                if (value != "6" && value != "256")   ; TCP, or any
+                    return ""
+            case "Profile": profiles |= value = "Domain" ? 1 : value = "Private" ? 2 : value = "Public" ? 4 : 0
+            case "LPort", "LPort2_10": ports.Push(value)
+        }
+    }
+    if (!on || !incoming || !allows || (profiles && !(profiles & profile)))
+        return ""
+    covers := !ports.Length
+    for value in ports
+        if RegExMatch(value, "^(\d{1,5})(?:-(\d{1,5}))?$", &m)
+            covers := covers || (port >= m[1] && port <= (m[2] != "" ? m[2] : m[1]))
+    return !covers ? "" : name != "" ? name : "a rule with no name"
+}
+
+; Whether the server may start, as a Map of "state" and "detail":
+;   ready     the rule is right, and nothing else lets in more or blocks it;
+;   missing   there's no rule;
+;   differs   a rule of that name isn't right (detail says how);
+;   wider     another rule lets other devices reach the calendar's Python, or
+;             every program on its port;
+;   blocked   a rule, or the profile, blocks it;
+;   off       the firewall is off for this kind of network, or lets in by
+;             default: the server would be open to every device on it.
+; `own` are the rules of the rule's name; `others`, the other rules for the
+; same program, and those that let every program in (Maps of "direction",
+; "action", "enabled" and "profiles", the latter with their "name");
+; `profile`, the network's profile: "enabled", "allowsIn" (its default for
+; incoming) and "blocksAll".
+PhoneFirewallState(own, others, profile, expected) {
+    state := (name, detail) => Map("state", name, "detail", detail)
+    if (!profile["enabled"] || profile["allowsIn"])
+        return state("off", "Windows Firewall doesn't guard this kind of network, so the server would be open to every device on it.")
+    if profile["blocksAll"]
+        return state("blocked", "Windows Firewall blocks every incoming connection on this kind of network.")
+    for rule in others {
+        if (!rule["enabled"] || rule["direction"] != 1 || !(rule["profiles"] & expected["profile"]))
+            continue
+        if (rule["action"] = 0)
+            return state("blocked", "Another firewall rule blocks the calendar's Python, and a block wins over the rule for the iPhone.")
+        if rule.Has("name")
+            return state("wider", "The firewall rule “" SubStr(rule["name"], 1, 60) "” lets other devices reach port " PhoneSyncPort() " in every program, the iPhone's server included. Turn it off in Windows Defender Firewall's advanced settings.")
+        return state("wider", "Another firewall rule lets other devices reach the calendar's Python. Remove it in Windows Defender Firewall's advanced settings.")
+    }
+    if !own.Length
+        return state("missing", "")
+    for rule in own {
+        if ((why := PhoneFirewallRuleDiff(rule, expected)) != "")
+            return state("differs", why)
+    }
+    return state("ready", "")
 }

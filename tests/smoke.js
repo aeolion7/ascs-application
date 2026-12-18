@@ -3353,7 +3353,8 @@
             const small = new Set(["a", "an", "the", "and", "but", "or", "nor", "for", "so", "yet", "as", "at", "by", "in", "of", "on", "to", "via", "per"]);
             // A heading that opens its page (2.2.0) holds its words in that link.
             const ownText = node => [...node.childNodes].filter(child => child.nodeType === Node.TEXT_NODE || child.classList?.contains("module-link")).map(child => child.textContent).join(" ").trim();
-            const lowered = text => text.split(/\s+/).filter((word, index, words) => /^[a-z]/.test(word) && (index === 0 || index === words.length - 1 || !small.has(word)));
+            // A name spelled with an inner capital (iPhone, 2.18.0) is left as it's written.
+            const lowered = text => text.split(/\s+/).filter((word, index, words) => /^[a-z]/.test(word) && !/^[a-z]+[A-Z]/.test(word) && (index === 0 || index === words.length - 1 || !small.has(word)));
             checks.push(["headings are in title case", [...document.querySelectorAll("h1, h2, h3, th, [role=tab]")]
                 .filter(node => !node.closest("[data-user-text], #notePreview, .note-preview, .markdown-body"))
                 .filter(node => lowered(ownText(node)).length)
@@ -3996,6 +3997,8 @@
             checks.push(["nothing shows while all is well", attentionShown() ? [attentionText()] : []]);
             handleWebMessage({ data: { type: "testBuild" } });
             checks.push(["a test build says so", !$("testBuildChip").hidden && $("testBuildChip").textContent.includes("Test build") ? [] : ["no chip"]]);
+            isTestBuild = false;
+            renderTopStatus();
             attentionStreaks = { ...attentionStreaks, at: 0 };
             updateSystemStatus({ cpu: 95, ram: 10, drives: [] });
             checks.push(["one high reading doesn't raise it", attentionShown() ? [attentionText()] : []]);
@@ -4006,10 +4009,56 @@
             attentionStreaks = { ...attentionStreaks, at: 0 };
             updateSystemStatus({ cpu: 95, ram: 10, drives: [] });
             attentionStreaks = { ...attentionStreaks, at: 0 };
+            // 2.18.0: and the top bar's other parts stay where they are as it comes, counts and goes.
+            const barPlaced = () => JSON.stringify([...document.querySelectorAll("#breadcrumb, #homeLayoutChip, #arrangeButton, #titlebarCommand, #titlebarHelp, .topbar .top-time, .topbar .window-controls")].map(node => {
+                const box = node.getBoundingClientRect();
+                return [node.id || node.className, Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height)];
+            }));
+            const barBefore = barPlaced();
             updateSystemStatus({ cpu: 95, ram: 10, drives: [] });
             checks.push(["staying high does", attentionText() === "1 needs attention" && attentionShown() ? [] : [attentionText()]]);
+            const barWithOne = barPlaced();
+            $("attentionLabel").textContent = "12 need attention";
+            checks.push(["the attention button moves nothing in the top bar", JSON.parse(barBefore).length === 7 && barWithOne === barBefore && barPlaced() === barBefore ? [] : [barBefore, barWithOne, barPlaced()]]);
+            $("attentionButton").click();
+            const listBox = $("attentionPanel").getBoundingClientRect();
+            checks.push(["its list opens under it, over the page", Math.abs(listBox.left - $("attentionButton").getBoundingClientRect().left) <= 1 && listBox.right <= innerWidth - 16 && listBox.left >= document.querySelector(".main").getBoundingClientRect().left ? [] : [JSON.stringify(listBox)]]);
+            navigate("settings");
+            checks.push(["its list closes with the page it opened on", $("attentionPanel").hidden && $("attentionButton").getAttribute("aria-expanded") === "false" ? [] : ["open"]]);
+            navigate("home");
             updateSystemStatus({ cpu: 10, ram: 10, drives: [] });
-            checks.push(["and it clears by itself", attentionShown() ? [attentionText()] : []]);
+            checks.push(["and it clears by itself, moving nothing either", !attentionShown() && barPlaced() === barBefore ? [] : [attentionText(), barPlaced()]]);
+            // 2.18.0: nor does the metronome's chip, with or without the attention button.
+            const placeOf = id => { const box = $(id).getBoundingClientRect(); return `${Math.round(box.left)}-${Math.round(box.right)}`; };
+            const topBarBoxes = () => [...document.querySelectorAll("#breadcrumb, #homeLayoutChip, #settingsStatus, #metroChip, #attentionButton, #arrangeButton, #titlebarCommand, #titlebarHelp, .topbar .top-time")].filter(node => node.checkVisibility()).map(node => node.getBoundingClientRect()).sort((a, b) => a.left - b.left);
+            const barOverlaps = () => topBarBoxes().some((box, index, all) => index && box.left < all[index - 1].right);
+            const metroRunning = metro.running;
+            metro.running = true;
+            renderMetroChip();
+            checks.push(["the metronome's chip moves nothing in the top bar", !$("metroChip").hidden && $("metroChip").getBoundingClientRect().width > 50 && barPlaced() === barBefore ? [] : [barBefore, barPlaced()]]);
+            const chipAlone = placeOf("metroChip");
+            for (let reading = 0; reading < 3; reading++) {
+                attentionStreaks = { ...attentionStreaks, at: 0 };
+                updateSystemStatus({ cpu: 95, ram: 10, drives: [] });
+            }
+            checks.push(["the attention button doesn't move it, and all of it fits", attentionShown() && placeOf("metroChip") === chipAlone && barPlaced() === barBefore && !barOverlaps() ? [] : [chipAlone, placeOf("metroChip"), barPlaced()]]);
+            const attentionAt = placeOf("attentionButton");
+            $("arrangeButton").textContent = "Done";
+            checks.push(["nor does Arrange move the attention button as it becomes Done", placeOf("attentionButton") === attentionAt ? [] : [attentionAt, placeOf("attentionButton")]]);
+            $("arrangeButton").textContent = "Arrange";
+            navigate("settings");
+            const saveNoteBefore = $("settingsStatus").textContent;
+            const chipOnSettings = placeOf("metroChip");
+            setPageSaveStatus("settingsStatus", "Saving…");
+            const chipWhileSaving = placeOf("metroChip");
+            setPageSaveStatus("settingsStatus", "Saved at 2:32 PM");
+            checks.push(["a save doesn't move the metronome's chip, and all of it fits", chipWhileSaving === chipOnSettings && placeOf("metroChip") === chipOnSettings && !barOverlaps() ? [] : [chipOnSettings, chipWhileSaving, placeOf("metroChip")]]);
+            setPageSaveStatus("settingsStatus", saveNoteBefore);
+            metro.running = metroRunning;
+            renderMetroChip();
+            navigate("home");
+            updateSystemStatus({ cpu: 10, ram: 10, drives: [] });
+            checks.push(["and the chip goes, moving nothing either", !attentionShown() && $("metroChip").hidden && barPlaced() === barBefore ? [] : [barPlaced()]]);
             window.dispatchEvent(new ErrorEvent("error", { message: "<b>boom</b>", filename: "x.js", lineno: 1 }));
             window.dispatchEvent(new ErrorEvent("error", { message: "second", filename: "x.js", lineno: 2 }));
             errors.splice(0);
@@ -4032,8 +4081,6 @@
             updateSystemStatus({ cpu: 10, ram: 10, drives: [{ online: true, letter: "J:", usage: 94, used: 3, total: 4 }] });
             checks.push(["and comes back if it clears and returns", attentionShown() ? [] : ["hidden"]]);
             updateSystemStatus({ cpu: 10, ram: 10, drives: [] });
-            isTestBuild = false;
-            renderTopStatus();
 
             // 2.0.0: page keys, and the letters in the power tray. Nothing here can
             // finish a hold, and sent messages are checked against the allowlist.
@@ -5266,6 +5313,432 @@
                 handleWebMessage({ data: { type: "storage", error: "Maestro couldn't read its caches." } });
                 checks.push(["a cache that can't be read is said", $("storageRows").textContent === "Maestro couldn't read its caches." && $("storageLimit").disabled ? [] : [$("storageRows").textContent]]);
                 storageState = null;
+            }
+            // 2.18.0: iPhone Sync, in Preferences. The page sends two addresses,
+            // on or off, and which button was pressed; never a command or a path.
+            {
+                const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+                const fingerprint = "C7DB1801968820A66BD6A2FDB845ED97E4683A3ABB0912B57DF38DF62B89C4F3";
+                const unpaired = { type: "phoneSync", full: true, installed: true, pairing: false, changingFirewall: false, state: "off", message: "", port: 5240, user: "maestro",
+                    paired: false, addresses: ["10.2.0.2", "192.168.68.53"], firewall: { state: "", rule: "missing", detail: "" } };
+                const paired = { ...unpaired, paired: true, phone: "192.168.68.52", address: "192.168.68.53", networkName: "jowifi 6", fingerprint, daysLeft: 812, enabled: false,
+                    firewall: { state: "missing", rule: "missing", detail: "" }, log: { seen: "", seenFrom: "", failures: 0, lastFailure: "", failedFrom: "", handshakes: 0 } };
+                const hiddenBefore = windowIsHidden;
+                windowIsHidden = false;
+                navigate("home");
+                phoneSyncState = null;
+                messages.length = 0;
+                navigate("settings");
+                checks.push(["opening Preferences asks how iPhone sync stands", messages.includes("GetPhoneSync\n") ? [] : [messages.join(";")]]);
+                checks.push(["iPhone Sync's messages are allowlisted", ["GetPhoneSync", "PairPhone", "SetPhoneSync", "AllowPhoneFirewall", "RemovePhoneFirewall", "ForgetPhone", "ShowPhoneCertificate", "DismissPhoneRefused"].filter(type => !new Set(window.SMOKE_ALLOWLIST || []).has(type))]);
+                checks.push(["it shows neither form nor pairing until Maestro answers", $("phonePairForm").hidden && $("phonePaired").hidden ? [] : ["shown"]]);
+                handleWebMessage({ data: unpaired });
+                checks.push(["unpaired, the form, and Pair waits for an address", !$("phonePairForm").hidden && $("phonePaired").hidden && $("phonePair").disabled ? [] : ["form or Pair"]]);
+                // An example in the empty box read as an address already there.
+                checks.push(["the empty address box looks empty, and the hint asks for the address", $("phoneAddress").value === "" && !$("phoneAddress").placeholder
+                    && $("phoneAddressHint").textContent.startsWith("Type the iPhone's address to pair.") ? [] : [$("phoneAddress").placeholder, $("phoneAddressHint").textContent]]);
+                $("phoneAddress").value = "8.8.8.8";
+                $("phoneAddress").dispatchEvent(new Event("input"));
+                checks.push(["an address beyond the home network is refused, saying why", $("phonePair").disabled && $("phoneAddressHint").textContent === "That isn't an address on a home network." ? [] : [$("phoneAddressHint").textContent]]);
+                $("phoneAddress").value = "192.168.68.52";
+                $("phoneAddress").dispatchEvent(new Event("input"));
+                checks.push(["the iPhone's network chooses this PC's address", $("phonePcAddress").value === "192.168.68.53" && !$("phonePcAddress").hidden && $("phonePcOnly").hidden && !$("phonePair").disabled ? [] : [$("phonePcAddress").value]]);
+                handleWebMessage({ data: { ...unpaired, addresses: ["192.168.68.53"] } });
+                checks.push(["one address is shown, not offered as a choice", $("phonePcAddress").hidden && !$("phonePcOnly").hidden && $("phonePcOnly").textContent === "192.168.68.53" && !$("phonePair").disabled ? [] : [$("phonePcOnly").textContent || "nothing shown"]]);
+                messages.length = 0;
+                $("phonePair").click();
+                checks.push(["Pair sends the two addresses alone", messages.join(";") === "PairPhone\n192.168.68.52|192.168.68.53" ? [] : [messages.join(";")]]);
+                handleWebMessage({ data: { ...unpaired, full: false, pairing: true } });
+                checks.push(["while pairing, nothing more can be sent", $("phonePair").disabled && $("phonePair").textContent === "Pairing…" && $("phoneAddress").disabled ? [] : [$("phonePair").textContent]]);
+                checks.push(["a brief message asks for the rest while Preferences shows", messages.includes("GetPhoneSync\n") ? [] : [messages.join(";")]]);
+                const reason = "PowerShell 7 isn't installed, and pairing needs it.";
+                handleWebMessage({ data: { type: "phoneSyncAnswer", ok: false, message: reason } });
+                handleWebMessage({ data: unpaired });
+                checks.push(["a pairing that fails says why in the module, past the next reading", !$("phoneProblem").hidden && $("phoneProblem").textContent === reason && !$("toast").textContent.includes(reason) ? [] : [$("phoneProblem").textContent || "nothing said"]]);
+                $("phonePair").click();
+                checks.push(["until the next try", $("phoneProblem").hidden ? [] : [$("phoneProblem").textContent]]);
+                handleWebMessage({ data: { type: "phoneSyncAnswer", ok: false, message: reason } });
+                handleWebMessage({ data: { type: "phoneSyncAnswer", ok: true, message: "Paired." } });
+                checks.push(["or one that works", $("phoneProblem").hidden ? [] : [$("phoneProblem").textContent]]);
+                handleWebMessage({ data: { ...unpaired, firewall: { state: "", rule: "leftover", detail: "" } } });
+                checks.push(["a rule left from a forgotten iPhone can be removed", !$("phoneLeftover").hidden ? [] : ["hidden"]]);
+                handleWebMessage({ data: paired });
+                checks.push(["paired, what the iPhone's account needs", $("phoneServer").textContent === "https://192.168.68.53:5240/maestro/" && $("phoneUser").textContent === "maestro" && $("phoneWhere").textContent === "192.168.68.52, on jowifi 6" ? [] : [$("phoneServer").textContent, $("phoneWhere").textContent]]);
+                checks.push(["sync can't be turned on before the firewall lets the iPhone in", $("phoneEnabled").disabled && !$("phoneFirewallButton").hidden && $("phoneFirewallButton").textContent === "Allow…" ? [] : [$("phoneFirewallButton").textContent]]);
+                // Where every card of Preferences and every part of the module is.
+                const placed = () => JSON.stringify([...document.querySelectorAll("#settings .module, #phonePaired, #phonePaired > *, #phonePaired button, #prefPhoneTitle")].map(node => {
+                    const box = node.getBoundingClientRect();
+                    return [node.id || node.className, Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height)];
+                }));
+                $("phoneFingerprintOpen").focus({ preventScroll: true });
+                const withoutFingerprint = placed();
+                $("phoneFingerprintOpen").click();
+                checks.push(["the fingerprint opens in four lines of eight pairs", !$("phoneFingerprintDialog").hidden && $("phoneFingerprintBox").contains(document.activeElement) && $("phoneFingerprint").children.length === 4 && $("phoneFingerprint").children[0].textContent === "C7 DB 18 01 96 88 20 A6" ? [] : [$("phoneFingerprint").textContent]]);
+                checks.push(["moving nothing in Preferences", withoutFingerprint.length > 100 && placed() === withoutFingerprint ? [] : [withoutFingerprint, placed()]]);
+                const fingerprintKey = key => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+                fingerprintKey("Tab");
+                fingerprintKey("Tab");
+                checks.push(["Tab stays within it", document.activeElement === $("phoneFingerprintClose") ? [] : [document.activeElement?.id]]);
+                fingerprintKey("Escape");
+                checks.push(["and Esc closes it, the focus back on its button", $("phoneFingerprintDialog").hidden && document.activeElement === $("phoneFingerprintOpen") && placed() === withoutFingerprint ? [] : [document.activeElement?.id]]);
+                $("phoneFingerprintOpen").click();
+                handleWebMessage({ data: unpaired });
+                checks.push(["it goes with the pairing", $("phoneFingerprintDialog").hidden ? [] : ["open"]]);
+                handleWebMessage({ data: paired });
+                messages.length = 0;
+                $("phoneFirewallButton").click();
+                $("phoneShowCertificate").click();
+                checks.push(["Allow and the certificate ask Maestro, sending nothing else", messages.join(";") === "AllowPhoneFirewall\n;ShowPhoneCertificate\n" ? [] : [messages.join(";")]]);
+                handleWebMessage({ data: { ...paired, firewall: { state: "ready", rule: "right", detail: "" } } });
+                checks.push(["with the firewall ready, sync can be turned on", !$("phoneEnabled").disabled && $("phoneFirewallButton").hidden ? [] : ["disabled"]]);
+                messages.length = 0;
+                $("phoneEnabled").checked = true;
+                $("phoneEnabled").dispatchEvent(new Event("change", { bubbles: true }));
+                checks.push(["the switch sends on, and waits for Maestro", messages.join(";") === "SetPhoneSync\n1" && $("phoneEnabled").disabled ? [] : [messages.join(";")]]);
+                handleWebMessage({ data: { ...paired, enabled: true, state: "failed", message: "The iPhone's server stopped.", firewall: { state: "ready", rule: "right", detail: "" } } });
+                checks.push(["a server that stopped is said, in burgundy", $("phoneState").textContent === "The iPhone's server stopped." && $("phoneState").classList.contains("is-burgundy") ? [] : [$("phoneState").textContent]]);
+                checks.push(["and is on the attention list", $("attentionList").textContent.includes("iPhone sync stopped") ? [] : [$("attentionList").textContent || "nothing listed"]]);
+                // A change from the iPhone that its server refused, until it's dismissed.
+                const at = Math.floor(Date.now() / 1000) - 60;
+                const running = { ...paired, enabled: true, state: "running", firewall: { state: "ready", rule: "right", detail: "" } };
+                const refusal = { at, method: "PUT", status: 412, there: true, title: "<b>Gaming</b> stuff" };
+                const tellRefused = (...items) => handleWebMessage({ data: { ...running, refused: { count: items.length, items } } });
+                tellRefused();
+                checks.push(["with nothing refused, the module says nothing of it", $("phoneRefusedOpen").hidden && !$("attentionList").textContent.includes("refused") ? [] : [$("phoneRefusedOpen").textContent]]);
+                const withNone = placed();
+                tellRefused(refusal);
+                const withOne = placed();
+                tellRefused(refusal, { ...refusal, at: at - 60, title: "Piano lesson" });
+                checks.push(["refused changes move nothing in Preferences as they come", $("phoneRefusedOpen").textContent === "2 refused…" && withNone.length > 100 && withOne === withNone && placed() === withNone ? [] : [withNone, placed()]]);
+                tellRefused(refusal);
+                $("phoneRefusedOpen").focus({ preventScroll: true });
+                $("phoneRefusedOpen").click();
+                checks.push(["a refused change is listed by its event, as text", !$("phoneRefusedDialog").hidden && $("phoneRefused").contains(document.activeElement) && $("phoneRefusedList").children.length === 1 && $("phoneRefusedList").querySelector("strong").textContent === "<b>Gaming</b> stuff"
+                    && $("phoneRefusedList").textContent.includes("it had changed in Maestro") ? [] : [$("phoneRefusedList").textContent]]);
+                checks.push(["and is on the attention list", $("attentionList").textContent.includes("A change from the iPhone was refused") ? [] : [$("attentionList").textContent]]);
+                checks.push(["and beside Calendars, in burgundy", !$("calPhone").hidden && $("calPhone").textContent === "iPhone: 1 refused" && $("calPhone").classList.contains("is-burgundy") ? [] : [$("calPhone").textContent]]);
+                const escape = () => $("phoneRefused").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+                escape();
+                checks.push(["Esc closes it, and the focus goes back to its button", $("phoneRefusedDialog").hidden && document.activeElement === $("phoneRefusedOpen") ? [] : [document.activeElement?.id]]);
+                [...$("attentionList").querySelectorAll(".attention-row")].find(row => row.textContent.includes("was refused")).querySelector("button").click();
+                checks.push(["the attention list opens it too", !$("phoneRefusedDialog").hidden && $("attentionPanel").hidden ? [] : ["closed"]]);
+                tellRefused({ ...refusal, at: at + 30, title: "Another" }, refusal);
+                checks.push(["open, it stays as it was when another comes", $("phoneRefusedList").children.length === 1 && $("phoneRefusedOpen").textContent === "2 refused…" ? [] : [$("phoneRefusedList").textContent]]);
+                messages.length = 0;
+                $("phoneRefusedDismiss").focus();
+                $("phoneRefusedDismiss").click();
+                checks.push(["Dismiss says which were shown", messages.join(";") === `DismissPhoneRefused\n${at}|1` ? [] : [messages.join(";")]]);
+                checks.push(["and they stay until Maestro has dismissed them", !$("phoneRefusedDialog").hidden ? [] : ["hidden"]]);
+                // Maestro dismisses none when another came since, and sends them all.
+                tellRefused({ ...refusal, at: at + 30, title: "Another" }, refusal);
+                checks.push(["with another since, both are listed, to dismiss again", $("phoneRefusedList").children.length === 2 && $("phoneRefusedList").textContent.startsWith("Another") && !$("phoneRefusedDialog").hidden ? [] : [$("phoneRefusedList").textContent]]);
+                $("phoneRefusedDismiss").click();
+                checks.push(["Dismiss then says those", messages.at(-1) === `DismissPhoneRefused\n${at + 30}|2` ? [] : [messages.join(";")]]);
+                handleWebMessage({ data: { type: "phoneSyncAnswer", ok: false, message: "That couldn't be saved, so it's still listed." } });
+                checks.push(["a Dismiss that didn't work says why beside it, not in the module", $("phoneRefusedProblem").textContent.includes("couldn't be saved") && $("phoneProblem").hidden && !$("phoneRefusedDialog").hidden ? [] : [$("phoneRefusedProblem").textContent]]);
+                $("phoneRefusedDismiss").click();
+                tellRefused();
+                checks.push(["Dismiss moves nothing in Preferences", placed() === withNone ? [] : [withNone, placed()]]);
+                checks.push(["then they go everywhere, and the focus isn't lost", $("phoneRefusedDialog").hidden && $("phoneRefusedOpen").hidden && $("calPhone").hidden && !$("attentionList").textContent.includes("refused") && document.activeElement === $("phoneEnabled") ? [] : [$("calPhone").textContent, document.activeElement?.id]]);
+                messages.length = 0;
+                $("phoneForget").click();
+                await tick();
+                checks.push(["Forget asks first", !$("confirmDialog").hidden && $("confirmDialogTitle").textContent === "Forget the iPhone?" ? [] : [$("confirmDialogTitle").textContent]]);
+                $("confirmDialogCancel").click();
+                await tick();
+                $("phoneRepair").click();
+                await tick();
+                checks.push(["and so does pairing again", !$("confirmDialog").hidden && $("confirmDialogTitle").textContent === "Pair the iPhone again?" ? [] : [$("confirmDialogTitle").textContent]]);
+                $("confirmDialogConfirm").click();
+                await tick();
+                checks.push(["Cancel forgets nothing; pairing again sends the pairing's addresses", messages.join(";") === "PairPhone\n192.168.68.52|192.168.68.53" ? [] : [messages.join(";")]]);
+                handleWebMessage({ data: { ...unpaired, installed: false } });
+                checks.push(["without the calendar server, it says how to install it", $("phoneNote").textContent.includes("Install-Radicale.ps1") && $("phonePairForm").hidden ? [] : [$("phoneNote").textContent]]);
+                windowIsHidden = true;
+                pageSeenChanged();
+                checks.push(["unseen, it stops asking", phoneSyncTimer === null ? [] : ["still polling"]]);
+                messages.length = 0;
+                windowIsHidden = false;
+                pageSeenChanged();
+                checks.push(["seen again, it asks at once", phoneSyncTimer !== null && messages.includes("GetPhoneSync\n") ? [] : [messages.join(";")]]);
+                navigate("home");
+                checks.push(["leaving Preferences stops asking", phoneSyncTimer === null ? [] : ["still polling"]]);
+                windowIsHidden = hiddenBefore;
+                pageSeenChanged();
+                phoneSyncState = null;
+                renderTopStatus();
+            }
+            // 2.18.0: the Calendar page loads the calendars again when Maestro says
+            // something in them changed, and not otherwise; and it says whether the
+            // iPhone has what changed here. Maestro's side is stood in for.
+            {
+                const was = { server: calState.server, resources: calState.resources, calendars: calState.calendars, loaded: calState.loaded, error: calState.error, mode: calState.mode, stamp: calState.stamp, phoneWaiting: calState.phoneWaiting };
+                const hiddenBefore = windowIsHidden;
+                const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+                const server = { stamp: "work:1", waiting: "-1", title: "Review", asked: [] };
+                const entry = (href, props) => `<response><href>${href}</href><propstat><prop>${props}</prop><status>HTTP/1.1 200 OK</status></propstat></response>`;
+                const list = (id, kind) => entry(`/maestro/${id}/`, `<resourcetype><collection/><C:calendar/></resourcetype><displayname>${id}</displayname><C:supported-calendar-component-set><C:comp name="${kind}"/></C:supported-calendar-component-set>`);
+                const replies = {
+                    watch: () => [200, `${server.stamp}\n${server.waiting}`],
+                    calendars: () => [207, `<multistatus xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">${list("work", "VEVENT")}${list("tasks", "VTODO")}</multistatus>`],
+                    events: () => [207, `<multistatus xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">${entry("/maestro/work/a.ics", `<getetag>"1"</getetag><C:calendar-data>BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nDTSTART:20261110T100000\nSUMMARY:${server.title}\nEND:VEVENT\nEND:VCALENDAR</C:calendar-data>`)}</multistatus>`]
+                };
+                // Answers what the page asks until it asks nothing more.
+                const settle = async () => {
+                    server.asked = [];
+                    for (let quiet = 0; quiet < 3; quiet++) {
+                        await tick();
+                        for (const message of messages.splice(0)) {
+                            const asked = /^CalDav\n(\d+)\|(\w+)\|/.exec(message);
+                            if (!asked || !replies[asked[2]]) continue;
+                            quiet = -1;
+                            server.asked.push(asked[2]);
+                            const [status, body] = replies[asked[2]]();
+                            handleWebMessage({ data: `CAL\n${asked[1]}\n${status}\n\n${body}` });
+                        }
+                    }
+                    return server.asked.join();
+                };
+                const titles = () => [...calState.resources.values()].map(r => r.parsed.master.summary).join();
+                windowIsHidden = false;
+                navigate("home");
+                // What the checks above asked and nothing answered would still count as loading.
+                calState.server = { state: "", message: "" };
+                for (const { reject, timer } of calState.requests.values()) {
+                    clearTimeout(timer);
+                    reject(new Error("Not answered here."));
+                }
+                calState.requests.clear();
+                await settle();
+                checks.push(["nothing is loading before the calendar's own checks", calState.loading ? ["still loading"] : []]);
+                Object.assign(calState, { server: { state: "running", message: "" }, resources: new Map(), calendars: [], loaded: false, error: "", mode: "month" });
+                navigate("calendar");
+                const opened = await settle();
+                checks.push(["opening the Calendar loads it, its tasks list left out", opened === "watch,calendars,events" && titles() === "Review" && calState.calendars.map(c => c.id).join() === "work" ? [] : [opened, titles(), calState.calendars.map(c => c.id).join()]]);
+                checks.push(["with no iPhone, nothing is said of one", $("calPhone").hidden ? [] : [$("calPhone").textContent]]);
+                checks.push(["and it's watched while it shows", calWatchTimer !== null ? [] : ["not watched"]]);
+                watchCalendar();
+                const unchanged = await settle();
+                checks.push(["nothing changed, so nothing is loaded", unchanged === "watch" ? [] : [unchanged]]);
+                Object.assign(server, { stamp: "work:2", title: "Moved on the iPhone", waiting: "0" });
+                watchCalendar();
+                const changed = await settle();
+                checks.push(["a change is loaded, once", changed === "watch,watch,calendars,events" && titles() === "Moved on the iPhone" ? [] : [changed, titles()]]);
+                checks.push(["and the iPhone is up to date", !$("calPhone").hidden && $("calPhone").textContent === "iPhone up to date" && !$("calPhone").classList.contains("is-gold") ? [] : [$("calPhone").textContent]]);
+                Object.assign(server, { stamp: "work:3", title: "Changed again", waiting: "2" });
+                openEventEditor({});
+                watchCalendar();
+                const editing = await settle();
+                checks.push(["not under an open editor", editing === "watch" && titles() === "Moved on the iPhone" ? [] : [editing, titles()]]);
+                checks.push(["though what waits for the iPhone is said at once", $("calPhone").textContent === "iPhone: 2 waiting" && $("calPhone").classList.contains("is-gold") && $("calPhone").title.includes("pull down on Calendars on the iPhone") ? [] : [$("calPhone").textContent, $("calPhone").title]]);
+                closeCalDialogs();
+                watchCalendar();
+                await settle();
+                checks.push(["once it's closed, the change is found", titles() === "Changed again" ? [] : [titles()]]);
+                windowIsHidden = true;
+                pageSeenChanged();
+                checks.push(["unseen, it isn't watched", calWatchTimer === null ? [] : ["still watched"]]);
+                windowIsHidden = false;
+                pageSeenChanged();
+                checks.push(["seen again, it is", calWatchTimer !== null ? [] : ["not watched"]]);
+                await settle();
+                // Home's Next Up is kept current the same way.
+                navigate("home");
+                checks.push(["on Home it's watched too", calWatchTimer !== null ? [] : ["not watched"]]);
+                Object.assign(server, { stamp: "work:4", title: "From the iPhone, for Next Up" });
+                watchCalendar();
+                const fromHome = await settle();
+                checks.push(["a change is loaded there", fromHome === "watch,watch,calendars,events" && titles() === "From the iPhone, for Next Up" ? [] : [fromHome, titles()]]);
+                const nextUpWas = $("homeToday").hidden;
+                $("homeToday").hidden = true;
+                Object.assign(server, { stamp: "work:5", title: "Unseen" });
+                watchCalendar();
+                const noNextUp = await settle();
+                checks.push(["with Next Up off Home, nothing is asked", noNextUp === "" && titles() === "From the iPhone, for Next Up" ? [] : [noNextUp, titles()]]);
+                $("homeToday").hidden = nextUpWas;
+                navigate("settings");
+                checks.push(["nor on another page", calWatchTimer === null ? [] : ["still watched"]]);
+                await settle();
+                navigate("home");
+                await settle();
+                Object.assign(calState, was);
+                renderPhoneWaiting();
+                windowIsHidden = hiddenBefore;
+                pageSeenChanged();
+            }
+            // 2.18.0: what an iPhone makes. A calendar it names in capitals shows;
+            // a repeat the editor can't show is "Custom" and kept as written; an
+            // alert the list hasn't is shown in words and kept; and a rule it can
+            // show, left as it was, is written as it was.
+            {
+                const was = { server: calState.server, resources: calState.resources, calendars: calState.calendars, loaded: calState.loaded, error: calState.error, mode: calState.mode, stamp: calState.stamp, phoneWaiting: calState.phoneWaiting };
+                const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+                const phoneId = "F090856E-B371-4B6E-A450-CFEA396920EB";
+                const ics = (uid, ...lines) => ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", `UID:${uid}`, ...lines, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+                const rentText = ics("rent", "DTSTART:20261130T090000", "DTEND:20261130T100000", "SUMMARY:Rent", "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
+                    "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT1H", "END:VALARM", "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-P1D", "END:VALARM");
+                const tripText = ics("trip", "DTSTART;VALUE=DATE:20261126", "DTEND;VALUE=DATE:20261127", "SUMMARY:Trip", "RRULE:FREQ=YEARLY;UNTIL=20301126",
+                    "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT15H", "END:VALARM");
+                const entry = (href, props) => `<response><href>${href}</href><propstat><prop>${props}</prop><status>HTTP/1.1 200 OK</status></propstat></response>`;
+                const data = text => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+                const replies = {
+                    watch: () => [200, "phone:1\n-1"],
+                    calendars: () => [207, `<multistatus xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">${entry(`/maestro/${phoneId}/`, "<resourcetype><collection/><C:calendar/></resourcetype><displayname>Family</displayname>")}</multistatus>`],
+                    events: () => [207, `<multistatus xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">${entry(`/maestro/${phoneId}/RENT-1.ics`, `<getetag>"1"</getetag><C:calendar-data>${data(rentText)}</C:calendar-data>`)}${entry(`/maestro/${phoneId}/TRIP-1.ics`, `<getetag>"2"</getetag><C:calendar-data>${data(tripText)}</C:calendar-data>`)}</multistatus>`]
+                };
+                const settle = async () => {
+                    for (let quiet = 0; quiet < 3; quiet++) {
+                        await tick();
+                        for (const message of messages.splice(0)) {
+                            const asked = /^CalDav\n(\d+)\|(\w+)\|/.exec(message);
+                            if (!asked || !replies[asked[2]]) continue;
+                            quiet = -1;
+                            const [status, body] = replies[asked[2]]();
+                            handleWebMessage({ data: `CAL\n${asked[1]}\n${status}\n\n${body}` });
+                        }
+                    }
+                };
+                for (const { reject, timer } of calState.requests.values()) {
+                    clearTimeout(timer);
+                    reject(new Error("Not answered here."));
+                }
+                calState.requests.clear();
+                Object.assign(calState, { server: { state: "running", message: "" }, resources: new Map(), calendars: [], loaded: false, error: "", mode: "month", stamp: "" });
+                navigate("calendar");
+                await settle();
+                checks.push(["a calendar the iPhone made, named in capitals, shows", calState.calendars.map(c => c.id).join() === phoneId && calState.resources.size === 2 ? [] : [calState.calendars.map(c => c.id).join(), calState.resources.size, calState.error]]);
+                const occurrence = summary => visibleOccurrences(new Date(2026, 10, 1).getTime(), new Date(2026, 11, 1).getTime(), true).find(o => o.event.summary === summary);
+                const rent = occurrence("Rent");
+                openEventEditor({ occurrence: rent });
+                checks.push(["the iPhone's repeat is Custom, with nothing to set", $("calRepeat").value === "custom" && !$("calRepeatCustom").hidden && $("calEvery").hidden && $("calEndsRow").hidden && $("calMonthly").hidden ? [] : [$("calRepeat").value, $("calEvery").hidden, $("calEndsRow").hidden]]);
+                const rentFields = readEditor();
+                const rentSaved = Cal.editResource(rent.resource.text, { ...rentFields, summary: "Rent due" });
+                const lines = (text, name) => Cal.unfold(text).filter(line => line.startsWith(name)).join("|");
+                checks.push(["saved, its repeat and both alerts are as the iPhone wrote them", lines(rentSaved, "RRULE") === "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1" && lines(rentSaved, "TRIGGER") === "TRIGGER:-PT1H|TRIGGER:-P1D" ? [] : [lines(rentSaved, "RRULE"), lines(rentSaved, "TRIGGER")]]);
+                $("calRepeat").value = "MONTHLY";
+                $("calRepeat").dispatchEvent(new Event("change"));
+                const chosen = readEditor().rrule;
+                checks.push(["choosing a repeat here replaces it", !$("calEvery").hidden && chosen !== rent.resource.parsed.master.rrule && Cal.formatRrule(chosen) === "FREQ=MONTHLY" ? [] : [Cal.formatRrule(chosen)]]);
+                closeCalDialogs();
+                const trip = occurrence("Trip");
+                openEventEditor({ occurrence: trip });
+                const shownAlert = $("calReminder").selectedOptions[0];
+                checks.push(["an alert the list hasn't is shown in words", shownAlert?.textContent === "1 day before at 9:00 AM" && shownAlert.value === "900" ? [] : [shownAlert?.textContent, shownAlert?.value]]);
+                checks.push(["a repeat the editor can show is set there", $("calRepeat").value === "YEARLY" && $("calRepeatCustom").hidden && $("calRepeatEnd").value === "until" ? [] : [$("calRepeat").value, $("calRepeatEnd").value]]);
+                const tripSaved = Cal.editResource(trip.resource.text, { ...readEditor(), summary: "Trip home" });
+                checks.push(["and left as it was, it's written as it was, the alert too", lines(tripSaved, "RRULE") === "RRULE:FREQ=YEARLY;UNTIL=20301126" && lines(tripSaved, "TRIGGER") === "TRIGGER:-PT15H" ? [] : [lines(tripSaved, "RRULE"), lines(tripSaved, "TRIGGER")]]);
+                closeCalDialogs();
+                openEventEditor({ occurrence: rent });
+                checks.push(["the next event shows only its own alert", !$("calReminder").querySelector(".is-extra") && $("calReminder").value === "60" ? [] : [$("calReminder").value]]);
+                closeCalDialogs();
+                navigate("home");
+                await settle();
+                Object.assign(calState, was);
+            }
+            // 2.18.0: a series moved to other days takes its repeat with it, or is
+            // refused before anything is saved; the editor's one weekly day follows
+            // the start; dates added to a series show; a cancelled event shows
+            // struck through. What's saved is read from what the page sends.
+            {
+                const was = { server: calState.server, resources: calState.resources, calendars: calState.calendars, loaded: calState.loaded, error: calState.error, mode: calState.mode, stamp: calState.stamp, phoneWaiting: calState.phoneWaiting, cursor: calState.cursor };
+                const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+                const ics = (uid, ...lines) => ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", `UID:${uid}`, ...lines, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+                const texts = {
+                    standup: ics("standup", "DTSTART:20261110T090000", "DTEND:20261110T093000", "SUMMARY:Standup", "RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261215T235959Z"),
+                    yoga: ics("yoga", "DTSTART:20261110T070000", "DTEND:20261110T080000", "SUMMARY:Yoga", "RRULE:FREQ=WEEKLY;WKST=SU;BYDAY=TU"),
+                    lessons: ics("lessons", "DTSTART:20261110T170000", "DTEND:20261110T180000", "SUMMARY:Lessons", "RRULE:FREQ=WEEKLY;BYDAY=TU,TH"),
+                    close: ics("close", "DTSTART:20261130T090000", "DTEND:20261130T100000", "SUMMARY:Close the books", "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1"),
+                    clinic: ics("clinic", "DTSTART:20261103T120000", "DTEND:20261103T130000", "SUMMARY:Clinic", "RDATE:20261119T120000,20261124T120000"),
+                    off: ics("off", "DTSTART:20261118T150000", "DTEND:20261118T160000", "SUMMARY:Called off", "STATUS:CANCELLED", "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT10M", "END:VALARM")
+                };
+                const entry = (href, props) => `<response><href>${href}</href><propstat><prop>${props}</prop><status>HTTP/1.1 200 OK</status></propstat></response>`;
+                const data = text => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+                const put = [];
+                const replies = {
+                    watch: () => [200, "work:1\n-1"],
+                    calendars: () => [207, `<multistatus xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">${entry("/maestro/work/", "<resourcetype><collection/><C:calendar/></resourcetype><displayname>Work</displayname>")}</multistatus>`],
+                    events: () => [207, `<multistatus xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">${Object.entries(texts).map(([name, text], i) => entry(`/maestro/work/${name}.ics`, `<getetag>"${i + 1}"</getetag><C:calendar-data>${data(text)}</C:calendar-data>`)).join("")}</multistatus>`],
+                    putEvent: body => { put.push(body); return [204, ""]; }
+                };
+                const settle = async () => {
+                    for (let quiet = 0; quiet < 3; quiet++) {
+                        await tick();
+                        for (const message of messages.splice(0)) {
+                            const asked = /^CalDav\n(\d+)\|(\w+)\|[^\n]*\n?([\s\S]*)$/.exec(message);
+                            if (!asked || !replies[asked[2]]) continue;
+                            quiet = -1;
+                            const [status, body] = replies[asked[2]](asked[3]);
+                            handleWebMessage({ data: `CAL\n${asked[1]}\n${status}\n\n${body}` });
+                        }
+                    }
+                };
+                for (const { reject, timer } of calState.requests.values()) {
+                    clearTimeout(timer);
+                    reject(new Error("Not answered here."));
+                }
+                calState.requests.clear();
+                Object.assign(calState, { server: { state: "running", message: "" }, resources: new Map(), calendars: [], loaded: false, error: "", mode: "month", stamp: "", cursor: new Date(2026, 10, 1).getTime() });
+                navigate("calendar");
+                await settle();
+                const november = () => visibleOccurrences(new Date(2026, 10, 1).getTime(), new Date(2026, 11, 1).getTime(), true);
+                const find = (summary, day) => november().find(o => o.event.summary === summary && new Date(o.start).getDate() === day);
+                const lines = (text, name) => Cal.unfold(text || "").filter(line => line.startsWith(name)).join("|");
+                const moveBy = async (occ, ms) => {
+                    let refused = "";
+                    const saving = writeEventChange(occ, { ...Cal.fieldsOf(occ.resource.parsed.master), start: occ.start + ms, end: occ.end + ms, calendar: occ.resource.calendar }, "all")
+                        .catch(error => { refused = error.message; });
+                    await settle();
+                    await saving;
+                    return refused;
+                };
+                checks.push(["the series load", calState.resources.size === 6 && find("Standup", 17) && find("Close the books", 30) ? [] : [calState.resources.size, calState.error]]);
+                await moveBy(find("Standup", 17), Cal.DAY);
+                const standup = put.pop();
+                checks.push(["a weekly series dragged a day later repeats on the new day, to the same last date", lines(standup, "DTSTART") === "DTSTART:20261111T090000" && lines(standup, "RRULE") === "RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=20261216T235959Z" ? [] : [lines(standup, "DTSTART"), lines(standup, "RRULE")]]);
+                const refused = await moveBy(find("Close the books", 30), -Cal.DAY);
+                checks.push(["one whose repeat can't move that way is refused, and nothing is saved", refused.includes("can't move to other days") && !put.length ? [] : [refused, put.length]]);
+                await moveBy(find("Close the books", 30), 3600000);
+                const later = put.pop();
+                checks.push(["moved within its day, it's saved, its repeat as written", lines(later, "DTSTART") === "DTSTART:20261130T100000" && lines(later, "RRULE") === "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1" ? [] : [lines(later, "DTSTART"), lines(later, "RRULE")]]);
+                // The editor: the start moved a day; the one weekly day follows it.
+                const pressed = () => [...document.querySelectorAll("#calWeekdays [aria-pressed='true']")].map(b => b.dataset.day).join();
+                const yoga = find("Yoga", 17);
+                openEventEditor({ occurrence: yoga });
+                $("calStartDate").value = isoDate(new Date(2026, 10, 18).getTime());
+                $("calStartDate").dispatchEvent(new Event("change"));
+                checks.push(["in the editor, a weekly repeat's one day follows the start", pressed() === "3" ? [] : [pressed()]]);
+                const yogaFields = readEditor();
+                checks.push(["with nothing else changed, the rule it has is kept", yogaFields.rrule === yoga.resource.parsed.master.rrule ? [] : [Cal.formatRrule(yogaFields.rrule)]]);
+                const yogaSaving = writeEventChange(yoga, yogaFields, "all");
+                await settle();
+                await yogaSaving;
+                const yogaSaved = put.pop();
+                checks.push(["and it moves with the series, as written", lines(yogaSaved, "DTSTART") === "DTSTART:20261111T070000" && lines(yogaSaved, "RRULE") === "RRULE:FREQ=WEEKLY;WKST=SU;BYDAY=WE" ? [] : [lines(yogaSaved, "DTSTART"), lines(yogaSaved, "RRULE")]]);
+                closeCalDialogs();
+                openEventEditor({ occurrence: find("Lessons", 17) });
+                $("calStartDate").value = isoDate(new Date(2026, 10, 18).getTime());
+                $("calStartDate").dispatchEvent(new Event("change"));
+                checks.push(["days chosen by hand stay as they are", pressed() === "2,4" ? [] : [pressed()]]);
+                closeCalDialogs();
+                // Dates added to a series.
+                const clinic = november().filter(o => o.event.summary === "Clinic").map(o => new Date(o.start).getDate()).join();
+                checks.push(["dates added to an event show with it", clinic === "3,19,24" ? [] : [clinic]]);
+                openEventEditor({ occurrence: find("Clinic", 19) });
+                checks.push(["its editor calls its repeat Custom and keeps the dates", $("calRepeat").value === "custom" && readEditor().rdates === undefined ? [] : [$("calRepeat").value, JSON.stringify(readEditor().rdates)]]);
+                $("calRepeat").value = "";
+                $("calRepeat").dispatchEvent(new Event("change"));
+                checks.push(["Does not repeat drops them", JSON.stringify(readEditor().rdates) === "[]" ? [] : [JSON.stringify(readEditor().rdates)]]);
+                closeCalDialogs();
+                // A cancelled event.
+                renderCalendar();
+                const offChips = [...document.querySelectorAll("#calMain .cal-chip.is-cancelled")];
+                const offTitle = offChips[0]?.querySelector("span");
+                checks.push(["a cancelled event shows struck through, and says so", offChips.length === 1 && offTitle?.textContent === "Called off" && getComputedStyle(offTitle).textDecorationLine === "line-through" && offChips[0].title.startsWith("Canceled · ") ? [] : [offChips.length, offChips[0]?.title]]);
+                const offResource = [...calState.resources.values()].find(r => r.parsed.master.summary === "Called off");
+                checks.push(["and it reminds no one", Cal.reminders(offResource.parsed, new Date(2026, 10, 18).getTime(), new Date(2026, 10, 19).getTime()).length === 0 ? [] : ["a reminder"]]);
+                navigate("home");
+                await settle();
+                Object.assign(calState, was);
             }
             // 2.1.0: the notes trash. Delete asks nothing and can be undone; only
             // deleting from the trash is for good, and that asks first.

@@ -151,6 +151,7 @@ function navigate(view, fromHistory = false) {
     if (!validViews.has(view)) return;
     if (!fromHistory) viewHistory.visit(view);
     if (!$("powerTray").hidden) togglePowerTray(false);
+    toggleAttention(false);     // its button sits beside Arrange, which only the Podium has
     const previousView = document.querySelector(".view.active")?.id ?? null;
 
     document.querySelectorAll(".view").forEach(element => {
@@ -178,6 +179,8 @@ function navigate(view, fromHistory = false) {
     if (view === "dashboard") send("GetSignInHistory");
     globalThis.syncSystemView?.();
     globalThis.syncMetronomeView?.();
+    globalThis.syncPhoneSyncView?.();
+    globalThis.syncCalendarWatch?.();
     if (view === "settings") {
         send("GetSettings");
         send("GetStorage");
@@ -539,6 +542,8 @@ function handleWebMessage(event) {
             }
             globalThis.syncSystemView?.();
             globalThis.syncMetronomeView?.();
+            globalThis.syncPhoneSyncView?.();
+            globalThis.syncCalendarWatch?.();
             if (!$("powerTray").hidden) refreshPowerTray();
             if (view === "sounds") openSoundsView();
             if (view === "calendar") openCalendarView();
@@ -843,6 +848,13 @@ function handleWebMessage(event) {
             storageState = data;
             renderStorage();
             break;
+        // 2.18.0: Preferences › iPhone Sync (phonesyncview.js).
+        case "phoneSync":
+            receivePhoneSync(data);
+            break;
+        case "phoneSyncAnswer":
+            receivePhoneSyncAnswer(data);
+            break;
         case "gameNotesWindow":
             setNotesWindowOpen(data.open);
             break;
@@ -1077,6 +1089,8 @@ const pollStarted = key => missedPolls.delete(key);
 function pageSeenChanged() {
     globalThis.syncSystemView?.();
     globalThis.syncMetronomeView?.();
+    globalThis.syncPhoneSyncView?.();
+    globalThis.syncCalendarWatch?.();
     globalThis.renderHomeTimer?.();
     tickNowPlaying();
     if (!pageSeen()) return;
@@ -1210,7 +1224,7 @@ function updateSystemStatus(data) {
 
 function attentionItems() {
     const page = unseenPageErrors ? [MaestroAttention.pageError(unseenPageErrors, lastPageError)] : [];
-    return [...page, ...MaestroBackups.attention(backupsState), ...resourceAttention];
+    return [...page, ...MaestroBackups.attention(backupsState), ...(globalThis.phoneSyncAttention?.() ?? []), ...resourceAttention];
 }
 
 function renderTopStatus() {
@@ -1220,7 +1234,9 @@ function renderTopStatus() {
     const button = $("attentionButton");
     button.hidden = !shown.length;
     button.dataset.tone = MaestroAttention.tone(shown);
-    $("attentionLabel").textContent = MaestroAttention.label(shown.length);
+    // The words apart from the number: a narrow window with the metronome's chip has room for the number alone.
+    const [count, ...words] = MaestroAttention.label(shown.length).split(" ");
+    $("attentionLabel").replaceChildren(count, element("span", "attention-words", ` ${words.join(" ")}`));
     $("testBuildChip").hidden = !isTestBuild;
     if (!shown.length) toggleAttention(false);
     $("attentionList").replaceChildren(...shown.map(attentionRow));
@@ -1237,6 +1253,17 @@ const ATTENTION_ACTIONS = {
     backups: {
         label: "Open Preferences",
         run: () => navigate("settings")
+    },
+    phone: {
+        label: "Open Preferences",
+        run: () => {
+            navigate("settings");
+            $("prefPhone").scrollIntoView({ block: "nearest" });
+        }
+    },
+    phoneRefused: {
+        label: "View changes",
+        run: () => togglePhoneRefused(true)
     },
     log: {
         label: "View log",
@@ -1276,10 +1303,11 @@ function toggleAttention(show = $("attentionPanel").hidden) {
         button.setAttribute("aria-expanded", "false");
         return;
     }
+    // Under its button, to the right, over the page rather than the sidebar.
     const box = button.getBoundingClientRect();
-    panel.style.top = `${Math.round(box.bottom + 10)}px`;
-    panel.style.right = `${Math.max(16, Math.round(innerWidth - box.right))}px`;
     panel.hidden = false;
+    panel.style.top = `${Math.round(box.bottom + 10)}px`;
+    panel.style.left = `${Math.max(16, Math.round(Math.min(box.left, innerWidth - 16 - panel.offsetWidth)))}px`;
     button.setAttribute("aria-expanded", "true");
     requestAnimationFrame(() => panel.focus());
 }

@@ -275,7 +275,8 @@ function lightMetroBeat(beat, weight = 1) {
 // where its bar shows.
 function renderMetroChip() {
     $("metroChip").hidden = !metro.running || $("conservatory").classList.contains("active");
-    $("metroChipText").textContent = `${metro.settings.tempo} BPM · ${MaestroMetronome.meterLabel(metro.settings.meter)}`;
+    // A narrow window has room for the tempo alone.
+    $("metroChipText").replaceChildren(String(metro.settings.tempo), element("span", "metro-chip-words", ` BPM · ${MaestroMetronome.meterLabel(metro.settings.meter)}`));
 }
 
 // Called on every page change and when Maestro is shown, hidden or minimized.

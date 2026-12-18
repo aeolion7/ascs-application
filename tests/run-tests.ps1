@@ -3,6 +3,8 @@
       * core     tests\core.tests.ahk — lib\ASCS.Core.ahk (validators, workspace matching, search, activity),
                  and (2.14.2) lib\features\SavedItems.ahk on a folder of its own in %TEMP%
       * printer  (2.15.0) tests\printer.tests.py — the Printer module's helper, with a stand-in for the printer
+      * radicale (2.18.0) tests\radicale.tests.ps1 — the calendar account's renaming, the iPhone's pairing,
+                 and a real server on 127.0.0.1:5241 started as Maestro starts the iPhone's
       * timers   no timer is set both repeating and one-shot
       * startup  hotkeys wait for the window, the start notices, the daily backup waits for start-up,
                  and no script keeps a key history
@@ -74,6 +76,10 @@ if (-not $python) {
 }
 $text = if ($python) { (& $python -I -B (Join-Path $PSScriptRoot "printer.tests.py") 2>&1 | ForEach-Object { "$_" }) -join "`n" } else { "Python was not found (the Printer module needs it)." }
 if (-not (Show-Result "printer" $text)) { $failed = $true }
+
+# --- 2.18.0: the calendar server's scripts and the iPhone's server, on folders and a port of their own
+$text = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot "radicale.tests.ps1") 2>&1 | ForEach-Object { "$_" }) -join "`n"
+if (-not (Show-Result "radicale" $text)) { $failed = $true }
 # --- A timer is either repeating or one-shot. SetTimer with a negative period
 # replaces a repeating timer of the same function, which silently stopped System's
 # readings for every release up to 2.0.0. Each call is read whole, past strings and
@@ -353,10 +359,13 @@ if (-not $edge) { throw "Microsoft Edge was not found." }
 # updates. These keep the browser to the page, as in tests\preview\preview.ps1.
 $edgeQuiet = @("--headless=new", "--disable-gpu", "--allow-file-access-from-files", "--no-first-run", "--disable-sync",
     "--disable-features=msImplicitSignin", "--disable-background-networking", "--disable-component-update")
+# 2.18.0: with __COMPAT_LAYER set (RunAsInvoker, as some shells set it), Edge starts itself
+# again and the page it dumps comes back empty, so it's left out of Edge's environment.
+$edgeEnvironment = @{ __COMPAT_LAYER = $null }
 $dom = Join-Path $work "palette.html"
 $url = "file:///" + ($root.Replace('\', '/')) + "/tests/frontend.tests.html"
 $process = Start-Process $edge -ArgumentList ($edgeQuiet + @("--user-data-dir=`"$work\edge`"",
-    "--virtual-time-budget=2000", "--dump-dom", $url)) -RedirectStandardOutput $dom -RedirectStandardError (Join-Path $work "edge.err") -PassThru -NoNewWindow
+    "--virtual-time-budget=2000", "--dump-dom", $url)) -RedirectStandardOutput $dom -RedirectStandardError (Join-Path $work "edge.err") -PassThru -NoNewWindow -Environment $edgeEnvironment
 if (-not $process.WaitForExit(40000)) { $process.Kill($true); throw "Edge timed out." }
 $html = Get-Content $dom -Raw -Encoding utf8
 $match = [regex]::Match($html, '<pre id="results">([\s\S]*?)</pre>')
@@ -392,7 +401,7 @@ function Invoke-SmokePage([string]$Html, [string]$Name) {
     # Virtual time, so the budget costs no real time. 2.2.0's checks wait for
     # things that move (counting, sliding), which outran 6 s.
     $process = Start-Process $edge -ArgumentList ($edgeQuiet + @("--user-data-dir=`"$work\edge`"", "--window-size=1600,1000",
-        "--virtual-time-budget=20000", "--dump-dom", ("file:///" + $file.Replace('\', '/')))) -RedirectStandardOutput $dom -RedirectStandardError (Join-Path $work "$Name.err") -PassThru -NoNewWindow
+        "--virtual-time-budget=20000", "--dump-dom", ("file:///" + $file.Replace('\', '/')))) -RedirectStandardOutput $dom -RedirectStandardError (Join-Path $work "$Name.err") -PassThru -NoNewWindow -Environment $edgeEnvironment
     if (-not $process.WaitForExit(60000)) { $process.Kill($true); throw "Edge timed out on the $Name test." }
     $match = [regex]::Match((Get-Content $dom -Raw -Encoding utf8), '<pre id="results">([\s\S]*?)</pre>')
     if ($match.Success) { [Net.WebUtility]::HtmlDecode($match.Groups[1].Value) } else { "" }

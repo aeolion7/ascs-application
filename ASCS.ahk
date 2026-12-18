@@ -15,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.17.0
+; Version 2.18.0
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -25,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.17.0"
+global ASCS_Version := "2.18.0"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"
@@ -143,6 +143,22 @@ global ASCS_CalendarRequests := Map()
 global ASCS_CalendarReminders := []
 global ASCS_CalendarFired := Map()
 global ASCS_ReminderBalloonAt := 0      ; when the last reminder pop-up showed (A_TickCount)
+; 2.18.0: iPhone sync, the iPhone's own server (lib\features\PhoneSync.ahk):
+; how it stands, its pairing (0 for none), the job and process it runs in,
+; when to try again after it stopped by itself, the last thing it logged, and
+; a pairing being made (0 for none).
+global ASCS_PhoneState := Map("state", "off", "message", "")
+global ASCS_PhonePairing := 0
+global ASCS_PhoneJob := 0
+global ASCS_PhoneProcess := 0
+global ASCS_PhonePid := 0
+global ASCS_PhoneRetryAt := 0
+global ASCS_PhoneLastNote := ""
+global ASCS_PhonePairingRun := 0
+; Preferences › iPhone Sync: netsh while it changes the firewall (0 for
+; none), and the password's window while it's open.
+global ASCS_PhoneFirewallRun := 0
+global ASCS_PhonePasswordWindow := 0
 global ASCS_SoundLengthQueue := []
 global ASCS_SoundLengthsFile := ASCS_DataDir "\sound-lengths.txt"
 global ASCS_AscsSoundMode := "show"
@@ -255,8 +271,10 @@ SetTimer(PruneRaImageCache, -60000)             ; trim the image cache once, off
 SetTimer(TrackPlaySessions, 10000)              ; Now playing's session timer
 SetTimer(AscsStartupSound, -1500)               ; "on start" sound, unless Windows just signed in
 SetTimer(StartCalendarServer, -2000)            ; the calendar's Radicale server, off the start-up path
+SetTimer(StartPhoneSync, -3000)                 ; 2.18.0: the iPhone's server, when a pairing is turned on
 SetTimer(ReportStartupTasks, -20000)            ; warns if the old sign-in tasks are still in place
 OnExit(StopCalendarServer)
+OnExit(StopPhoneSync)
 
 if !FileExist(ASCS_NotesFile)
     FileAppend('{"version":2,"activeId":null,"notes":[]}', ASCS_NotesFile, "UTF-8")
@@ -1003,6 +1021,7 @@ HandleWebMessage(sender, args) {
                 SendActivity()
                 SendQuickActions()
                 SendBackups()
+                SendPhoneSync()    ; 2.18.0: for the attention list
                 ; The saved lists at once (2.16.0), before any request can keep
                 ; them waiting: after a restart they came eight seconds late.
                 SendExercises()
@@ -1365,6 +1384,16 @@ WebMessageTable() {
     table["OpenConsoleLink"] := ["^(hekate|atmosphere|luma|aroma)$", OpenConsoleLink, "Rejected OpenConsoleLink payload."]
     ; Storage (2.9.0; the cache's limit and clearing are in the switch).
     table["GetStorage"] := ["empty", SendStorage, "Rejected GetStorage payload."]
+    ; 2.18.0: Preferences › iPhone Sync. Addresses are checked again in
+    ; PairPhone; the firewall's command is Maestro's own, never the page's.
+    table["GetPhoneSync"] := ["empty", GetPhoneSync, "Rejected GetPhoneSync payload."]
+    table["PairPhone"] := ["D)^\d{1,3}(\.\d{1,3}){3}\|\d{1,3}(\.\d{1,3}){3}$", PairPhoneMessage, "Rejected PairPhone payload."]
+    table["SetPhoneSync"] := ["D)^[01]$", SetPhoneSyncMessage, "Rejected SetPhoneSync payload."]
+    table["AllowPhoneFirewall"] := ["empty", AllowPhoneFirewall, "Rejected AllowPhoneFirewall payload."]
+    table["RemovePhoneFirewall"] := ["empty", RemovePhoneFirewall, "Rejected RemovePhoneFirewall payload."]
+    table["ForgetPhone"] := ["empty", ForgetPhoneMessage, "Rejected ForgetPhone payload."]
+    table["DismissPhoneRefused"] := ["D)^\d{9,11}\|\d{1,3}$", DismissPhoneRefused, "Rejected DismissPhoneRefused payload."]
+    table["ShowPhoneCertificate"] := ["empty", ShowPhoneCertificate, "Rejected ShowPhoneCertificate payload."]
     table["GetWorkspaces"] := ["none", SendWorkspaces]
     table["DeleteWorkspace"] := [64, DeleteWorkspace]
     ; "old|new" (1.9.0); both names are validated.
@@ -1496,6 +1525,7 @@ SendNotice(message) => SendToFrontend('{"type":"notice","message":' JsonQuote(me
 #Include lib\features\Games.ahk
 #Include lib\features\Sounds.ahk
 #Include lib\features\Calendar.ahk
+#Include lib\features\PhoneSync.ahk
 #Include lib\features\Power.ahk
 #Include lib\features\Mixer.ahk
 #Include lib\features\Workspaces.ahk

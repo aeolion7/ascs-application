@@ -40,6 +40,7 @@
   <link rel="stylesheet" href="styles/61-2.14.7-fixes.css">
   <link rel="stylesheet" href="styles/62-2.15.0-printer.css">
   <link rel="stylesheet" href="styles/63-2.16.0-conservatory.css">
+  <link rel="stylesheet" href="styles/64-2.18.0-phonesync.css">
 </head>
 <body>
   <div class="app-shell">
@@ -50,7 +51,7 @@
           <span>Aeolionware</span>
           <strong>Maestro</strong>
         </span>
-        <span id="sidebarVersion" hidden>Maestro <span>2.17.0</span></span>
+        <span id="sidebarVersion" hidden>Maestro <span>2.18.0</span></span>
       </div>
 
       <nav class="primary-nav" aria-label="Pages">
@@ -151,10 +152,20 @@
       <header class="topbar">
         <div class="titlebar-drag">
           <span id="breadcrumb" class="page-title">Podium</span>
-          <button class="layout-chip" type="button" id="homeLayoutChip" aria-haspopup="dialog" aria-expanded="false" aria-controls="homeLayoutMenu" title="Layouts"><svg data-icon="layout"></svg><span id="homeLayoutName">Default</span><span class="layout-chip-auto" id="homeLayoutAuto" hidden><svg data-icon="games"></svg>while playing</span><svg data-icon="chevron-down"></svg></button>
-          <p class="title-status" id="settingsStatus" role="status" hidden>Changes save as you make them, on this PC</p>
-          <p class="title-status" id="gamesStatus" role="status" hidden>Changes save as you make them</p>
+          <button class="layout-chip" type="button" id="homeLayoutChip" aria-haspopup="dialog" aria-expanded="false" aria-controls="homeLayoutMenu" title="Layouts"><svg data-icon="layout"></svg><span id="homeLayoutName">Default</span><span class="layout-chip-auto" id="homeLayoutAuto" hidden><svg data-icon="games"></svg><span class="layout-chip-words">while playing</span></span><svg data-icon="chevron-down"></svg></button>
+          <div class="title-status-room" data-room="Changes save as you make them, on this PC"><p class="title-status" id="settingsStatus" role="status" hidden>Changes save as you make them, on this PC</p></div>
+          <div class="title-status-room" data-room="Changes save as you make them"><p class="title-status" id="gamesStatus" role="status" hidden>Changes save as you make them</p></div>
+          <!-- Last here, with the bar's empty part after it, so it moves nothing as it comes and goes (2.18.0). -->
+          <div class="metro-chip" id="metroChip" role="group" aria-label="Metronome" hidden>
+            <button class="metro-chip-open" type="button" id="metroChipOpen" title="The metronome is playing. Open Conservatory"><span class="metro-chip-dot" id="metroChipDot" aria-hidden="true"></span><span id="metroChipText">96 BPM</span></button>
+            <button class="metro-chip-stop" type="button" id="metroChipStop" title="Stop the metronome (Ctrl + Shift + M)" aria-label="Stop the metronome"><svg data-icon="stop"></svg></button>
+          </div>
         </div>
+        <!-- Before the buttons, in the bar's empty part, so it moves none of them as it comes and goes (2.18.0). -->
+        <button class="attention-button" type="button" id="attentionButton" aria-haspopup="dialog" aria-expanded="false" hidden>
+          <svg data-icon="attention"></svg>
+          <span id="attentionLabel"></span>
+        </button>
         <button class="secondary" type="button" id="arrangeButton" aria-pressed="false">Arrange</button>
         <button class="titlebar-command" type="button" id="titlebarCommand" aria-label="Open the command palette">
           <svg data-icon="search"></svg>
@@ -164,14 +175,6 @@
         <div class="titlebar-actions">
           <button class="titlebar-help" type="button" id="titlebarHelp" aria-label="Help" title="Help (F1)">?</button>
           <span class="test-build-chip" id="testBuildChip" role="status" title="Running on a copy of your data. Go back with: maestro try --end" hidden>Test build, changes are discarded</span>
-          <div class="metro-chip" id="metroChip" role="group" aria-label="Metronome" hidden>
-            <button class="metro-chip-open" type="button" id="metroChipOpen" title="The metronome is playing. Open Conservatory"><span class="metro-chip-dot" id="metroChipDot" aria-hidden="true"></span><span id="metroChipText">96 BPM</span></button>
-            <button class="metro-chip-stop" type="button" id="metroChipStop" title="Stop the metronome (Ctrl + Shift + M)" aria-label="Stop the metronome"><svg data-icon="stop"></svg></button>
-          </div>
-          <button class="attention-button" type="button" id="attentionButton" aria-haspopup="dialog" aria-expanded="false" hidden>
-            <svg data-icon="attention"></svg>
-            <span id="attentionLabel"></span>
-          </button>
           <div class="top-time">
             <span class="top-date" id="topDate"></span>
             <time class="top-clock" id="topClock"></time>
@@ -487,7 +490,7 @@
         <div class="cal-layout">
           <div class="cal-side">
             <section class="module" aria-labelledby="calCalendarsTitle">
-              <div class="module-head"><h2 id="calCalendarsTitle">Calendars</h2></div>
+              <div class="module-head"><h2 id="calCalendarsTitle">Calendars</h2><span class="cal-phone" id="calPhone" role="status" hidden></span></div>
               <ul class="cal-calendars" id="calCalendars"></ul>
               <div class="cal-side-actions">
                 <button class="link-button" type="button" id="calNewCalendar">New calendar</button>
@@ -2043,6 +2046,29 @@
             <ul class="storage-rows" id="storageRows" data-placeholder="list" data-placeholder-count="3"></ul>
             <label class="settings-field" for="storageLimit"><span>Image cache limit</span><select id="storageLimit" disabled></select><small>Past the limit, the images shown least recently are removed.</small></label>
           </section>
+          <section class="module phone-sync" id="prefPhone" aria-labelledby="prefPhoneTitle">
+            <div class="module-head"><h2 id="prefPhoneTitle">iPhone Sync</h2><button class="link-button" type="button" id="phoneRefusedOpen" aria-haspopup="dialog" hidden></button></div>
+            <p class="pref-note" id="phoneIntro">The calendars on one iPhone, over the home network, with a certificate and a password of their own.</p>
+            <p class="pref-note" id="phoneNote" role="status" data-placeholder="inline"></p>
+            <div class="phone-pair" id="phonePairForm" hidden>
+              <label class="settings-field" for="phoneAddress"><span>The iPhone's address</span><input id="phoneAddress" type="text" inputmode="decimal" maxlength="15" autocomplete="off" spellcheck="false" aria-describedby="phoneAddressHint"><small id="phoneAddressHint" role="status"></small></label>
+              <div class="settings-field phone-pc-field"><span><label for="phonePcAddress">This PC's address</label></span><div class="phone-pc-row"><span class="phone-pc-only" id="phonePcOnly" hidden></span><select id="phonePcAddress"></select><button class="primary" type="button" id="phonePair" disabled>Pair</button></div></div>
+            </div>
+            <div class="phone-paired" id="phonePaired" hidden>
+              <label class="settings-toggle" for="phoneEnabled"><input id="phoneEnabled" type="checkbox"><span><strong>Sync with the iPhone</strong><small id="phoneState" role="status"></small></span></label>
+              <dl class="phone-facts">
+                <div><dt>Server</dt><dd><span id="phoneServer"></span><button class="link-button icon-action" type="button" id="phoneCopyServer" aria-label="Copy the server's address" title="Copy the server's address"><svg data-icon="copy"></svg></button></dd></div>
+                <div><dt>User</dt><dd id="phoneUser"></dd></div>
+                <div><dt>iPhone</dt><dd id="phoneWhere"></dd></div>
+                <div><dt>Certificate</dt><dd><span id="phoneCertificateText"></span><button class="link-button icon-action" type="button" id="phoneShowCertificate" aria-label="Show the certificate file, to send to the iPhone" title="Show the certificate file, to send to the iPhone. Before installing it, check its SHA-256 fingerprint."><svg data-icon="folder-open"></svg></button><button class="link-button" type="button" id="phoneFingerprintOpen" aria-haspopup="dialog">SHA-256…</button></dd></div>
+                <div><dt>Firewall</dt><dd><span id="phoneFirewall"></span><button class="secondary" type="button" id="phoneFirewallButton" hidden></button></dd></div>
+              </dl>
+              <p class="phone-refusals" id="phoneRefusals" hidden></p>
+              <div class="phone-actions"><button class="secondary" type="button" id="phoneRepair">Pair again…</button><button class="secondary danger" type="button" id="phoneForget">Forget iPhone…</button></div>
+            </div>
+            <p class="phone-problem" id="phoneProblem" role="alert" hidden></p>
+            <div class="settings-row" id="phoneLeftover" hidden><span><strong>Firewall</strong><small>The rule for an iPhone forgotten earlier is still in place.</small></span><button class="secondary" type="button" id="phoneRemoveRule">Remove…</button></div>
+          </section>
           <section class="module" aria-labelledby="prefElsewhereTitle">
             <div class="module-head"><h2 id="prefElsewhereTitle">On Their Own Pages</h2></div>
             <p class="pref-note">A setting for one page lives on that page.</p>
@@ -2108,6 +2134,31 @@
             <button class="secondary danger" type="button" id="notesTrashEmpty">Empty trash</button>
             <button class="primary" type="button" id="notesTrashDone">Done</button>
           </div>
+        </section>
+      </div>
+
+      <!-- 2.18.0: the iPhone's certificate, to compare before installing it, from SHA-256… in iPhone Sync. -->
+      <div class="confirm-backdrop help-backdrop" id="phoneFingerprintDialog" hidden>
+        <section class="help-dialog phone-dialog" id="phoneFingerprintBox" role="dialog" aria-modal="true" aria-labelledby="phoneFingerprintTitle" aria-describedby="phoneFingerprintText phoneFingerprint" tabindex="-1">
+          <header class="help-header">
+            <div><h2 id="phoneFingerprintTitle">SHA-256 Fingerprint</h2></div>
+            <button class="help-close" type="button" id="phoneFingerprintClose" aria-label="Close" title="Close (Esc)"><svg data-icon="close"></svg></button>
+          </header>
+          <p class="pref-note" id="phoneFingerprintText">Before installing the certificate, tap More Details on the iPhone, then the certificate, and compare its SHA-256 fingerprint with this one, pair by pair. If any pair differs, don't install it.</p>
+          <p class="phone-fingerprint" id="phoneFingerprint"></p>
+        </section>
+      </div>
+
+      <!-- 2.18.0: the iPhone's changes its server refused, from iPhone Sync's heading or the attention list. -->
+      <div class="confirm-backdrop help-backdrop" id="phoneRefusedDialog" hidden>
+        <section class="help-dialog phone-dialog phone-refused" id="phoneRefused" role="dialog" aria-modal="true" aria-labelledby="phoneRefusedTitle" aria-describedby="phoneRefusedText" tabindex="-1">
+          <header class="help-header">
+            <div><h2 id="phoneRefusedTitle">Refused Changes</h2></div>
+            <button class="help-close" type="button" id="phoneRefusedClose" aria-label="Close" title="Close (Esc)"><svg data-icon="close"></svg></button>
+          </header>
+          <p class="pref-note" id="phoneRefusedText"></p>
+          <ul id="phoneRefusedList" aria-label="Refused changes" tabindex="-1"></ul>
+          <div class="phone-refused-foot"><p id="phoneRefusedProblem" role="alert"></p><button class="primary" type="button" id="phoneRefusedDismiss">Dismiss</button></div>
         </section>
       </div>
 
@@ -2227,6 +2278,7 @@
                   <option value="WEEKLY">Weekly</option>
                   <option value="MONTHLY">Monthly</option>
                   <option value="YEARLY">Yearly</option>
+                  <option value="custom" id="calRepeatCustom" hidden disabled>Custom (kept as it is)</option>
                 </select>
                 <span class="cal-every" id="calEvery">every <input type="number" id="calInterval" min="1" max="99" value="1" aria-label="Interval"> <span id="calIntervalUnit">weeks</span></span>
               </div>
@@ -2372,6 +2424,7 @@
   <script src="attention.js"></script>
   <script src="backups.js"></script>
   <script src="storage.js"></script>
+  <script src="phonesync.js"></script>
   <script src="consoles.js"></script>
   <script src="hardware.js"></script>
   <script src="powerkeys.js"></script>
@@ -2407,6 +2460,7 @@
   <script src="awardsview.js"></script>
   <script src="commandsview.js"></script>
   <script src="systemview.js"></script>
+  <script src="phonesyncview.js"></script>
   <script src="gamenotes.js"></script>
   <script src="workspacesview.js"></script>
   <script src="routines.js"></script>

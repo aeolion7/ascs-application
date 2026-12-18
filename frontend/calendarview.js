@@ -1,10 +1,10 @@
 "use strict";
 
 // ---- Calendar page (1.8.0)
-// Calendars and events live in the local Radicale server; this page asks ASCS
-// for fixed operations (ASCS adds the password and builds the request) and
+// Calendars and events live in the local Radicale server; this page asks Maestro
+// for fixed operations (Maestro adds the password and builds the request) and
 // works out everything else itself with ASCSCalendar: repeats, time zones,
-// reminders, layout. Reminders for the next three days are handed to ASCS,
+// reminders, layout. Reminders for the next three days are handed to Maestro,
 // which fires them even while the window is hidden. Uses $, element, send,
 // showNotice, confirmDialog and navigate from app.js.
 
@@ -27,7 +27,8 @@ const calState = {
     calendars: [], resources: new Map(), loaded: false, loading: false, error: "",
     mode: "month", cursor: startOfDay(Date.now()),
     requests: new Map(), nextRequest: 1,
-    editing: null, editingCalendar: null, scrollToNow: false
+    editing: null, editingCalendar: null, scrollToNow: false,
+    stamp: null, phoneWaiting: null              // 2.18.0: what Maestro last said of both (askCalendarWatch)
 };
 
 function loadCalPrefs() {
@@ -67,7 +68,7 @@ function fromInputs(date, time) {
     return new Date(+d[1], +d[2] - 1, +d[3], +t[1], +t[2]).getTime();
 }
 
-// ---- talking to ASCS
+// ---- talking to Maestro
 
 function calRequest(op, calendar = "", uid = "", etag = "", body = "") {
     return new Promise((resolve, reject) => {
@@ -111,6 +112,8 @@ async function refreshCalendar() {
     }
     calState.loading = true;
     calState.refreshAgain = false;
+    // Read before the calendars, so a change made while they load is seen next time.
+    const stamp = await askCalendarWatch();
     try {
         let found = await listCalendars();
         if (!found.length && !calPrefs.seeded) {
@@ -141,6 +144,7 @@ async function refreshCalendar() {
         calState.error = error.message;
     } finally {
         calState.loading = false;
+        calState.stamp = stamp;
     }
     renderCalendar();
     sendReminders();
@@ -151,6 +155,61 @@ async function refreshCalendar() {
     if (calState.refreshAgain) refreshCalendar();
 }
 
+// ---- kept current (2.18.0)
+// While the page shows, Maestro is asked every 5 s whether anything in the
+// calendars changed, which it tells from their folders without asking the
+// server; only a change loads them again. So what's changed on the iPhone shows
+// within seconds. Until 2.18.0 it showed after up to 10 minutes. So does
+// Home's Next Up: the watch runs while Home shows too, and looks while Next
+// Up is on it.
+let calWatchTimer = null;
+const calendarShowing = () => pageSeen() && ($("calendar").classList.contains("active")
+    || ($("home").classList.contains("active") && $("homeToday")?.hidden === false));
+const calendarWatched = () => pageSeen() && ["calendar", "home"].some(id => $(id).classList.contains("active"));
+// Not under a drag or an open editor: the next look, once it's done, finds the change.
+const calendarBusy = () => calState.loading || calDrag !== null || !$("calEventDialog").hidden || !$("calMoveDialog").hidden;
+
+function syncCalendarWatch() {
+    if (calendarWatched()) {
+        if (calWatchTimer !== null) return;
+        calWatchTimer = setInterval(watchCalendar, 5000);
+        watchCalendar();
+    } else if (calWatchTimer !== null) {
+        clearInterval(calWatchTimer);
+        calWatchTimer = null;
+    }
+}
+
+// The calendars' stamp, or null when Maestro doesn't say. With it comes how
+// many changes the iPhone hasn't collected.
+async function askCalendarWatch() {
+    try {
+        const [stamp, waiting] = (await calRequest("watch")).body.split("\n");
+        calState.phoneWaiting = /^\d+$/.test(waiting ?? "") ? Number(waiting) : null;
+        renderPhoneWaiting();
+        return stamp;
+    } catch {
+        return null;
+    }
+}
+
+async function watchCalendar() {
+    if (calState.server.state !== "running" || !calState.loaded || calState.loading || !calendarShowing()) return;
+    const stamp = await askCalendarWatch();
+    if (stamp !== null && stamp !== calState.stamp && !calendarBusy() && calendarShowing()) refreshCalendar();
+}
+
+function renderPhoneWaiting() {
+    const said = MaestroPhoneSync.describeLine(calState.phoneWaiting, phoneSyncState);
+    const line = $("calPhone");
+    line.hidden = !said;
+    // Changed only when it says something else: it's read out when it does.
+    if (said && line.textContent !== said.short) line.textContent = said.short;
+    line.title = said?.text ?? "";
+    line.classList.toggle("is-gold", said?.tone === "gold");
+    line.classList.toggle("is-burgundy", said?.tone === "burgundy");
+}
+
 async function listCalendars() {
     const reply = await calRequest("calendars");
     if (reply.status !== 207) throw new Error(`The calendars couldn't be listed (${reply.status}).`);
@@ -158,7 +217,7 @@ async function listCalendars() {
         const id = item.href.replace(/\/$/, "").split("/").pop();
         const color = /^#[0-9A-Fa-f]{6}/.test(item.color) ? item.color.slice(0, 7).toUpperCase() : "#8B6FF5";
         return { id, name: item.displayName || id, color };
-    }).filter(c => /^[a-z0-9][a-z0-9-]{0,47}$/.test(c.id)).sort((a, b) => {
+    }).filter(c => /^[A-Za-z0-9][A-Za-z0-9-]{0,47}$/.test(c.id)).sort((a, b) => {      // 2.18.0: an iPhone names its calendars in capitals
         const order = id => { const i = CAL_DEFAULTS.findIndex(d => d[0] === id); return i < 0 ? 99 : i; };
         return order(a.id) - order(b.id) || a.name.localeCompare(b.name);
     });
@@ -234,7 +293,7 @@ function openOccurrence(occ) {
     openEventEditor({ occurrence: occ });
 }
 
-// Reminders for the next three days, for ASCS to fire.
+// Reminders for the next three days, for Maestro to fire.
 function sendReminders() {
     if (!calState.loaded) return;
     const now = Date.now(), until = now + 3 * Cal.DAY;
@@ -383,6 +442,10 @@ function chip(occ, { showTime = true } = {}) {
     node.append(element("span", "", title));
     node.title = `${title}${occ.allDay ? " (all day)" : ` · ${timeText(occ.start)}–${timeText(occ.end)}`}${occ.event.location ? ` · ${occ.event.location}` : ""} · ${occ.calendar.name}`;
     if (occ.countdown) node.title = `${title} · countdown${occ.countdown.length === 5 ? ", every year" : ""} · click to edit`;
+    if (Cal.isCancelled(occ.event)) {
+        node.classList.add("is-cancelled");
+        node.title = `Canceled · ${node.title}`;
+    }
     node.addEventListener("click", event => { event.stopPropagation(); openOccurrence(occ); });
     return node;
 }
@@ -705,7 +768,7 @@ async function dropDrag(event) {
     const when = drag.kind === "resize"
         ? `${timeText(target.start)} – ${timeText(target.end)}`
         : `${fmt(target.start, { weekday: "short", month: "short", day: "numeric" })}${occ.allDay ? "" : `, ${timeText(target.start)}`}`;
-    const repeating = Boolean(occ.resource.parsed.master.rrule);
+    const repeating = Cal.isSeries(occ.resource.parsed.master);
     const scope = repeating ? await askScope(occ, drag.kind === "resize" ? "Change" : "Move", `${drag.kind === "resize" ? "Change it to" : "Move it to"} ${when}`) : "all";
     if (!scope) {
         drag.block.classList.remove("is-drag-source");
@@ -925,6 +988,7 @@ function renderAgenda(main) {
     $("calTitle").textContent = `${fmt(start, { month: "long", day: "numeric", year: "numeric" })} Onward`;
     const occs = visibleOccurrences(start, end);
     const list = element("div", "cal-agenda");
+    list.dataset.start = String(start);
     for (let day = start; day < end; day = addDays(day, 1)) {
         const next = addDays(day, 1);
         const items = occs.filter(o => o.start < next && o.end > day);
@@ -939,13 +1003,21 @@ function renderAgenda(main) {
                 element("i"), element("strong", "", o.event.summary || "(No title)"),
                 element("small", "", [o.event.location, o.calendar.name].filter(Boolean).join(" · ")));
             if (o.countdown) row.classList.add("is-countdown");
+            if (Cal.isCancelled(o.event)) {
+                row.classList.add("is-cancelled");
+                row.title = "Canceled";
+            }
             row.addEventListener("click", () => openOccurrence(o));
             group.append(row);
         });
         list.append(group);
     }
     if (!list.children.length) list.append(calState.loaded ? element("p", "settings-note", "Nothing in the next 60 days.") : placeholder("rows", 6));
+    // Drawn again from the same day, it stays where it was scrolled to (2.18.0).
+    const before = main.querySelector(".cal-agenda");
+    const scrolled = before?.dataset.start === list.dataset.start ? before.scrollTop : 0;
     main.replaceChildren(list);
+    list.scrollTop = scrolled;
 }
 
 function setCalMode(mode) {
@@ -999,14 +1071,15 @@ function fillMonthlyChoices(start) {
 
 function updateRepeatControls() {
     const freq = $("calRepeat").value;
-    $("calEvery").hidden = !freq;
+    const set = Boolean(freq) && freq !== "custom";          // a custom rule has no controls here
+    $("calEvery").hidden = !set;
     $("calIntervalUnit").textContent = { DAILY: "days", WEEKLY: "weeks", MONTHLY: "months", YEARLY: "years" }[freq] || "";
     $("calWeekdays").hidden = freq !== "WEEKLY";
     $("calMonthly").hidden = freq !== "MONTHLY";
-    $("calEndsRow").hidden = !freq;
+    $("calEndsRow").hidden = !set;
     const ends = $("calRepeatEnd").value;
-    $("calUntil").hidden = !freq || ends !== "until";
-    $("calCountWrap").hidden = !freq || ends !== "count";
+    $("calUntil").hidden = !set || ends !== "until";
+    $("calCountWrap").hidden = !set || ends !== "count";
     const allDay = $("calAllDay").checked;
     $("calStartTime").hidden = allDay;
     $("calEndTime").hidden = allDay;
@@ -1169,6 +1242,22 @@ function buildWeekdayChips(selected) {
     }));
 }
 
+// A weekly repeat's one day, the start's, follows the start to another day
+// (2.18.0): until then it stayed, and a series moved here from Tuesday to
+// Wednesday went on on Tuesdays. Days chosen by hand stay as they are.
+function followStartDay() {
+    const editing = calState.editing;
+    const start = fromInputs($("calStartDate").value, "00:00");
+    if (!editing || !Number.isFinite(start)) return;
+    const day = new Date(start).getDay();
+    const pressed = [...document.querySelectorAll("#calWeekdays [aria-pressed='true']")];
+    if (day !== editing.day && pressed.length === 1 && Number(pressed[0].dataset.day) === editing.day) {
+        pressed[0].setAttribute("aria-pressed", "false");
+        document.querySelector(`#calWeekdays [data-day='${day}']`)?.setAttribute("aria-pressed", "true");
+    }
+    editing.day = day;
+}
+
 function openEventEditor({ occurrence = null, date = null, minutes = null, allDay = false } = {}) {
     if (calState.server.state !== "running" || !calState.calendars.length) return;
     if (occurrence && !occurrence.resource.editable) {
@@ -1188,7 +1277,7 @@ function openEventEditor({ occurrence = null, date = null, minutes = null, allDa
         end = allDay ? addDays(day, 1) : start + 3600000;
     }
     const isAllDay = fields ? fields.allDay : allDay;
-    calState.editing = { occurrence, master };
+    calState.editing = { occurrence, master, day: new Date(start).getDay() };
     $("calEventHeading").textContent = occurrence ? "Edit Event" : "New Event";
     $("calSummary").value = fields?.summary || "";
     const select = $("calCalendar");
@@ -1203,7 +1292,13 @@ function openEventEditor({ occurrence = null, date = null, minutes = null, allDa
     rememberEventDuration();
     renderSlotPreview();
     const rule = master?.rrule || null;
-    $("calRepeat").value = rule?.freq || "";
+    // A rule the controls can't show (from an iPhone, say "the last weekday
+    // of the month") is "Custom" and kept as it is, unless another is chosen;
+    // so is a series with dates added to it, which another choice drops.
+    const custom = (Boolean(rule) && !Cal.fitsEditor(rule, start)) || Boolean(master?.rdates?.length);
+    $("calRepeatCustom").hidden = !custom;
+    $("calRepeatCustom").disabled = !custom;
+    $("calRepeat").value = custom ? "custom" : rule?.freq || "";
     $("calInterval").value = String(rule?.interval || 1);
     buildWeekdayChips(rule?.byday?.length ? rule.byday.map(b => b.day) : [new Date(start).getDay()]);
     fillMonthlyChoices(start);
@@ -1212,14 +1307,23 @@ function openEventEditor({ occurrence = null, date = null, minutes = null, allDa
     $("calRepeatEnd").value = rule?.count ? "count" : rule?.until ? "until" : "never";
     $("calUntil").value = rule?.until ? isoDate(rule.until) : isoDate(addDays(start, 90));
     $("calCount").value = String(rule?.count || 10);
-    $("calReminder").value = fields && fields.reminder !== null && fields.reminder !== undefined ? String(fields.reminder) : "";
-    if (![...$("calReminder").options].some(o => o.value === $("calReminder").value)) $("calReminder").value = "15";
+    // An alert the list doesn't have is shown in its own words, so it's kept
+    // unless it's changed (until 2.18.0 it read "15 minutes before", and was).
+    const reminderList = $("calReminder");
+    reminderList.querySelector(".is-extra")?.remove();
+    const reminder = fields && fields.reminder !== null && fields.reminder !== undefined ? String(fields.reminder) : "";
+    if (![...reminderList.options].some(o => o.value === reminder)) {
+        const extra = element("option", "is-extra", Cal.describeReminder(fields.reminder, isAllDay));
+        extra.value = reminder;
+        reminderList.append(extra);
+    }
+    reminderList.value = reminder;
     $("calLocation").value = fields?.location || "";
     $("calNotes").value = fields?.description || "";
     $("calDeleteEvent").hidden = !occurrence;
     $("calPinCountdown").hidden = !occurrence;
     // A changed occurrence of a series (an override) can go back to the series.
-    $("calRejoinSeries").hidden = !(occurrence && master?.rrule && occurrence.event !== master);
+    $("calRejoinSeries").hidden = !(occurrence && Cal.isSeries(master) && occurrence.event !== master);
     $("calEventError").hidden = true;
     updateRepeatControls();
     $("calEventDialog").hidden = false;
@@ -1410,12 +1514,17 @@ function readEditor() {
         else throw new Error("The end must be after the start.");
     }
     const freq = $("calRepeat").value;
+    const master = calState.editing?.master;
+    const occ = calState.editing?.occurrence;
     let rrule = null;
-    if (freq) {
+    if (freq === "custom") {
+        rrule = master?.rrule || null;
+    } else if (freq) {
         rrule = { freq, interval: Math.max(1, Math.min(99, parseInt($("calInterval").value, 10) || 1)) };
         if (freq === "WEEKLY") {
             const days = [...document.querySelectorAll("#calWeekdays [aria-pressed='true']")].map(b => ({ n: 0, day: Number(b.dataset.day) }));
             rrule.byday = days.length ? days : [{ n: 0, day: new Date(start).getDay() }];
+            rrule.wkst = 0;                  // weeks from Sunday, as the day buttons are
         }
         if (freq === "MONTHLY" && $("calMonthly").value !== "day") rrule.byday = [{ n: Number($("calMonthly").value), day: new Date(start).getDay() }];
         const ends = $("calRepeatEnd").value;
@@ -1426,11 +1535,20 @@ function readEditor() {
             rrule.until = allDay ? startOfDay(until) : until;
             rrule.untilAllDay = allDay;
         }
+        // The same dates as the rule the event has, once the series moves with
+        // this date: that rule, as it was written (it moves with the series).
+        if (master?.rrule && occ) {
+            const move = Cal.seriesMove(occ.start, start, master.allDay || allDay ? "" : master.zone);
+            const moved = Cal.moveRule(master, move);
+            if (moved && Cal.sameRepeat({ ...master, start: move(master.start) }, moved, rrule)) rrule = master.rrule;
+        }
     }
     const reminder = $("calReminder").value === "" ? null : Number($("calReminder").value);
     return {
         summary: $("calSummary").value.trim(), location: $("calLocation").value.trim(), description: $("calNotes").value.trim(),
-        start, end, allDay, rrule, reminder, calendar: $("calCalendar").value
+        start, end, allDay, rrule, reminder, calendar: $("calCalendar").value,
+        // Dates added to the series stay with its rule kept as it is (Custom), and go with another.
+        ...(master?.rdates?.length && freq !== "custom" ? { rdates: [] } : {})
     };
 }
 
@@ -1446,7 +1564,7 @@ async function saveEvent(event) {
     }
     const occ = editing?.occurrence;
     let scope = "all";
-    if (occ?.resource.parsed.master.rrule) {
+    if (Cal.isSeries(occ?.resource.parsed.master)) {
         scope = await askScope(occ, "Change", "Save your changes to");
         if (!scope) {
             $("calSaveEvent").focus();           // back to the editor, nothing saved
@@ -1457,7 +1575,7 @@ async function saveEvent(event) {
     try {
         const undo = await writeEventChange(occ, fields, scope);
         closeCalDialogs();
-        showNotice(`Saved “${fields.summary || "(No title)"}”${occ && scope === "one" && occ.resource.parsed.master.rrule ? " (only this one)" : ""}.`, undoAction(undo));
+        showNotice(`Saved “${fields.summary || "(No title)"}”${occ && scope === "one" && Cal.isSeries(occ.resource.parsed.master) ? " (only this one)" : ""}.`, undoAction(undo));
     } catch (error) {
         showCalError("calEventError", error.message);
     } finally {
@@ -1476,27 +1594,34 @@ async function writeEventChange(occ, fields, scope) {
     const undo = [];
     if (!occ) {
         undo.push(await putNew(fields.calendar, fields));
-    } else if (occ.resource.parsed.master.rrule && scope === "one" && fields.calendar === occ.resource.calendar) {
+    } else if (Cal.isSeries(occ.resource.parsed.master) && scope === "one" && fields.calendar === occ.resource.calendar) {
         undo.push(await putExisting(occ.resource, Cal.overrideOccurrence(occ.resource.text, occ.original, fields)));
-    } else if (occ.resource.parsed.master.rrule && scope === "one") {
+    } else if (Cal.isSeries(occ.resource.parsed.master) && scope === "one") {
         // To another calendar: the series skips this date; the occurrence becomes an event there.
         undo.push(await putExisting(occ.resource, Cal.skipOccurrence(occ.resource.text, occ.original)));
-        undo.push(await putNew(fields.calendar, { ...fields, rrule: null }));
+        undo.push(await putNew(fields.calendar, { ...fields, rrule: null }, null, null, occ.resource.text));
     } else {
         const master = occ.resource.parsed.master;
         // Moving an occurrence moves the whole series by the same amount: the
         // same number of days and the same change of clock time (1.9.0: not
-        // raw milliseconds, which slip an hour across a daylight-saving change).
-        const days = Cal.daysBetween(occ.start, fields.start);
-        const clock = fields.start - Cal.shiftDays(occ.start, days);
-        const move = ms => Cal.shiftDays(ms, days) + clock;
-        const seriesFields = master.rrule
-            ? { ...fields, start: move(master.start), end: move(master.start) + (fields.end - fields.start), exdates: master.exdates.map(move) }
+        // raw milliseconds, which slip an hour across a daylight-saving change),
+        // on the clock of the series' own zone (2.18.0).
+        const move = Cal.seriesMove(occ.start, fields.start, master.allDay || fields.allDay ? "" : master.zone);
+        // Its rule, unchanged, moves with it (2.18.0), or the move is refused
+        // before anything is saved; a rule chosen in the editor is saved as chosen.
+        const rrule = master.rrule && fields.rrule === master.rrule ? Cal.moveRule(master, move) : fields.rrule;
+        if (master.rrule && !rrule && fields.rrule === master.rrule) {
+            throw new Error("This series repeats in a way Maestro can't move to other days. Move only this date, or choose another repeat.");
+        }
+        const shifted = move(master.start) !== master.start;
+        const seriesFields = Cal.isSeries(master)
+            ? { ...fields, rrule, start: move(master.start), end: move(master.start) + (fields.end - fields.start), exdates: master.exdates.map(move),
+                ...(fields.rdates === undefined && shifted && master.rdates.length ? { rdates: master.rdates.map(r => ({ start: move(r.start), end: r.end === null ? null : move(r.end) })) } : {}) }
             : { ...fields, exdates: [] };
         let text = Cal.editResource(occ.resource.text, seriesFields);
         // The series' changed occurrences move with it; the one being edited
         // (if it is one) takes this edit.
-        if (master.rrule && occ.resource.parsed.overrides.length) {
+        if (Cal.isSeries(master) && occ.resource.parsed.overrides.length) {
             text = Cal.moveOverrides(text, move, occ.event.recurrenceId !== null && occ.event.recurrenceId !== undefined ? occ.original : null, { ...fields, rrule: null });
         }
         if (fields.calendar !== occ.resource.calendar) {
@@ -1513,9 +1638,10 @@ async function writeEventChange(occ, fields, scope) {
 
 // Each returns its Undo step: a new event is removed again; a changed one
 // gets its previous text back (only if it's still the version saved here).
-async function putNew(calendar, fields, text = null, name = null) {
+// `like`: the series' text, for one date of it that becomes an event of its own.
+async function putNew(calendar, fields, text = null, name = null, like = "") {
     const uid = name || Cal.uidNew();
-    const body = text || Cal.newResource(`${uid}@ascs`, fields);
+    const body = text || Cal.newResource(`${uid}@ascs`, fields, Date.now(), like);
     const reply = await calRequest("putEvent", calendar, uid, "", body);
     if (reply.status === 412) throw new Error("An event with that id already exists there.");
     if (reply.status >= 300) throw new Error(`The event wasn't saved (${reply.status}).`);
@@ -1580,7 +1706,7 @@ async function rejoinSeries() {
 async function deleteEvent() {
     const occ = calState.editing?.occurrence;
     if (!occ) return;
-    const repeating = Boolean(occ.resource.parsed.master.rrule);
+    const repeating = Cal.isSeries(occ.resource.parsed.master);
     const scope = repeating ? await askScope(occ, "Delete", "Delete") : "all";
     if (!scope) return;
     const title = occ.event.summary || "this event";
@@ -1665,10 +1791,14 @@ $("calCustomHex").addEventListener("input", () => {
     else $("calCustomHex").setAttribute("aria-invalid", String(typed.length > 0));
 });
 
+// A calendar's id from its name. Windows' folder names ignore case, so one
+// differing only in case from an iPhone's is taken; and a device name (NUL,
+// CON) isn't a folder Windows keeps, so it gets "-calendar".
 function calendarIdFor(name) {
-    const base = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "calendar";
+    let base = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "calendar";
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(base)) base = `${base}-calendar`;
     let id = /^[a-z0-9]/.test(base) ? base : `c-${base}`;
-    for (let n = 2; calState.calendars.some(c => c.id === id); n++) id = `${base}-${n}`;
+    for (let n = 2; calState.calendars.some(c => c.id.toLowerCase() === id); n++) id = `${base}-${n}`;
     return id;
 }
 
@@ -1745,6 +1875,7 @@ $("calCountdownForm").addEventListener("submit", event => { event.preventDefault
 // duration, so a start set past the old end can't leave the event inverted.
 // Changing the end sets a new duration.
 ["calStartDate", "calStartTime"].forEach(id => $(id).addEventListener("change", () => { keepEventDuration(); renderSlotPreview(); }));
+$("calStartDate").addEventListener("change", followStartDay);
 ["calEndDate", "calEndTime", "calAllDay"].forEach(id => $(id).addEventListener("change", () => { rememberEventDuration(); renderSlotPreview(); }));
 ["calStartDate", "calStartTime", "calEndDate", "calEndTime"].forEach(id => $(id).addEventListener("input", renderSlotPreview));
 document.querySelectorAll("[data-cal-close]").forEach(b => b.addEventListener("click", closeCalDialogs));
@@ -1828,8 +1959,8 @@ function freshenHomeToday() {
 
 function quickAddCalendar(tag) {
     if (!tag) return { calendar: calState.calendars.find(c => !calPrefs.hidden.has(c.id)) || calState.calendars[0], unknown: false };
-    const match = calState.calendars.find(c => c.id === tag || c.name.toLowerCase() === tag)
-        || calState.calendars.find(c => c.id.startsWith(tag) || c.name.toLowerCase().startsWith(tag));
+    const match = calState.calendars.find(c => c.id.toLowerCase() === tag || c.name.toLowerCase() === tag)
+        || calState.calendars.find(c => c.id.toLowerCase().startsWith(tag) || c.name.toLowerCase().startsWith(tag));
     return match ? { calendar: match, unknown: false } : { calendar: calState.calendars[0], unknown: true };
 }
 
@@ -1891,7 +2022,7 @@ function pinAsCountdown() {
     if (send("SaveAlmanac", lines.join("\n"))) showNotice(`“${name}” pinned as a countdown${yearly ? ", every year" : ""}.`);
 }
 
-// ---- .ics import and export (ASCS shows Windows' file dialogs)
+// ---- .ics import and export (Maestro shows Windows' file dialogs)
 
 function exportCalendar() {
     const calendar = calState.editingCalendar;

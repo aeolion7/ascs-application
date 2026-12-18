@@ -132,14 +132,20 @@ function Start-Build([string]$folder) {
     Start-Process $AhkExe -ArgumentList "`"$(Join-Path $folder 'ASCS.ahk')`"" -WorkingDirectory $folder | Out-Null
 }
 
+# The iPhone's pairing (2.18.0): its server's private key and password hash,
+# kept in this one folder and locked to you.
+$PhoneFolder = 'radicale\phone'
+
 # Copies a data folder without WebView2's caches, its network state (cookies it
-# keeps locked while Maestro runs, and nothing of yours) or the backup status
-# file. Says whether every file copied (Ok) and, from robocopy's error lines,
-# which didn't and why (Problems). -Mirror also removes what the copy lacks.
+# keeps locked while Maestro runs, and nothing of yours), the backup status
+# file or the iPhone's pairing, which stays on this PC alone: pairing again
+# makes a new one. Says whether every file copied (Ok) and, from robocopy's
+# error lines, which didn't and why (Problems). -Mirror also removes what the
+# copy lacks, except the pairing, which a restore leaves as it is.
 function Copy-DataFolder([string]$from, [string]$to, [switch]$Mirror) {
     $mode = if ($Mirror) { '/MIR' } else { '/E' }
     $arguments = @($from, $to, $mode, '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/XF', $StatusFile, '/XD') +
-        $CacheFolders + @(Join-Path $from 'WebView2\EBWebView\Default\Network')
+        $CacheFolders + @((Join-Path $from 'WebView2\EBWebView\Default\Network'), (Join-Path $from $PhoneFolder), (Join-Path $to $PhoneFolder))
     $output = @(& robocopy @arguments)
     $code = $LASTEXITCODE
     $global:LASTEXITCODE = 0
@@ -754,8 +760,8 @@ function Invoke-Try([string[]]$options) {
     Start-Build $target
     Write-Host ''
     Write-Host 'The title bar says TEST BUILD while this is running.'
-    Write-Host 'Notes, settings and calendar changes go to the copy, and are discarded when you end.'
-    Write-Host 'Still real: Windows sounds, controller names, power actions, audio switches, games and arrangements moving your windows.'
+    Write-Host 'Notes, settings, calendar changes and an iPhone pairing go to the copy, and are discarded when you end.'
+    Write-Host 'Still real: Windows sounds, controller names, power actions, audio switches, games, arrangements moving your windows, and the iPhone sync server, its firewall rule and the iPhone.'
     Write-Host 'To go back: maestro try --end'
 }
 
@@ -966,7 +972,7 @@ function Invoke-RestoreData([string[]]$options) {
     if (@(Get-RunningBuilds).Count) { Stop-WithError 'Maestro is running, and nothing was changed. Exit it from its tray icon, then run this again.' }
 
     Write-Host "This puts back your data from $($chosen.When):"
-    Write-Host "  everything in $data is replaced by that copy, secrets file included."
+    Write-Host "  everything in $data is replaced by that copy, secrets file included; the iPhone's pairing stays."
     Write-Host "  Your data as it is now is copied to $backups first."
     Write-TestCopyNote
     if (-not $yes) {
@@ -1359,6 +1365,10 @@ $IsolateFolders = @('lib', 'webview', 'frontend')
 $IsolateGuarded = 'Run|RunWait|ProcessClose|FileDelete|FileRecycle|FileMove|FileCopy|DirDelete|DirMove|DirCopy|DirCreate|FileAppend|FileOpen|IniWrite|IniDelete|WinActivate'
 # DLL calls that lock, sleep or shut down Windows.
 $IsolatePowerCalls = 'LockWorkStation|PowrProf\\SetSuspendState|ExitWindowsEx|InitiateSystemShutdown\w*|InitiateShutdown\w*'
+# DLL calls that start a program (2.18.0: the iPhone's server and its pairing),
+# from any DLL named, and those that open a file by name, which act only inside.
+$IsolateLaunchCalls = '(?:[\w.]+\\)?(?:CreateProcess\w*|WinExec|ShellExecute\w*)'
+$IsolateFileCalls = '(?:[\w.]+\\)?CreateFile\w*'
 # A message that turns the display off (2.11.0): WM_SYSCOMMAND with SC_MONITORPOWER.
 $IsolateDisplayOff = '(?i)(?<![\w.])(PostMessage|SendMessage)\((?=\s*0x0*112\s*,\s*0xF170)'
 # A media key (2.12.0: a routine's step), which would reach the real player.
@@ -1378,6 +1388,8 @@ function Get-IsolateRoot {
 function ConvertTo-IsolatedScript([string]$text, [switch]$Entry, [switch]$Probes, [switch]$Main, [switch]$Drive) {
     $text = [regex]::Replace($text, "(?i)(?<![\w.#`"'])($IsolateGuarded)\(", 'Isolate_$1(')
     $text = [regex]::Replace($text, "(?i)\bDllCall\(\s*`"($IsolatePowerCalls)`"", 'Isolate_Stub("$1"')
+    $text = [regex]::Replace($text, "(?i)\bDllCall\(\s*`"($IsolateLaunchCalls)`"", 'Isolate_Stub("$1"')
+    $text = [regex]::Replace($text, "(?i)\bDllCall\(\s*`"($IsolateFileCalls)`"", 'Isolate_DllFile("$1"')
     $text = [regex]::Replace($text, '(?i)(?<![\w.])Send\((?=\s*ASCS_SoundSwitchKey)', 'Isolate_Stub("Send", ')
     $text = [regex]::Replace($text, $IsolateDisplayOff, 'Isolate_Stub("$1", ')
     $text = [regex]::Replace($text, $IsolateMediaKey, 'Isolate_Stub("Send", ')
@@ -1433,6 +1445,8 @@ function Find-IsolationHazards([string]$folder) {
             # A bare name that isn't called, indexed or assigned to: a built-in passed on.
             @{ In = $code; Pattern = "(?i)(?<![\w.#&$%])($IsolateGuarded)(?![\w(\[.]|[ \t]*[:+\-*/|&^]?=(?!=)|[ \t]+[^\s,)\]])"; What = 'a built-in passed on unguarded' }
             @{ In = $text; Pattern = "(?i)DllCall\(\s*`"($IsolatePowerCalls)`""; What = 'a power call' }
+            @{ In = $text; Pattern = "(?i)DllCall\(\s*`"($IsolateLaunchCalls)`""; What = 'a launch through a DLL call' }
+            @{ In = $text; Pattern = "(?i)DllCall\(\s*`"($IsolateFileCalls)`""; What = 'a file opened through a DLL call' }
             @{ In = $text; Pattern = '(?i)(?<![\w.])Send\(\s*ASCS_SoundSwitchKey'; What = 'the audio switch' }
             @{ In = $text; Pattern = $IsolateDisplayOff; What = 'turning the display off' }
             @{ In = $text; Pattern = $IsolateMediaKey; What = 'a media key' }
@@ -2086,7 +2100,8 @@ own copy of this command, so a release follows the rules it was made with.
 
   try [version | folder]
       Closes Maestro and runs a second checkout (from git worktree) on a copy of
-      your data, including its own calendar. Name a version's checkout by its
+      your data, including its own calendar and iPhone pairing (its iPhone sync
+      server and firewall rule are real). Name a version's checkout by its
       version (2.7.1, or 2.7 for 2.7.0), any other by its folder.
   try --end
       Closes the test build, deletes the copy, and starts your real Maestro.

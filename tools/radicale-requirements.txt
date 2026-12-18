@@ -1,4 +1,4 @@
-# Radicale 3.8.3 and its dependencies for the ASCS calendar (1.8.0).
+# Radicale 3.8.3 and its dependencies for the Maestro calendar (1.8.0).
 # Every file pinned by version and SHA-256, checked against PyPI's published digests on 2026-11-03.
 # Installed by tools\Install-Radicale.ps1 with --require-hashes --only-binary=:all: --no-deps.
 certifi==2026.10.23 --hash=sha256:e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1

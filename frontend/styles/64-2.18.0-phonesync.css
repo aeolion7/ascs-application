@@ -1,0 +1,357 @@
+/* ==========================================================================
+   2.18.0: Preferences › iPhone Sync. It uses the settings fields, switch and
+   rows as they are; only what's new is here. And beside Calendars, on the
+   Calendar page, whether the iPhone has what changed here, and an event
+   called off. Last, a top bar that holds still.
+   ========================================================================== */
+
+.cal-phone {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: var(--t-sub);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cal-phone[hidden] {
+  display: none;
+}
+
+.cal-phone.is-gold {
+  color: var(--brand-gold-text);
+}
+
+.cal-phone.is-burgundy {
+  color: var(--brand-burgundy-text);
+}
+
+/* One column no wider than the module, whatever's inside it. */
+.phone-pair,
+.phone-paired {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+/* This PC's address with Pair beside it; the dropdown as the settings
+   fields draw theirs. */
+.phone-pc-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.phone-pc-row {
+  display: flex;
+  gap: 12px;
+}
+
+/* Its width from the row, not the 100% dropdowns have elsewhere, which would
+   leave Pair outside the module. */
+.phone-pc-row > select {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  min-height: var(--height-control);
+  padding: 0 34px 0 14px;
+  font-size: var(--t-body);
+}
+
+/* With one address there's nothing to choose: the address alone, level with
+   Pair. */
+.phone-pc-only {
+  flex: 1;
+  align-self: center;
+  min-width: 0;
+  color: var(--text-strong);
+  font-size: var(--t-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.phone-pc-row > button {
+  flex: none;
+  min-width: calc(110px * var(--text-scale));
+}
+
+/* What the iPhone's calendar account is given, and what it's paired with:
+   names in a narrow column, values beside them. */
+.phone-facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.phone-facts > div {
+  display: grid;
+  grid-template-columns: calc(96px * var(--text-scale)) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+}
+
+.phone-facts dt {
+  color: var(--text-soft);
+  font-size: var(--t-sub);
+}
+
+.phone-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-strong);
+  font-size: var(--t-body);
+  overflow-wrap: anywhere;
+}
+
+/* The copy button sits on the address's line without making it taller. */
+.phone-facts dd .icon-action {
+  align-self: center;
+  margin-block: -6px;
+}
+
+/* Allow… or Put right… goes under what the firewall says. */
+#phoneFirewallButton {
+  margin-top: 6px;
+}
+
+#phoneFirewall {
+  flex-basis: 100%;
+}
+
+#phoneFingerprintOpen {
+  font-size: var(--t-sub);
+}
+
+/* The module's dialogs: the certificate's fingerprint and the refused changes. */
+:root .help-dialog.phone-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: min(calc(640px * var(--text-scale)), calc(100vw - 96px));
+  max-height: calc(100vh - 160px);
+}
+
+/* The fingerprint as iOS shows it, four lines of 8 pairs, to compare by eye. */
+.phone-fingerprint {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-strong);
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: var(--t-module);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The iPhone's changes its server refused: a button in the module's heading
+   row, which is as tall without it, opens a dialog that lists them by event. A
+   long list scrolls between the advice and Dismiss. */
+#phoneRefusedOpen {
+  color: var(--brand-burgundy-text);
+}
+
+.phone-refused ul {
+  display: grid;
+  gap: 14px;
+  min-height: 0;
+  margin: 0 0 0 -4px;
+  padding: 4px 12px 4px 4px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.phone-refused li {
+  display: grid;
+  gap: 2px;
+  color: var(--text-soft);
+  font-size: var(--t-body);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.phone-refused strong {
+  color: var(--text-strong);
+}
+
+.phone-refused small {
+  font-size: var(--t-sub);
+}
+
+/* Why Dismiss didn't work, in the room beside it. */
+.phone-refused-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+}
+
+.phone-refused-foot p {
+  flex: 1;
+  margin: 0;
+  color: var(--brand-burgundy-text);
+  font-size: var(--t-sub);
+}
+
+.phone-refusals {
+  margin: 0;
+  color: var(--brand-gold-text);
+  font-size: var(--t-sub);
+  line-height: 1.45;
+}
+
+/* Why the last request didn't work, under what was pressed, until the next. */
+.phone-problem {
+  margin: 0;
+  color: var(--brand-burgundy-text);
+  font-size: var(--t-sub);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* Waiting for something in gold, something wrong in burgundy, as the
+   attention list says them. */
+#prefPhone .is-gold {
+  color: var(--brand-gold-text);
+}
+
+#prefPhone .is-burgundy {
+  color: var(--brand-burgundy-text);
+}
+
+.phone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* An event called off (STATUS:CANCELLED): struck through, in a softer color. */
+.cal-chip.is-cancelled span,
+.cal-agenda-row.is-cancelled strong {
+  color: #a4a9bb;
+  text-decoration: line-through;
+}
+
+/* ---- The top bar holds still ----
+   What comes and goes by itself moves nothing else. The metronome's chip is
+   last of what's beside the page's name, and the attention button is first of
+   the buttons, so they grow toward each other into the bar's empty part. */
+
+/* "Saved at 2:32 PM" is shorter than the message it replaces, whose room is
+   kept, or the metronome's chip would move at every save. */
+.title-status-room {
+  display: grid;
+  flex: 0 1 auto;
+  grid-template-columns: minmax(0, auto);
+  justify-items: start;
+  min-width: 0;
+}
+
+.title-status-room:has(> [hidden]) {
+  display: none;
+}
+
+/* A long message ends in an ellipsis within the room there is. */
+.title-status-room > .title-status {
+  max-width: min(50vw, 100%);
+}
+
+.title-status-room::after {
+  content: attr(data-room);
+  height: 0;
+  overflow: hidden;
+  max-width: 100%;
+  /* As wide as .title-status: its padding and border, and the dot's 18px. */
+  padding: 0 15px 0 33px;
+  font-size: var(--t-sub);
+  white-space: nowrap;
+  visibility: hidden;
+}
+
+/* Done is shorter than Arrange, and the attention button is beside it. */
+:root #arrangeButton {
+  display: inline-grid;
+  align-content: center;
+  justify-items: center;
+}
+
+:root #arrangeButton::after {
+  content: "Arrange";
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+/* A layout with a long name gives way before anything overlaps. */
+:root .layout-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(480px * var(--text-scale));
+}
+
+:root .layout-chip > svg,
+:root .layout-chip-auto {
+  flex: none;
+}
+
+#homeLayoutName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* While the metronome's chip shows, what's beside the page's name takes no
+   more than leaves room for the chip and the attention button, whichever comes
+   first: the window, less what the rest of the bar takes at its widest date
+   and at this text size. The search box takes its width from the window too,
+   not from what's beside it. */
+:root .titlebar-drag:has(> .metro-chip:not([hidden])) > .layout-chip {
+  max-width: min(480px * var(--text-scale), 100vw - 1340px - 680px * var(--text-scale));
+}
+
+.titlebar-drag:has(> .metro-chip:not([hidden])) > .title-status-room {
+  max-width: calc(100vw - 1290px - 690px * var(--text-scale));
+}
+
+/* Below about 2400 px there isn't room for every word: the metronome's chip
+   then says the tempo alone, and the attention button its number alone. The
+   words stay for screen readers. */
+@media (max-width: 2380px) {
+  .titlebar-drag:has(> .metro-chip:not([hidden])) .metro-chip-words,
+  .titlebar-drag:has(> .metro-chip:not([hidden])) .layout-chip-words,
+  .titlebar-drag:has(> .metro-chip:not([hidden])) ~ .attention-button .attention-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  :root .titlebar-drag:has(> .metro-chip:not([hidden])) > .layout-chip {
+    max-width: max(136px * var(--text-scale), 100vw - 1345px - 485px * var(--text-scale));
+  }
+
+  .titlebar-drag:has(> .metro-chip:not([hidden])) > .title-status-room {
+    max-width: max(180px * var(--text-scale), 100vw - 1284px - 500px * var(--text-scale));
+  }
+}
+
+@media (max-width: 2080px) {
+  .layout-chip-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Narrower than this, it's an icon (26-2.0.0-shell.css). */
+@media (min-width: 1811px) {
+  .titlebar-command {
+    flex: none;
+    width: min(440px, 100vw - 1546px);
+  }
+}
