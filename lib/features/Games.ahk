@@ -625,19 +625,29 @@ SteamCover(steam, appid) {
     return cover
 }
 
-; Names from appinfo.vdf, read once per version of that file; app ids asked
-; for later are looked up again only when the file changes.
+; Names from Steam's app cache. Since Steam's November 2026 client it is 256
+; shards in appcache\appinfo, and appinfo.vdf is gone; only the shards holding
+; a wanted app are read. An app is read again only when its file's stamp changes.
 CachedSteamAppNames(steam, wanted) {
-    static stamp := "", names := Map(), tried := Map()
-    path := steam "\appcache\appinfo.vdf"
-    current := FileStamp(path)
-    if (current != stamp)
-        stamp := current, names := Map(), tried := Map()
-    missing := Map()
-    for appid in wanted
-        if !tried.Has(appid)
-            missing[appid] := true
-    if (missing.Count && current != "missing") {
+    static names := Map(), tried := Map()
+    sharded := InStr(FileExist(steam "\appcache\appinfo"), "D")
+    byPath := Map(), stamps := Map()
+    for appid in wanted {
+        path := sharded ? steam "\appcache\appinfo\appinfo_" SteamAppInfoShard(appid) ".vdf" : steam "\appcache\appinfo.vdf"
+        if !stamps.Has(path)
+            stamps[path] := FileStamp(path)
+        if (tried.Has(appid) && tried[appid] = stamps[path])
+            continue
+        if names.Has(appid)
+            names.Delete(appid)
+        tried[appid] := stamps[path]
+        if (stamps[path] = "missing")
+            continue
+        if !byPath.Has(path)
+            byPath[path] := Map()
+        byPath[path][appid] := true
+    }
+    for path, missing in byPath {
         try {
             buffer := FileRead(path, "RAW")
             for appid, name in ParseSteamAppNames(buffer, buffer.Size, missing)
@@ -645,10 +655,12 @@ CachedSteamAppNames(steam, wanted) {
         } catch as err {
             WriteLog("Games: Steam app names unreadable: " err.Message)
         }
-        for appid in missing
-            tried[appid] := true
     }
-    return names
+    found := Map()
+    for appid in wanted
+        if names.Has(appid)
+            found[appid] := names[appid]
+    return found
 }
 
 SteamRunningAppId() {

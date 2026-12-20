@@ -1,8 +1,8 @@
 "use strict";
 // The Podium (2.0.0): modules you can glance at or act on, each opening
 // its page. It reads the state the other pages keep, and asks for nothing new
-// beyond what they already ask for. RetroAchievements is never requested from
-// here: progress shows once the Games page has loaded it.
+// beyond what they already ask for. From RetroAchievements it asks only for the
+// record of the game Now Playing shows (2.19.0), for its time on every device.
 
 let homeTimer = null;
 
@@ -75,6 +75,130 @@ function gamesNowActions(lead, game, title, progress) {
     return actions;
 }
 
+// Last Played's buttons (2.19.0): Play, then the game's achievements, its notes
+// and its file; Home opens Games for the achievements. A game Maestro can't
+// launch has no known file either.
+function lastPlayedActions(view, last, progress, tall) {
+    const actions = element("div", "home-now-actions");
+    if (last.launchable) actions.append(playButton(last, "primary"));
+    if (progress?.possible) {
+        actions.append(homeButton("Achievements", "secondary", () => {
+            if (view === "home") navigate("games");
+            showGameAchievements(progress);
+        }));
+    }
+    // The Podium one square tall: two tall, the notes are in the module itself,
+    // and Games has its own Notes module beside it.
+    if (view === "home" && !tall && Games.gameNoteKey(last.title)) {
+        const notes = homeButton("Notes", "secondary", () => openGameNote(last.title));
+        notes.title = "Open this game's notes in Quick Notes";
+        actions.append(notes);
+    }
+    if (last.launchable && last.emulator !== "pso") {
+        const show = homeButton(last.emulator === "steam" ? "Open folder" : "Show file", "secondary", () => send("ShowGameFile", last.id));
+        show.classList.add("home-now-end");
+        actions.append(show);
+    }
+    return actions;
+}
+
+// Last Played's figures, in Now Playing's stats row. Dolphin keeps no time of
+// play: its date is when its cache of the game last changed, so no time is shown.
+// Sessions show on Games only, as Now Playing's do: Home's row is narrower.
+function lastPlayedStats(last, detailed, raGame) {
+    const stats = element("div", "home-now-stats");
+    const stat = (label, value) => {
+        const span = element("span");
+        span.append(element("small", "", label), element("strong", "", value));
+        stats.append(span);
+        return span;
+    };
+    const dolphin = last.emulator === "dolphin";
+    const when = stat("Last played", Games.formatPlayedAt(last.last, { dateOnly: dolphin }));
+    if (dolphin) when.title = "Dolphin doesn't record when a game was played: this is the day its cache of the game last changed";
+    appendPlayTimes(stats, last, raGame);
+    if (detailed && last.plays) stat("Sessions", String(last.plays));
+    return stats;
+}
+
+// A game's time in Now Playing's stats row (2.19.0): its emulator's total, or
+// beside it RetroAchievements' total from every device, which includes it.
+function appendPlayTimes(stats, game, raGame) {
+    const { here, all } = Games.playTimes(game, raGame?.playtime);
+    const stat = (label, seconds, tip) => {
+        const span = element("span");
+        span.append(element("small", "", label), element("strong", "", Games.formatDuration(seconds)));
+        if (tip) span.title = tip;
+        stats.append(span);
+    };
+    if (!all) {
+        if (here) stat("All time", here);
+        return;
+    }
+    if (here) stat("This PC", here, `What ${Games.EMULATORS[game.emulator] || "the emulator"} recorded on this PC`);
+    stat("All devices", all, "What RetroAchievements recorded on every device, this PC included");
+}
+
+// A game's RetroAchievements record (API_GetGameInfoAndUserProgress), parsed
+// once for each reply, for as long as the reply is kept.
+const parsedRaGames = new Map();
+function raGameRecord(progress) {
+    const raw = progress?.id ? gamesState.ra.games.get(progress.id) : null;
+    if (!raw) return null;
+    const kept = parsedRaGames.get(progress.id);
+    if (kept?.raw === raw) return kept.game;
+    parsedRaGames.forEach((_, id) => { if (!gamesState.ra.games.has(id)) parsedRaGames.delete(id); });
+    const game = Games.parseRaGame(raw);
+    parsedRaGames.set(progress.id, { raw, game });
+    return game;
+}
+
+// When the last game was last played, as RetroAchievements or its emulator
+// says, whichever is later.
+function lastPlayedAt(last, progress) {
+    const times = [Games.parseRaTime(progress?.last)?.getTime(), Games.parseLocal(last.last)?.getTime()].filter(Number.isFinite);
+    return times.length ? new Date(Math.max(...times)) : null;
+}
+
+function nowProgressBar(progress, sessionCount = 0) {
+    const bar = element("div", "home-now-progress");
+    const track = element("span", `home-bar${progress.mastered ? " is-mastered" : ""}`);
+    const fill = element("b");
+    fill.style.width = `${progress.percent}%`;
+    track.append(fill);
+    const label = progress.mastered ? "Mastered" : `${progress.achieved} of ${progress.possible} achievements`;
+    const caption = element("small", "", sessionCount ? `${label} · ${sessionCount} last session` : label);
+    if (sessionCount) caption.title = "Unlocked in the last session: the newest unlocks, each within two hours of the next";
+    bar.append(track, caption);
+    return bar;
+}
+
+// Last Played on Games (2.19.0): where RetroAchievements last saw the game, and
+// beside it the badges of the last session's unlocks, on the one line Now
+// Playing gives the game's report, so the module keeps its height.
+function lastPlayedReport(last, sessionUnlocks) {
+    const row = element("div", "home-now-report");
+    const data = Games.parseRetroAchievements(gamesState.ra.summary, gamesState.ra.recent);
+    if (data.presence && Games.titleKey(data.lastGame) === Games.titleKey(last.title)) {
+        const presence = element("p", "home-now-presence", data.presence);
+        const when = Games.raWhen(data.presenceDate, weatherZone());
+        presence.title = when ? `Where RetroAchievements last saw you, ${when}: ${data.presence}` : `Where RetroAchievements last saw you: ${data.presence}`;
+        row.append(presence);
+    }
+    if (sessionUnlocks.length) {
+        const badges = element("div", "home-now-session");
+        const shown = sessionUnlocks.slice(0, 8);
+        shown.forEach(item => {
+            const badge = raImage(item.badge, "ra-badge");
+            badge.title = `${item.title} (${item.points})`;
+            badges.append(badge);
+        });
+        requestRaImages(shown.map(item => item.badge));
+        row.append(badges);
+    }
+    return row.childElementCount ? [row] : [];
+}
+
 // The game running with its clocks, or the last game played. The same module on
 // Home and Games: Games adds the sessions count and what the game itself reports.
 function drawNowPlaying(panel, view, { headingId, open, actions, detailed = false }) {
@@ -85,14 +209,21 @@ function drawNowPlaying(panel, view, { headingId, open, actions, detailed = fals
     const name = lead ? (lead.emulator === "steam" || lead.emulator === "pso" ? lead.title : Games.gameFromWindowTitle(lead.emulator, lead.title)) : "";
     const last = lead ? null : Games.sortGames(gamesState.items.filter(item => item.last && item.installed !== false), "recent")[0] ?? null;
     const shown = game || last;
-    const progress = game ? raProgressFor(game) : null;
+    const progress = shown ? raProgressFor(shown) : null;
+    const raGame = raGameRecord(progress);
 
     const tall = view === "home" && tallness("now") > 1;
-    const signature = JSON.stringify([playing, game?.id, game?.seconds, last?.id, shown ? gamesState.covers.has(shown.id) : false, progress?.achieved, progress?.possible, gamesState.loaded, detailed ? gamesState.ra.updatedAt : 0,
-        tall, tall && progress?.id ? gamesState.ra.games.has(progress.id) : false]);
+    const signature = JSON.stringify([playing, game?.id, game?.seconds, last && [last.id, last.last, last.seconds, last.plays, last.launchable],
+        shown ? gamesState.covers.has(shown.id) : false, progress?.achieved, progress?.possible, progress?.mastered, progress?.last, gamesState.loaded,
+        detailed ? gamesState.ra.updatedAt : 0, tall, raGame ? [raGame.playtime, raGame.earned, raGame.earnedHardcore, raGame.achievements.length] : 0]);
     if (panel.dataset.signature === signature) return;
     panel.dataset.signature = signature;
-    if (shown && $(view).classList.contains("active")) requestCovers([shown]);
+    // The game's RetroAchievements record (2.19.0): its time on every device,
+    // its unlock dates and its next achievement; asked again once it's played.
+    if (shown && $(view).classList.contains("active")) {
+        requestCovers([shown]);
+        askRaRecord(progress, shown);
+    }
 
     const copy = element("div", "home-now-copy");
     const head = element("div", "module-head");
@@ -134,12 +265,17 @@ function drawNowPlaying(panel, view, { headingId, open, actions, detailed = fals
         return;
     }
 
+    // Last Played (2.19.0) is laid out as Now Playing is, with the last game's
+    // own figures: when, all time, sessions, its achievements and its notes.
     if (!lead) {
-        copy.append(element("strong", "home-now-name", Games.displayTitle(last.title)),
-            element("p", "home-now-meta", [gameMeta(last, ["emulator", "last"]), last.seconds ? `${Games.formatDuration(last.seconds)} in all` : ""].filter(Boolean).join(" · ")));
-        const buttons = element("div", "home-now-actions");
-        if (last.launchable) buttons.append(playButton(last, "primary"));
-        copy.append(buttons);
+        const meta = element("p", "home-now-meta", gameMeta(last, ["emulator", "system"]));
+        meta.title = meta.textContent;
+        copy.append(element("strong", "home-now-name", Games.displayTitle(last.title)), meta, lastPlayedStats(last, detailed, raGame));
+        const session = raGame ? Games.lastSessionUnlocks(raGame, lastPlayedAt(last, progress)) : [];
+        if (progress?.possible) copy.append(nowProgressBar(progress, session.length));
+        if (detailed) copy.append(...lastPlayedReport(last, session));
+        copy.append(lastPlayedActions(view, last, progress, tall));
+        if (tall) copy.append(...nowPlayingMore(last, last.title, progress));
         return;
     }
 
@@ -159,11 +295,7 @@ function drawNowPlaying(panel, view, { headingId, open, actions, detailed = fals
         session.append(element("small", "", "This session"), clock);
         stats.append(session);
     }
-    if (game?.seconds) {
-        const total = element("span");
-        total.append(element("small", "", "All time"), element("strong", "", Games.formatDuration(game.seconds)));
-        stats.append(total);
-    }
+    if (game) appendPlayTimes(stats, game, raGame);
     if (detailed && game?.plays) {
         const sessions = element("span");
         sessions.append(element("small", "", "Sessions"), element("strong", "", String(game.plays)));
@@ -171,15 +303,7 @@ function drawNowPlaying(panel, view, { headingId, open, actions, detailed = fals
     }
     copy.append(stats);
 
-    if (progress?.possible) {
-        const bar = element("div", "home-now-progress");
-        const track = element("span", `home-bar${progress.mastered ? " is-mastered" : ""}`);
-        const fill = element("b");
-        fill.style.width = `${progress.percent}%`;
-        track.append(fill);
-        bar.append(track, element("small", "", progress.mastered ? "Mastered" : `${progress.achieved} of ${progress.possible} achievements`));
-        copy.append(bar);
-    }
+    if (progress?.possible) copy.append(nowProgressBar(progress));
 
     if (detailed && game) {
         const data = Games.parseRetroAchievements(gamesState.ra.summary, gamesState.ra.recent);
@@ -195,13 +319,13 @@ function drawNowPlaying(panel, view, { headingId, open, actions, detailed = fals
     tickNowPlaying();
 }
 
-// Now Playing two squares tall (2.9.0): the game's next achievement, when
-// Games has already loaded the game's list (the Podium asks RetroAchievements
-// for nothing), and the game's notes, to write in while playing.
+// Now Playing two squares tall (2.9.0): the game's next achievement, once its
+// record has come (the Podium asks for it since 2.19.0), and the game's notes,
+// to write in while playing.
 function nowPlayingMore(game, name, progress) {
     const parts = [];
-    const raw = progress?.id ? gamesState.ra.games.get(progress.id) : null;
-    const next = raw ? Games.nextUp(Games.parseRaGame(raw)) : null;
+    const record = raGameRecord(progress);
+    const next = record ? Games.nextUp(record) : null;
     if (next) {
         const target = element("div", "home-now-next");
         const body = element("div", "ra-item-body");

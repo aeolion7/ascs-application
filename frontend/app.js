@@ -462,6 +462,8 @@ function handleWebMessage(event) {
             while (games.size > 30) games.delete(games.keys().next().value);
             gamesState.ra.gameErrors.delete(Number(kind.slice(5)));
             renderAchievements();
+            renderNowPlaying();         // 2.19.0: its time on every device, and last session's unlocks
+            gameRecordArrived(Number(kind.slice(5)));
         } else if (kind === "unlocks") {
             gamesState.ra.unlocks = rest.join("\n");
             gamesState.ra.unlocksError = "";

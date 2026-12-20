@@ -22,6 +22,14 @@
     equal("played last year", G.formatLastPlayed("2025-12-01T00:00:00", now), "Dec 1, 2025");
     equal("never played", G.formatLastPlayed("", now), "");
     equal("malformed date", G.formatLastPlayed("yesterday", now), "");
+    // 2.19.0: Last Played's own date and time
+    equal("played at: this year, day and time", G.formatPlayedAt("2026-10-30T21:40:05", { now }), "Fri, Oct 30, 9:40 PM");
+    equal("played at: another year gets its year, not its weekday", G.formatPlayedAt("2025-12-16T09:05:00", { now }), "Dec 16, 2025, 9:05 AM");
+    equal("played at: another year's day alone", G.formatPlayedAt("2025-12-16T09:05:00", { now, dateOnly: true }), "Dec 16, 2025");
+    equal("played at: the day alone", G.formatPlayedAt("2026-10-30T21:40:05", { now, dateOnly: true }), "Fri, Oct 30");
+    equal("played at: a date with no time", G.formatPlayedAt("2026-08-29", { now, dateOnly: true }), "Sat, Aug 29");
+    equal("played at: nothing for nothing", G.formatPlayedAt("", { now }), "");
+    equal("played at: malformed", G.formatPlayedAt("10/30/2026 9:40 PM", { now }), "");
 
     equal("tags dropped for display", G.displayTitle("Super Paper Mario (Europe) (En,Fr,De,Es,It) (Rev 1)"), "Super Paper Mario");
     equal("dump tags dropped", G.displayTitle("Super Mario 64 (U) [!]"), "Super Mario 64");
@@ -182,6 +190,35 @@
     equal("ra game: an unknown type is none", hostile.type, "");
     equal("ra game: a date that isn't a date is dropped", hostile.earned, "");
     equal("ra game: rarity", Math.round(raGame.achievements[1].rarity), 10);
+    // 2.19.0: the time on every device, and the last session's unlocks
+    equal("ra game: no play time is 0", raGame.playtime, 0);
+    equal("ra game: play time in seconds", G.parseRaGame(JSON.stringify({ ID: 1, UserTotalPlaytime: 50400 })).playtime, 50400);
+    equal("ra game: play time from a string", G.parseRaGame(JSON.stringify({ ID: 1, UserTotalPlaytime: "3600" })).playtime, 3600);
+    equal("ra game: junk play time is 0", G.parseRaGame(JSON.stringify({ ID: 1, UserTotalPlaytime: -5 })).playtime, 0);
+    equal("play times: an emulator's and every device's, apart", JSON.stringify(G.playTimes({ emulator: "retroarch", seconds: 15944 }, 50400)), '{"here":15944,"all":50400}');
+    equal("play times: none from RetroAchievements", JSON.stringify(G.playTimes({ emulator: "dolphin", seconds: 600 }, 0)), '{"here":600,"all":0}');
+    equal("play times: Steam's already counts every device", G.playTimes({ emulator: "steam", seconds: 600 }, 9000).all, 0);
+    equal("play times: never timed here", JSON.stringify(G.playTimes({ emulator: "pcsx2" }, 7200)), '{"here":0,"all":7200}');
+    equal("play times: junk", JSON.stringify(G.playTimes(null, "lots")), '{"here":0,"all":0}');
+    const unlocked = (id, date, hardcore = date) => ({ id, title: `A${id}`, earned: date, earnedHardcore: hardcore });
+    const sessionGame = { achievements: [
+        unlocked(1, "2026-11-09 18:00:00"),
+        unlocked(2, "2026-11-09 20:30:00"),
+        unlocked(3, "2026-11-09 21:15:00", ""),
+        unlocked(4, "2026-11-08 10:00:00", "2026-11-09 22:05:00"),
+        { id: 5, title: "Locked", earned: "", earnedHardcore: "" }
+    ] };
+    const endedAt = new Date(Date.UTC(2026, 10, 9, 22, 30));
+    const ids = list => list.map(item => item.id).join();
+    equal("last session: newest first, each within two hours of the next", ids(G.lastSessionUnlocks(sessionGame, endedAt)), "4,3,2");
+    equal("last session: a hardcore unlock later than the softcore one counts by the later", G.lastSessionUnlocks(sessionGame, endedAt)[0].id, 4);
+    equal("last session: a wider gap takes in more", ids(G.lastSessionUnlocks(sessionGame, endedAt, { gapHours: 3 })), "4,3,2,1");
+    equal("last session: none when the newest is long before it ended", ids(G.lastSessionUnlocks(sessionGame, new Date(Date.UTC(2026, 10, 10, 12)))), "");
+    equal("last session: none without an end", ids(G.lastSessionUnlocks(sessionGame, null)), "");
+    equal("last session: none unlocked", ids(G.lastSessionUnlocks({ achievements: [{ id: 5, earned: "", earnedHardcore: "" }] }, endedAt)), "");
+    equal("last session: junk", ids(G.lastSessionUnlocks(null, endedAt)), "");
+    equal("RA presence date", G.parseRetroAchievements(JSON.stringify({ RichPresenceMsg: "Level 3", RichPresenceMsgDate: "2026-11-09 21:40:00" }), "[]").presenceDate, "2026-11-09 21:40:00");
+    equal("RA presence date that isn't one", G.parseRetroAchievements(JSON.stringify({ RichPresenceMsgDate: "soon" }), "[]").presenceDate, "");
     equal("ra game: not JSON", G.parseRaGame("<html>"), null);
     equal("ra game: an array", G.parseRaGame("[]"), null);
     equal("ra filter: locked", G.filterRaAchievements(raGame.achievements, "locked").map(a => a.id).join(), "2,3,4");

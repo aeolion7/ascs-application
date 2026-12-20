@@ -2028,16 +2028,19 @@ HidKeyIds(instanceKey) {
     return 0
 }
 
-; Steam's appcache\appinfo.vdf (binary, formats v28 and v29): the names of
-; the apps in "wanted" (a Map of app id strings), read from each app's
-; appinfo > common > name. Other apps are skipped by their recorded size, so
-; only the wanted entries are walked. Everything is bounds-checked; a damaged
-; file just yields fewer names.
+; Steam's appcache\appinfo.vdf (binary, formats v28 and v29), or since Steam's
+; November 2026 client one of its shards, appcache\appinfo\appinfo_XX.vdf
+; (format 0x2A): the names of the apps in "wanted" (a Map of app id strings),
+; read from each app's appinfo > common > name. Other apps are skipped by their
+; recorded size, so only the wanted entries are walked. Everything is
+; bounds-checked; a damaged file just yields fewer names.
 ParseSteamAppNames(buffer, size, wanted) {
     names := Map()
     if (size < 16 || size > 400000000)
         return names
     magic := NumGet(buffer, 0, "UInt")
+    if (magic = 0x0756442A)
+        return ParseSteamAppShardNames(buffer, size, wanted)
     if (magic != 0x07564429 && magic != 0x07564428)
         return names
     v29 := magic = 0x07564429
@@ -2077,6 +2080,64 @@ ParseSteamAppNames(buffer, size, wanted) {
         position += 8 + length
     }
     return names
+}
+
+; One shard of the 0x2A format: a 44-byte header (magic, universe, shard,
+; shard count, app count, index size, string count, string table size, data
+; size, two CRCs), then the index (per app: id, data offset, data size, summary
+; size, and the summary), the string table, and the data (per app: a 20-byte
+; hash, then binary KeyValues whose keys index the string table, as in v29).
+ParseSteamAppShardNames(buffer, size, wanted) {
+    names := Map()
+    if (size < 44)
+        return names
+    appCount := NumGet(buffer, 16, "UInt"), indexSize := NumGet(buffer, 20, "UInt")
+    stringCount := NumGet(buffer, 24, "UInt"), tableSize := NumGet(buffer, 28, "UInt")
+    dataSize := NumGet(buffer, 32, "UInt")
+    tableStart := 44 + indexSize, dataStart := tableStart + tableSize, dataEnd := dataStart + dataSize
+    if (dataEnd > size)
+        return names
+    nameKey := -1, commonKey := -1, cursor := tableStart
+    Loop Min(stringCount, 1000000) {
+        text := ReadCString(buffer, dataStart, &cursor)
+        if (text = "")
+            break
+        if (text == "name")
+            nameKey := A_Index - 1
+        else if (text == "common")
+            commonKey := A_Index - 1
+        if (nameKey >= 0 && commonKey >= 0)
+            break
+    }
+    if (nameKey < 0 || commonKey < 0)
+        return names
+    position := 44
+    Loop Min(appCount, 1000000) {
+        if (position + 16 > tableStart)
+            break
+        appid := NumGet(buffer, position, "UInt")
+        start := dataStart + NumGet(buffer, position + 4, "UInt")
+        length := NumGet(buffer, position + 8, "UInt")
+        position += 16 + NumGet(buffer, position + 12, "UInt")
+        if (!wanted.Has(String(appid)) || length <= 20 || start + length > dataEnd)
+            continue
+        name := SteamCommonName(buffer, start + 20, start + length, true, nameKey, commonKey)
+        if (name != "")
+            names[String(appid)] := SubStr(name, 1, 160)
+    }
+    return names
+}
+
+; The shard an app's record is kept in, as its file's two hex digits: the low
+; byte of MurmurHash3's 32-bit finalizer of the app id.
+SteamAppInfoShard(appid) {
+    h := Integer(appid) & 0xFFFFFFFF
+    h ^= h >> 16
+    h := (h * 0x85EBCA6B) & 0xFFFFFFFF
+    h ^= h >> 13
+    h := (h * 0xC2B2AE35) & 0xFFFFFFFF
+    h ^= h >> 16
+    return Format("{:02x}", h & 0xFF)
 }
 
 ; A null-terminated UTF-8 string at cursor (moved past it); "" if none.

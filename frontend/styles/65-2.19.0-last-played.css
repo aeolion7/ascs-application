@@ -1,0 +1,46 @@
+/* 2.19.0: Games › Playing at 1700 px and narrower, where the modules stack in
+   three rows: Now Playing (or Last Played) takes the height its content needs,
+   and the two rows below share the rest, each module scrolling inside itself.
+   Two even rows had squeezed the first two and cut off the module's figures.
+   It holds Now Playing's height with the game's own report under the bar, so
+   a game starting or stopping doesn't move the rows below. */
+
+@media (min-width: 1101px) and (max-width: 1700px) {
+  :root .games-playing {
+    grid-template-rows: auto repeat(2, minmax(0, 1fr));
+  }
+
+  :root .games-playing > .games-now {
+    min-height: calc(412px * var(--text-scale));
+  }
+}
+
+/* Last Played on Games: where RetroAchievements last saw the game, and the
+   badges of the last session's unlocks, on one line, as tall as the line of
+   text Now Playing has there. */
+.home-now-report {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.home-now-report .home-now-presence {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-now-session {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  margin-left: auto;
+}
+
+:root .home-now-session .ra-image {
+  width: 26px;
+  height: 26px;
+}

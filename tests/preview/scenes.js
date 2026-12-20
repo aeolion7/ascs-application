@@ -94,8 +94,12 @@ const PreviewScenes = (() => {
         const award = (type, extra, id, title, when) => ({ AwardedAt: when, Title: title, ConsoleName: "PlayStation", ImageIcon: `/Images/${id}.png`, AwardType: type, AwardData: id, AwardDataExtra: extra });
         const earnedAchievement = (id, title, points, date, awarded) => ({ ID: id, Title: title, Description: "Earned along the way.", Points: points, TrueRatio: points * 2, BadgeName: String(id), DisplayOrder: id, NumAwarded: awarded, DateEarned: date, DateEarnedHardcore: date });
         const lockedAchievement = (id, title, points, type, awarded) => ({ ID: id, Title: title, Description: "Reach the next town and open the gate to the ice cave.", Points: points, TrueRatio: points * 2, BadgeName: String(id), DisplayOrder: id, NumAwarded: awarded, type });
-        say("RA\ngame:11\n" + JSON.stringify({ ID: 11, Title: "Brave Fencer Musashi", ConsoleName: "PlayStation", ImageIcon: "/Images/11.png", NumDistinctPlayers: 1000, Achievements: {
+        // 2.19.0: 14 hours on every device, and two unlocks in the session that
+        // ended Nov 9, 9:40 PM (Last Played's scenes), a session's gap apart.
+        say("RA\ngame:11\n" + JSON.stringify({ ID: 11, Title: "Brave Fencer Musashi", ConsoleName: "PlayStation", ImageIcon: "/Images/11.png", NumDistinctPlayers: 1000, UserTotalPlaytime: 50400, Achievements: {
             1: earnedAchievement(1, "First Steps", 5, "2026-11-08 09:20:00", 800),
+            7: earnedAchievement(7, "Into the Ice Cave", 10, "2026-11-10 01:30:00", 500),
+            8: earnedAchievement(8, "Frozen Solid", 25, "2026-11-10 02:20:00", 120),
             2: { ...earnedAchievement(2, "Hidden Cellar", 25, "2026-11-01 20:15:00", 40), DateEarnedHardcore: "" },
             6: { ...earnedAchievement(6, "Second Wind", 10, "2026-10-20 18:02:00", 400), DateEarnedHardcore: "2026-11-07 21:40:00" },
             3: lockedAchievement(3, "Keeper of the Keys", 10, "progression", 620),
@@ -300,6 +304,17 @@ const PreviewScenes = (() => {
         renderHomeToday();
     }
     const homeLive = () => live();
+    // 2.19.0: Last Played with the given game last, changed as asked; "alone"
+    // leaves it the only game played, so an older date can be the last.
+    const lastPlayed = (view, id, changes = {}, { heights = null, alone = false } = {}) => {
+        baseData();
+        if (view === "home") homeData(); else gamesData();
+        navigate(view);
+        if (heights) showHomeLayout({ ...MaestroHomeLayout.defaults(), heights: { ...MaestroHomeLayout.defaults().heights, ...heights } });
+        if (alone) gamesState.items.forEach(item => { item.last = ""; });
+        Object.assign(gamesState.items.find(item => item.id === id), { last: "2026-11-09T21:40:00", ...changes });
+        live([]);
+    };
 
     // 2.15.0: the Podium with the Printer module beside Today, sized as asked, and a
     // report as the helper writes it (changes laid over a print of four named
@@ -1072,6 +1087,22 @@ const PreviewScenes = (() => {
             say({ type: "printer", state: "notSetUp", message: "Add your printer under [Printer] in secrets.ini: Host, Serial, AccessCode and Fingerprint." });
         },
         "home-idle": () => { baseData(); homeData(); navigate("home"); live([]); },
+        // 2.19.0: Last Played as Now Playing: two tall (Next up and notes); a mastered
+        // Dolphin game (its day alone); a Steam game from another year with no
+        // achievements, also two tall; a game Maestro can't launch, never timed.
+        "home-last-tall": () => lastPlayed("home", "ra:1", {}, { heights: { now: 2 } }),
+        "home-last-mastered": () => lastPlayed("home", "gc:GM8E01", { plays: 0 }),
+        "home-last-steam": () => lastPlayed("home", "st:400", { plays: 0, last: "2025-12-28T22:15:00" }, { alone: true }),
+        "home-last-steam-tall": () => lastPlayed("home", "st:400", { plays: 0, last: "2025-12-28T22:15:00" }, { alone: true, heights: { now: 2 } }),
+        "home-last-unlaunchable": () => lastPlayed("home", "ps2:SLUS-21", { plays: 0, seconds: 0, launchable: false }),
+        // The widest figures: another year's date, a long total and many sessions.
+        "home-last-longest": () => lastPlayed("home", "ra:2", { last: "2025-12-28T22:15:00", seconds: 4445928, plays: 1999 }, { alone: true }),
+        "games-last-longest": () => lastPlayed("games", "ra:2", { last: "2025-12-28T22:15:00", seconds: 4445928, plays: 1999 }, { alone: true }),
+        // 2.19.0: RetroAchievements' time beside this PC's, where you left off and the
+        // last session's unlocks; then the widest row of figures that can come.
+        "games-last-ra": () => lastPlayed("games", "ra:1"),
+        "home-last-ra": () => lastPlayed("home", "ra:1"),
+        "games-last-ra-longest": () => lastPlayed("games", "ra:1", { last: "2026-11-09T21:40:00", seconds: 4445928, plays: 1999 }),
         "home-empty": open("home"),
         "home-arrange": () => { baseData(); homeData(); navigate("home"); homeLive(); $("arrangeButton").click(); },
         // The added modules, each with sample data.
@@ -1159,6 +1190,7 @@ const PreviewScenes = (() => {
         "workspaces-saving": () => { baseData(); navigate("workspaces"); workspacesData(); document.querySelector(".ws-save-open").click(); },
         games: () => { baseData(); navigate("games"); gamesData(); gamesState.covers.set("ra:1", painted(["#e8c04a", "#c23b5a", "#2a7bd6"])); live(); },
         "games-idle": () => { baseData(); navigate("games"); gamesData(); live([]); },
+        "games-last-mastered": () => lastPlayed("games", "gc:GM8E01", { plays: 0 }),
         "games-empty": () => { baseData(); navigate("games"); say({ type: "games", covers: false, items: [] }); live([]); },
         "games-long": () => { baseData(); navigate("games"); gamesData(); live(); },
         "games-library-long": () => { baseData(); navigate("games"); gamesData(); live(); gamesSections.show("library"); setTimeout(() => longer("#gamesLibrary", 200), 60); },

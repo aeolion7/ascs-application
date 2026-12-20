@@ -355,7 +355,15 @@ function renderGameDetail() {
         return;
     }
     if (coversWanted()) requestCovers([game]);
+    askRaRecord(raProgressFor(game), game);
     panel.replaceChildren(gameDetailsPanel(game));
+}
+
+// A game's RetroAchievements record has come (2.19.0): the open game's panel
+// shows its time on every device.
+function gameRecordArrived(id) {
+    const game = gamesState.items.find(item => item.id === gamesState.openId);
+    if (game && raProgressFor(game)?.id === id) renderGameDetail();
 }
 
 function gameDetailsPanel(game) {
@@ -369,7 +377,13 @@ function gameDetailsPanel(game) {
         facts.append(element("dt", "", label), element("dd", "", value));
     };
     fact("Played on", [Games.EMULATORS[game.emulator], Games.systemName(game.system)].filter(Boolean).join(" · "));
-    fact("Play time", game.seconds ? Games.formatDuration(game.seconds) : "Not timed");
+    // 2.19.0: beside this PC's time, RetroAchievements' from every device.
+    const progress = raProgressFor(game);
+    const { here, all } = Games.playTimes(game, raGameRecord(progress)?.playtime);
+    if (all) {
+        fact("On this PC", here ? Games.formatDuration(here) : "Not timed");
+        fact("On all devices", Games.formatDuration(all));
+    } else fact("Play time", here ? Games.formatDuration(here) : "Not timed");
     if (game.plays) fact("Sessions", String(game.plays));
     fact("Last played", formatExactPlayed(game.last) || "Unknown");
     const extra = gamesState.details.get(game.id);
@@ -379,7 +393,6 @@ function gameDetailsPanel(game) {
         waiting.append(placeholder("inline"));
         facts.append(element("dt", "", "Details"), waiting);
     }
-    const progress = raProgressFor(game);
     if (progress && progress.possible) {
         fact("Achievements", `${progress.achieved} of ${progress.possible} (${progress.percent}%)${progress.mastered ? " · mastered" : ""}`);
     }
@@ -662,6 +675,20 @@ function requestRaGame(id, refresh = false) {
     if (!id || (!refresh && (gamesState.ra.games.has(id) || gamesState.ra.asked.has(id)))) return;
     gamesState.ra.asked.add(id);
     send("GetRaGame", refresh ? `refresh:${id}` : String(id));
+}
+
+// A game's record for its time on every device (2.19.0), asked again once the
+// game has been played since (its time here or its last play changed), so a
+// Maestro left running doesn't keep an old total. Maestro asks the site again
+// only if a minute has passed since it last did.
+const raRecordBasis = new Map();
+function askRaRecord(progress, game) {
+    if (!progress?.id || !game) return;
+    const basis = `${progress.last}|${game.seconds}`;
+    const before = raRecordBasis.get(progress.id);
+    if (before === basis) return;
+    raRecordBasis.set(progress.id, basis);
+    requestRaGame(progress.id, before !== undefined);
 }
 
 function openRaGame(id) {

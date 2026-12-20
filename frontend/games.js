@@ -51,6 +51,20 @@
         });
     }
 
+    // Last Played's stat (2.19.0): "Tue, Dec 16, 9:40 PM" this year, and
+    // "Dec 16, 2025, 9:40 PM" before it (the weekday says little a year on, and
+    // the year takes its room). Dolphin's time is a cache file's, so it shows
+    // the day alone (dateOnly).
+    function formatPlayedAt(iso, { dateOnly = false, now = new Date() } = {}) {
+        const date = parseLocal(iso);
+        if (!date) return "";
+        return date.toLocaleString("en-US", {
+            month: "short", day: "numeric",
+            ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : { weekday: "short" }),
+            ...(dateOnly ? {} : { hour: "numeric", minute: "2-digit" })
+        });
+    }
+
     // Drops region, language, revision and dump tags for display:
     // "Super Paper Mario (Europe) (En,Fr,De,Es,It) (Rev 1)" -> "Super Paper Mario".
     function displayTitle(title) {
@@ -146,7 +160,7 @@
     // RetroAchievements: API_GetUserSummary and API_GetUserRecentlyPlayedGames.
     function parseRetroAchievements(summaryRaw, recentRaw) {
         const result = {
-            user: "", userPicture: "", points: 0, softcore: 0, truePoints: 0, rank: 0, ranked: 0, presence: "",
+            user: "", userPicture: "", points: 0, softcore: 0, truePoints: 0, rank: 0, ranked: 0, presence: "", presenceDate: "",
             lastGame: "", lastConsole: "", lastGameId: 0, games: [], achievements: []
         };
         const summary = parseJson(summaryRaw);
@@ -159,6 +173,7 @@
             result.rank = count(summary.Rank);
             result.ranked = count(summary.TotalRanked);
             result.presence = clean(summary.RichPresenceMsg, 160);
+            result.presenceDate = raDate(summary.RichPresenceMsgDate);
             result.lastGameId = count(summary.LastGameID);
             if (summary.LastGame && typeof summary.LastGame === "object") {
                 result.lastGame = clean(summary.LastGame.Title, 120);
@@ -238,6 +253,8 @@
         return {
             id: count(data.ID), title: clean(data.Title, 120), console: clean(data.ConsoleName, 60),
             icon: imageToken("i", data.ImageIcon), award: clean(data.HighestAwardKind, 20), achievements,
+            // 2.19.0: the user's time in the game on every device, in seconds.
+            playtime: count(data.UserTotalPlaytime),
             earned: earned.length, earnedHardcore: achievements.filter(item => item.earnedHardcore).length,
             points: achievements.reduce((sum, item) => sum + item.points, 0),
             pointsEarned: earned.reduce((sum, item) => sum + item.points, 0),
@@ -317,6 +334,33 @@
             latest: earned.reduce((best, item) => (!best || when(item) > when(best) ? item : best), null),
             rarest: rated.reduce((best, item) => (!best || item.rarity < best.rarity ? item : best), null)
         };
+    }
+
+    // A game's play time (2.19.0): its emulator's own total on this PC, and
+    // RetroAchievements' total from every device it was played on, kept apart
+    // because the second includes the first. Steam's own total already counts
+    // every device, so it has no second.
+    function playTimes(game, raSeconds = 0) {
+        return { here: count(game?.seconds), all: game?.emulator === "steam" ? 0 : count(raSeconds) };
+    }
+
+    // The unlocks of a game's last session (2.19.0): its newest unlocks, each
+    // within `gapHours` of the next, when the newest is no more than
+    // `windowHours` before the game was last played (else that session had
+    // none). An estimate: RetroAchievements keeps no sessions. Newest first.
+    function lastSessionUnlocks(game, lastPlayed, { gapHours = 2, windowHours = 12 } = {}) {
+        const end = lastPlayed instanceof Date ? lastPlayed.getTime() : NaN;
+        if (!Number.isFinite(end)) return [];
+        const timed = (game?.achievements || []).map(item => ({
+            item, at: Math.max(...raUnlocks(item).map(part => parseRaTime(part.date)?.getTime() ?? NaN).filter(Number.isFinite))
+        })).filter(entry => Number.isFinite(entry.at)).sort((a, b) => b.at - a.at);
+        if (!timed.length || timed[0].at < end - windowHours * 3600000) return [];
+        const session = [timed[0]];
+        for (const entry of timed.slice(1)) {
+            if (session[session.length - 1].at - entry.at > gapHours * 3600000) break;
+            session.push(entry);
+        }
+        return session.map(entry => entry.item);
     }
 
     // The last days' unlocks (API_GetUserRecentAchievements), newest first.
@@ -533,9 +577,10 @@
     const raBarClass = mastered => (mastered ? "ra-bar is-mastered" : "ra-bar");
 
     global.ASCSGames = {
-        raBarClass, raUnlocks, raBarParts, EMULATORS, systemName, formatDuration, formatLastPlayed, parseLocal, displayTitle, sortGames,
+        raBarClass, raUnlocks, raBarParts, EMULATORS, systemName, formatDuration, formatLastPlayed, formatPlayedAt, parseLocal, displayTitle, sortGames,
         filterGames, totalsByEmulator, gameFromWindowTitle, parseRetroAchievements, rankPercentile, titleKey, imageToken,
         matchPlayingGame, formatClock, parseRaGame, filterRaAchievements, raCounts, nextUp, raHighlights, parseRaUnlocks,
+        playTimes, lastSessionUnlocks,
         AWARD_TABS, parseRaAwards, awardsInTab, awardText,
         gameNoteKey, playingTitle, sessionSince, sessionStamp,
         parseRaTime, cleanZone, formatRaTime, raWhen

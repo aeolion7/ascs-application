@@ -264,10 +264,28 @@ function openCurrentGameNotes() {
             showNotice("No game is running.");
             return;
         }
-        const note = gameNoteFor(key) ?? createGameNote(key, title);
-        openNote(note.id, "edit");
-        moveCaretToEnd($("noteText"));
+        editGameNote(key, title);
     });
+}
+
+// A game's note in Quick Notes, made if it has none, open to write in.
+function editGameNote(key, title) {
+    const note = gameNoteFor(key) ?? createGameNote(key, title);
+    openNote(note.id, "edit");
+    moveCaretToEnd($("noteText"));
+}
+
+// Last Played's Notes button (2.19.0): the last game's note, which the game
+// notes window can't show, as it follows the game that's running.
+function openGameNote(title) {
+    const key = Games.gameNoteKey(title);
+    if (!key) return;
+    if (!notesLoaded) {
+        send("GetNotes");
+        showNotice("Notes are still loading. Try again in a moment.");
+        return;
+    }
+    editGameNote(key, title);
 }
 
 // ---- Quick Notes: what a linked note belongs to
