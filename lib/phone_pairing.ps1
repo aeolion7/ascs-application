@@ -30,24 +30,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-# Only the current account and SYSTEM, inherited by everything inside. An
-# account may lock a folder it owns, but setting the owner, even to the same
-# one, needs a right that Modify leaves out, and Modify may be all it has in
-# Maestro's folder. So the owner is set only when it's another account.
-function Lock-Folder([string]$path) {
-    New-Item -ItemType Directory -Force $path | Out-Null
-    $directory = [IO.DirectoryInfo]::new($path)
-    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
-    $rules = [Security.AccessControl.DirectorySecurity]::new()
-    $owner = [IO.FileSystemAclExtensions]::GetAccessControl($directory).GetOwner([Security.Principal.SecurityIdentifier])
-    if ($owner -ne $me) { $rules.SetOwner($me) }
-    $rules.SetAccessRuleProtection($true, $false)
-    foreach ($sid in $me, [Security.Principal.SecurityIdentifier]::new('S-1-5-18')) {
-        $rules.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl',
-            'ContainerInherit, ObjectInherit', 'None', 'Allow'))
-    }
-    [IO.FileSystemAclExtensions]::SetAccessControl($directory, $rules)
-}
+# Lock-Folder: the current account and SYSTEM alone, shared with the command
+# line's backups (2.20.0).
+. (Join-Path $PSScriptRoot 'lock_folder.ps1')
 
 # Name constraints, written out: permitted the address alone (/32) and DNS
 # names under maestro.invalid, so no real name either. A server certificate

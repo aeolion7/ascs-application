@@ -317,6 +317,10 @@ Set-Content "$data\WebView2\EBWebView\Default\Network\Cookies" 'x'
 Set-Content "$data\radicale\phone\key.pem" 'live'
 Set-Content "$data\radicale\collections\event.ics" 'x'
 function Get-Status([string]$key) { ((Get-Content "$data\backup-status.ini") -match "^$key=") -replace "^$key=", '' }
+# 2.20.0: who may open a folder or file, and whether that's this account and SYSTEM alone.
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+function Get-Holders([string]$path) { @((Get-Acl -LiteralPath $path).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique) }
+function Test-OnlyMine([string]$path) { $who = Get-Holders $path; $who.Count -eq 2 -and $who -contains $me -and $who -contains 'S-1-5-18' }
 
 # WebView2 keeps its cookies locked while Maestro runs, which mustn't fail a backup.
 $lock = [IO.File]::Open("$data\WebView2\EBWebView\Default\Network\Cookies", 'Open', 'Read', 'None')
@@ -331,6 +335,11 @@ Add-Check 'backup: the status file stays out of the copy' (-not (Test-Path "$($m
 Add-Check 'backup: Maestro can read the status file' ([IO.File]::ReadAllBytes("$data\backup-status.ini")[0] -eq 0xFF)
 # 2.18.0: the iPhone's pairing stays on this PC; the calendars it serves are backed up.
 Add-Check "backup: skips the iPhone's pairing, keeping the calendars" (-not (Test-Path "$($made[0].FullName)\radicale\phone") -and (Test-Path "$($made[0].FullName)\radicale\collections\event.ics"))
+# 2.20.0: a backup holds the secrets file, so only this account and SYSTEM may open it.
+Add-Check 'backup: the copy is this account''s and SYSTEM''s alone' ((Test-OnlyMine $made[0].FullName) -and (Get-Acl -LiteralPath $made[0].FullName).AreAccessRulesProtected) ((Get-Holders $made[0].FullName) -join ', ')
+Add-Check 'backup: and so is every file in it' ((Test-OnlyMine "$($made[0].FullName)\notes.json") -and (Test-OnlyMine "$($made[0].FullName)\WebView2\Default\Local Storage\prefs")) ((Get-Holders "$($made[0].FullName)\notes.json") -join ', ')
+Add-Check 'backup: the backups folder keeps its own permissions' (-not (Get-Acl -LiteralPath $env:ASCS_BACKUPS).AreAccessRulesProtected -and -not (Test-OnlyMine $env:ASCS_BACKUPS)) ((Get-Holders $env:ASCS_BACKUPS) -join ', ')
+Add-Check 'backup: and says nothing of locking when it worked' ($run.text -notmatch 'yours alone') $run.text
 
 # A file of yours that can't be read: no backup is left half made.
 $goodTime = Get-Status GoodTime
@@ -358,9 +367,43 @@ $expected = @($today) + @(4..16 | ForEach-Object { 'data-202002{0:d2}-090000' -f
     @(3..5 | ForEach-Object { "before-restore-2020010$_-000000" }) + 'keep-me' + 'data-old'
 Add-Check 'backup: keeps 14 days, 6 months and 3 before-restore copies' ($run.code -eq 0 -and $today.Count -eq 1 -and -not (Compare-Object ($left | Sort-Object) ($expected | Sort-Object))) (($left | Sort-Object) -join ' ')
 Add-Check 'backup: leaves other folders alone' ((Test-Path "$env:ASCS_BACKUPS\keep-me") -and (Test-Path "$env:ASCS_BACKUPS\data-old"))
+Add-Check 'backup: makes the backups already there yours alone' ((Test-OnlyMine "$env:ASCS_BACKUPS\data-20200201-090000") -and (Test-OnlyMine "$env:ASCS_BACKUPS\before-restore-20200105-000000")) ((Get-Holders "$env:ASCS_BACKUPS\data-20200201-090000") -join ', ')
+Add-Check 'backup: but not folders that are not its own' (-not (Test-OnlyMine "$env:ASCS_BACKUPS\keep-me") -and -not (Test-OnlyMine "$env:ASCS_BACKUPS\data-old")) ((Get-Holders "$env:ASCS_BACKUPS\keep-me") -join ', ')
 $run = Invoke-Cli $r @('backup-data')
 Add-Check 'backup: keeps every copy from the newest day' (@(Get-ChildItem $env:ASCS_BACKUPS -Directory -Filter "data-$(Get-Date -Format 'yyyyMMdd')-*").Count -eq 2) $run.text
+
+# A backup that can't be locked is still made, with a warning: here this account
+# may change the backups but not their permissions, as with Modify alone.
+$env:ASCS_BACKUPS = Join-Path $scratch 'nolock'
+$limits = [Security.AccessControl.DirectorySecurity]::new()
+$limits.SetAccessRuleProtection($true, $false)
+$limits.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($me), 'Modify', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+$limits.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-3-4'), 'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+[IO.Directory]::CreateDirectory($env:ASCS_BACKUPS) | Out-Null
+[IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($env:ASCS_BACKUPS), $limits)
+$run = Invoke-Cli $r @('backup-data')
+$unlocked = @(Get-ChildItem $env:ASCS_BACKUPS -Directory)
+Add-Check 'backup: one that cannot be locked is still made' ($run.code -eq 0 -and $unlocked.Count -eq 1 -and $unlocked[0].Name -match '^data-\d{8}-\d{6}$' -and (Test-Path "$($unlocked[0].FullName)\notes.json") -and (Get-Status Result) -eq 'ok') $run.text
+Add-Check 'backup: and says so' ($run.text -match "WARNING: 1 backup\(s\) couldn't be made yours alone, so other accounts on this PC may open them\. data-\d{8}-\d{6}\.partial: ") $run.text
 $env:ASCS_BACKUPS = $kept
+
+# Test-FolderLocked, which the backup uses to lock a backup once.
+. (Join-Path (Split-Path $PSScriptRoot -Parent) 'lib\lock_folder.ps1')
+$folder = Join-Path $scratch 'lockable'
+[IO.Directory]::CreateDirectory($folder) | Out-Null
+Add-Check 'lock: a new folder is not locked' (-not (Test-FolderLocked $folder))
+Lock-Folder $folder
+Add-Check 'lock: and is once locked' (Test-FolderLocked $folder)
+$loosened = [IO.FileSystemAclExtensions]::GetAccessControl([IO.DirectoryInfo]::new($folder))
+$loosened.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-11'), 'Read', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+[IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($folder), $loosened)
+Add-Check 'lock: but not with another rule added' (-not (Test-FolderLocked $folder))
+Lock-Folder $folder
+Add-Check 'lock: and is when locked again' (Test-FolderLocked $folder)
+$loosened = [IO.FileSystemAclExtensions]::GetAccessControl([IO.DirectoryInfo]::new($folder))
+$loosened.SetAccessRuleProtection($false, $true)
+[IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($folder), $loosened)
+Add-Check 'lock: nor when it takes rules from its folder again' (-not (Test-FolderLocked $folder))
 
 # The folder set in Maestro. LOCALAPPDATA is a stand-in here, so that nothing
 # can reach the real backups folder.
@@ -513,10 +556,14 @@ $run = Invoke-Cli $r @('commit-release', '1.3.0', '--dry-run') 'y'
 Add-Check 'hand-off: commit-release names its version from anywhere, and the answer goes along' ($run.code -eq 3 -and $run.text -match 'handed: commit-release 1\.3\.0 --dry-run guard=1 line=y') $run.text
 $run = Invoke-Cli $r @('status') '' $dev
 Add-Check 'hand-off: status stays with the main folder' ($run.code -eq 0 -and $run.text -notmatch 'handed:') $run.text
+$runner = [IO.File]::ReadAllText("$dev\tests\run-tests.ps1")
+[IO.File]::WriteAllText("$dev\tests\run-tests.ps1", $runner + "Write-Host `"guard=[`$env:MAESTRO_HANDED_OFF]`"`r`n")
 $env:MAESTRO_HANDED_OFF = '1'
 $run = Invoke-Cli $r @('check') '' $dev
 Remove-Item Env:\MAESTRO_HANDED_OFF
+[IO.File]::WriteAllText("$dev\tests\run-tests.ps1", $runner)
 Add-Check 'hand-off: once, never in a chain' ($run.code -eq 0 -and $run.text -notmatch 'handed:' -and $run.text -match 'Counts:') $run.text
+Add-Check 'hand-off: what a handed-off run starts, such as the tests under commit-release, starts without the guard (2.20.0)' ($run.text -match 'guard=\[\]') $run.text
 [IO.Directory]::Delete("$dev\tools", $true)
 
 # check: the counts, and what a release still needs.
@@ -1140,6 +1187,43 @@ try {
         Add-Check "try: $version finds its checkout (and stops at the ASCS that won't close)" ($run.code -ne 0 -and $run.text -match 'did not close' -and $run.text -notmatch 'no checkout') $run.text
     }
     Add-Check "try: and nothing was copied to the version's checkout" (-not (Test-Path "$release\data"))
+
+    # ---- try --end's removal of a copy (2.20.0), its functions on their own:
+    # what runs from the copy is stopped, and the marker goes last, so a removal
+    # cut short is finished by the next one. Never run against a real checkout.
+    $parsed = [System.Management.Automation.Language.Parser]::ParseFile($cli, [ref]$null, [ref]$null)
+    foreach ($name in 'Remove-TestData', 'Get-CopyProcesses', 'Stop-CopyProcesses', 'Test-SamePath') {
+        $definition = $parsed.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
+    function Stop-WithError([string]$message) { throw $message }
+    $Repo = Join-Path $scratch 'removal-real'
+    $TestMarker = 'test-build.txt'
+    $build = Join-Path $scratch 'removal-build'
+    $copyData = Join-Path $build 'data'
+    [IO.Directory]::CreateDirectory("$copyData\radicale\venv\Scripts") | Out-Null
+    Set-Content "$copyData\$TestMarker" 'Made by maestro try.'
+    Set-Content "$copyData\secrets.ini" 'stand-in'
+    $held = [IO.File]::Open("$copyData\radicale\venv\Scripts\held.bin", 'Create', 'ReadWrite', 'None')
+    try { $problem = Remove-TestData $build 0 1 } finally { $held.Dispose() }
+    Add-Check 'try --end: a file in use stops the removal and is named' ($problem -match 'held\.bin') $problem
+    Add-Check 'try --end: the rest goes, the marker last, so the copy is still known' ((Test-Path "$copyData\$TestMarker") -and -not (Test-Path "$copyData\secrets.ini"))
+    $problem = Remove-TestData $build 0 1
+    Add-Check 'try --end: run again, it finishes' ($problem -eq '' -and -not (Test-Path $copyData)) $problem
+
+    [IO.Directory]::CreateDirectory("$copyData\bin") | Out-Null
+    Set-Content "$copyData\$TestMarker" 'Made by maestro try.'
+    Copy-Item "$env:SystemRoot\System32\PING.EXE" "$copyData\bin\ping.exe"
+    $runner = Start-Process "$copyData\bin\ping.exe" -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+    try { $problem = Remove-TestData $build 1 1 } finally { Stop-Process -Id $runner.Id -Force -ErrorAction SilentlyContinue }
+    $runner.WaitForExit(5000) | Out-Null
+    Add-Check 'try --end: what runs from the copy is stopped, and the copy removed' ($problem -eq '' -and $runner.HasExited -and -not (Test-Path $copyData)) $problem
+
+    [IO.Directory]::CreateDirectory($copyData) | Out-Null
+    Set-Content "$copyData\secrets.ini" 'stand-in'
+    $refused = ''
+    try { $null = Remove-TestData $build 0 1 } catch { $refused = "$_" }
+    Add-Check "try --end: a data folder without the marker is left alone" ($refused -match "wasn't made by maestro try" -and (Test-Path "$copyData\secrets.ini")) $refused
 } finally {
     Remove-Item Env:\ASCS_REPO -ErrorAction SilentlyContinue
     # Only stand-ins under this run's temp folder.

@@ -57,7 +57,7 @@ SendGameSettings() {
 ; Payload: retroarch|dolphin|pcsx2|pso|discord|headphones|soundswitch|covers|voicechannel
 SaveGameSettings(content) {
     global ASCS_SettingsFile, ASCS_GamePaths, ASCS_Headphones, ASCS_SoundSwitchKey, ASCS_ShowCovers, ASCS_GameLibraryStamp, ASCS_PsoVoiceChannel
-    global ASCS_GameLibraryUseSaved
+    global ASCS_GameLibraryUseSaved, ASCS_GameSavedCovers
 
     try {
         fields := StrSplit(content, "|")
@@ -86,6 +86,7 @@ SaveGameSettings(content) {
         ASCS_ShowCovers := fields[8] = "1"
         ASCS_GameLibraryStamp := ""
         ASCS_GameLibraryUseSaved := false
+        ASCS_GameSavedCovers := Map()
         SendToFrontend('{"type":"gameSettingsSaved","message":"Saved."}')
         SendGameSettings()
     } catch as err {
@@ -97,7 +98,7 @@ SaveGameSettings(content) {
 
 ; Payload: 0 or 1. Answered with the library, whose cover references depend on it.
 SetShowCovers(content) {
-    global ASCS_SettingsFile, ASCS_ShowCovers, ASCS_GameLibraryStamp, ASCS_GameLibraryUseSaved
+    global ASCS_SettingsFile, ASCS_ShowCovers, ASCS_GameLibraryStamp, ASCS_GameLibraryUseSaved, ASCS_GameSavedCovers
 
     if !(content = "0" || content = "1") {
         WriteLog("Rejected an invalid cover art setting.")
@@ -108,6 +109,7 @@ SetShowCovers(content) {
         ASCS_ShowCovers := content = "1"
         ASCS_GameLibraryStamp := ""
         ASCS_GameLibraryUseSaved := false
+        ASCS_GameSavedCovers := Map()
     } catch as err {
         WriteLog("Cover art setting save failed: " err.Message)
     }
@@ -162,10 +164,6 @@ LocalIsoFromUnix(unix) {
         return ""
     utc := DateAdd("19700101000000", unix, "Seconds")
     return FormatTime(DateAdd(utc, DateDiff(A_Now, A_NowUTC, "Seconds"), "Seconds"), "yyyy-MM-dd'T'HH:mm:ss")
-}
-
-LocalIsoFromStamp(stamp) {
-    return stamp = "" ? "" : FormatTime(stamp, "yyyy-MM-dd'T'HH:mm:ss")
 }
 
 FirstExisting(paths*) {
@@ -284,6 +282,10 @@ BuildGameLibrary() {
     if (dirs["dolphin"] != "") {
         try {
             list := CachedGameList("dolphin", dirs["dolphin"] "\Cache\gamelist.cache")
+            ; 2.20.0: Dolphin keeps no dates; Maestro's play log has when its
+            ; sessions ended, used when newer than the game's cache file. The
+            ; cache file gives the day alone, so the page shows it as one.
+            logged := PlayLogLastById(ReadPlayLog())
             for id, seconds in ParseDolphinTimePlayed(FileRead(dirs["dolphin"] "\Config\TimePlayed.ini")) {
                 known := list.Has(id) ? list[id] : 0
                 if (!known && seconds < 600)
@@ -291,7 +293,9 @@ BuildGameLibrary() {
                 title := known ? GameTitleFromFile(known["file"]) : id
                 system := SubStr(id, 1, 1) = "G" ? "GameCube" : "Wii"
                 uid := dirs["dolphin"] "\Cache\" id ".uidcache"
-                last := FileExist(uid) ? LocalIsoFromStamp(FileGetTime(uid, "M")) : ""
+                last := FileExist(uid) ? FormatTime(FileGetTime(uid, "M"), "yyyy-MM-dd") : ""
+                if logged.Has("gc:" id) && StrCompare(fromLog := LocalIsoFromUnix(logged["gc:" id]), last) > 0
+                    last := fromLog
                 cover := ASCS_ShowCovers ? FirstExisting(dirs["dolphin"] "\Cache\GameCovers\" id ".png") : ""
                 details := Map("Game ID", id)
                 if known
@@ -420,9 +424,16 @@ SendGames() {
     SendGamesMessage()
 }
 
+; With the list go the ids whose cover the page holds but no longer fits (2.20.0),
+; so the page drops each and asks for it again.
 SendGamesMessage() {
-    global ASCS_GameLibraryJson, ASCS_ShowCovers
-    SendToFrontend('{"type":"games","covers":' (ASCS_ShowCovers ? "true" : "false") ',"items":' ASCS_GameLibraryJson '}')
+    global ASCS_GameLibraryJson, ASCS_ShowCovers, ASCS_CoversSent
+    stale := ""
+    for id in StaleCoverIds(ASCS_CoversSent, GameCoverRefs()) {
+        ASCS_CoversSent.Delete(id)
+        stale .= (stale = "" ? "" : ",") JsonQuote(id)
+    }
+    SendToFrontend('{"type":"games","covers":' (ASCS_ShowCovers ? "true" : "false") ',"staleCovers":[' stale '],"items":' ASCS_GameLibraryJson '}')
 }
 
 ; Builds the library now and saves its list; true when the list differs from
@@ -440,7 +451,62 @@ BuildGamesNow() {
         ASCS_GameLibrarySaved := json
         WriteGameFileText(ASCS_GameLibraryFile, json, "the game list")
     }
+    SaveCoverRefs()
     return changed
+}
+
+; Keeps the build's cover references beside its list, for the next start; the
+; ones read at this start are done with.
+SaveCoverRefs() {
+    global ASCS_GameCoversFile, ASCS_GameCoversSaved, ASCS_GameSavedCovers
+    covers := Map()
+    for id, ref in GameCoverRefs()
+        if IsSavedCoverRef(ref)
+            covers[id] := ref
+    ASCS_GameSavedCovers := Map()
+    text := SavedCoversText(covers)
+    if (text != ASCS_GameCoversSaved) {
+        ASCS_GameCoversSaved := text
+        WriteGameFileText(ASCS_GameCoversFile, text, "the cover list")
+    }
+}
+
+; The cover references now: the library's once built, else those saved with
+; the list start-up shows.
+GameCoverRefs() {
+    global ASCS_GameLibraryBuilt, ASCS_GameIndex, ASCS_GameSavedCovers
+    if !ASCS_GameLibraryBuilt
+        return ASCS_GameSavedCovers
+    refs := Map()
+    for id, game in ASCS_GameIndex
+        if (game["cover"] != "")
+            refs[id] := game["cover"]
+    return refs
+}
+
+GameCoverRef(id) {
+    global ASCS_GameLibraryBuilt, ASCS_GameIndex, ASCS_GameSavedCovers
+    if ASCS_GameLibraryBuilt
+        return ASCS_GameIndex.Has(id) ? ASCS_GameIndex[id]["cover"] : ""
+    return ASCS_GameSavedCovers.Has(id) ? ASCS_GameSavedCovers[id] : ""
+}
+
+; The references saved with the list start-up shows, for its games; none when
+; the file is missing, unreadable or was changed by hand.
+ReadSavedCovers(titles) {
+    global ASCS_GameCoversFile, ASCS_GameCoversSaved
+    text := ""
+    try {
+        if (FileExist(ASCS_GameCoversFile) && FileGetSize(ASCS_GameCoversFile) <= 4000000)
+            text := FileRead(ASCS_GameCoversFile, "UTF-8")
+    } catch as err {
+        WriteLog("Games: the saved cover list was unreadable: " err.Message)
+    }
+    covers := ParseSavedCovers(text, titles)
+    if !IsObject(covers)
+        return Map()
+    ASCS_GameCoversSaved := text
+    return covers
 }
 
 ; Start-up (2.17.0): the list the last build saved is shown at once, and the
@@ -449,6 +515,7 @@ BuildGamesNow() {
 ; there's no saved list to show: the library is built now, as before.
 ShowSavedGameLibrary() {
     global ASCS_GameLibraryUseSaved, ASCS_GameLibraryFile, ASCS_GameLibraryJson, ASCS_GameSavedTitles, ASCS_GameLibrarySaved
+    global ASCS_GameSavedCovers
     if !ASCS_GameLibraryUseSaved
         return false
     if !ASCS_GameSavedTitles.Count {
@@ -466,6 +533,7 @@ ShowSavedGameLibrary() {
         ASCS_GameLibraryJson := text
         ASCS_GameLibrarySaved := text
         ASCS_GameSavedTitles := titles
+        ASCS_GameSavedCovers := ReadSavedCovers(titles)
         ASCS_GameLibraryUseSaved := true
         SetTimer(BuildGamesLater, -20000)
     }
@@ -737,19 +805,28 @@ ShowGameFile(id) {
 ; Covers are queued and sent one per timer tick (each is a file read and an
 ; encode of up to 1.5 MB), so hotkeys stay responsive while a shelf loads.
 SendCovers(content) {
-    global ASCS_GameIndex, ASCS_ShowCovers, ASCS_CoverQueue
+    global ASCS_ShowCovers, ASCS_CoverQueue, ASCS_GameLibraryBuilt, ASCS_GameSavedCovers
     if !ASCS_ShowCovers
         return
-    EnsureGameLibrary()
+    ids := []
     for id in StrSplit(content, ",") {
         if (A_Index > 40)
             break
-        try {
-            id := ValidateGameId(id)
-            if (ASCS_GameIndex.Has(id) && ASCS_GameIndex[id]["cover"] != "")
-                ASCS_CoverQueue.Push(id)
+        try ids.Push(ValidateGameId(id))
+    }
+    ; Before the build, a cover comes from the reference saved with the list
+    ; shown (2.20.0); one asked for with none saved builds the library now.
+    if !ASCS_GameLibraryBuilt {
+        for id in ids {
+            if !ASCS_GameSavedCovers.Has(id) {
+                EnsureGameLibrary()
+                break
+            }
         }
     }
+    for id in ids
+        if (GameCoverRef(id) != "")
+            ASCS_CoverQueue.Push(id)
     while (ASCS_CoverQueue.Length > 80)
         ASCS_CoverQueue.RemoveAt(1)
     if ASCS_CoverQueue.Length
@@ -757,19 +834,20 @@ SendCovers(content) {
 }
 
 SendNextCover() {
-    global ASCS_GameIndex, ASCS_CoverQueue, ASCS_App
+    global ASCS_CoverQueue, ASCS_App, ASCS_CoversSent
     if !ASCS_CoverQueue.Length {
         SetTimer(SendNextCover, 0)
         return
     }
     id := ASCS_CoverQueue.RemoveAt(1)
     try {
-        if !ASCS_GameIndex.Has(id)
-            return
-        file := CoverFile(ASCS_GameIndex[id]["cover"])
+        ref := GameCoverRef(id)
+        file := ref != "" ? CoverFile(ref) : ""
         data := file != "" ? ReadImageAsDataUri(file) : ""
-        if (data != "")
+        if (data != "") {
             ASCS_App.PostWebMessageAsString("COVER`n" id "`n" data)
+            ASCS_CoversSent[id] := ref
+        }
     }
 }
 
@@ -1303,12 +1381,18 @@ CurrentlyPlaying(running := 0, names := 0) {
     playing := []
     seen := Map()
     before := ASCS_PlaySessions.Clone()
-    Observe(source, owner, title, startedFn, id := "") {
+    ; 2.20.0: at the first look, the sessions running when Maestro last looked,
+    ; so a restart carries them on and the play log closes the rest.
+    open := ASCS_PlaySessionsSeen ? Map() : ReadPlaySessionsOpen()
+    Observe(source, owner, title, startedFn, id := "", emulator := source, logId := id) {
         global ASCS_PlaySessions
         previous := ASCS_PlaySessions.Has(source) ? ASCS_PlaySessions[source] : 0
         started := (IsObject(previous) && previous["owner"] = owner) ? 0 : startedFn()
         since := PlaySessionSince(previous, owner, title, now, started)
-        ASCS_PlaySessions[source] := Map("owner", owner, "title", title, "since", since)
+        if (!IsObject(previous) && open.Has(source) && PlayLogContinues(open[source], owner, title, now, started))
+            since := open.Delete(source)["since"]
+        ASCS_PlaySessions[source] := Map("owner", owner, "title", title, "since", since,
+            "emulator", emulator, "logId", logId, "seen", now)
         seen[source] := Map("owner", owner, "id", id)
         return since
     }
@@ -1322,7 +1406,8 @@ CurrentlyPlaying(running := 0, names := 0) {
             title := RetroArchPlayingTitle(pid, title)
         ; Timed by the game's name, not the raw title, so a changing FPS
         ; counter or window title doesn't restart the session.
-        since := Observe(name, pid, EmulatorGameName(name, title), () => ProcessStartUnix(pid))
+        since := Observe(name, pid, EmulatorGameName(name, title), () => ProcessStartUnix(pid), "", name,
+            name = "dolphin" ? DolphinTitleId(title) : "")
         playing.Push(Map("emulator", name, "title", title, "id", "", "since", since))
     }
     if (pid := ProcessIn(names, "PsoBB.exe")) {
@@ -1339,7 +1424,17 @@ CurrentlyPlaying(running := 0, names := 0) {
     for source in [ASCS_PlaySessions*]          ; copy of the keys: forget what stopped
         if !seen.Has(source)
             ASCS_PlaySessions.Delete(source)
+    ; 2.20.0: a session that stopped, or whose game changed, goes in the play
+    ; log, ended when it was last seen; so do those that ended while Maestro
+    ; wasn't looking.
+    ended := 0
+    for source, session in before
+        if (!ASCS_PlaySessions.Has(source) || ASCS_PlaySessions[source]["since"] != session["since"])
+            ended += WritePlaySession(session, session["seen"])
+    for source, session in open
+        ended += WritePlaySession(session, session["seen"])
     started := StartedPlaySessions(before, seen)
+    SavePlaySessionsOpen(ended || started.Length || !ASCS_PlaySessionsSeen)
     if (ASCS_PlaySessionsSeen && started.Length)
         SetTimer(StartRoutineForGames.Bind(started), -1)
     ASCS_PlaySessionsSeen := true
@@ -1420,8 +1515,9 @@ SendGamesLive() {
 ; ---- RetroAchievements (opt-in through a local secrets file)
 ; data\secrets.ini holds the user name and Web API key. data\ is excluded
 ; from git. The key is read only when a request is made, is never sent to
-; the page or written to the log, and only two fixed retroachievements.org
-; addresses are requested, at most every ten minutes.
+; the page or written to the log. Only fixed retroachievements.org addresses
+; are requested, built here with validated game ids: the summary and recent
+; games at most every ten minutes, the rest as below.
 
 RetroAchievementsCredentials() {
     global ASCS_SecretsFile
@@ -1495,7 +1591,9 @@ FetchRetroAchievements(force := false) {
     query := "z=" UriEncode(credentials["user"]) "&y=" UriEncode(credentials["key"]) "&u=" UriEncode(credentials["user"])
     HttpGetAsync("ra-summary", "https://retroachievements.org/API/API_GetUserSummary.php?" query "&g=5&a=8",
         RetroAchievementsDone.Bind("summary", shown, credentials["user"]))
-    HttpGetAsync("ra-recent", "https://retroachievements.org/API/API_GetUserRecentlyPlayedGames.php?" query "&c=8",
+    ; 2.20.0: 50, the most a page holds (8 before), so the time check sees
+    ; each game played lately on any device.
+    HttpGetAsync("ra-recent", "https://retroachievements.org/API/API_GetUserRecentlyPlayedGames.php?" query "&c=50",
         RetroAchievementsDone.Bind("recent", shown, credentials["user"]))
 }
 
@@ -1633,6 +1731,8 @@ RaCachedDone(kind, ok, result) {
     }
     ASCS_RaExtraCache[kind] := Map("at", A_TickCount, "text", result)
     SendRetroAchievementsText(kind, result)
+    if (SubStr(kind, 1, 5) = "game:")
+        KeepRaPlaytime(SubStr(kind, 6), result)
 }
 
 SendRetroAchievementsText(kind, text) {
@@ -1656,6 +1756,8 @@ HttpGetAsync(name, url, onDone, maxBytes := 2000000, binary := false, options :=
         return
     options := IsObject(options) ? options : Map()
     try {
+        if !IsHttpsUrl(url)
+            throw Error("only https addresses are asked")
         request := ComObject("WinHttp.WinHttpRequest.5.1")
         request.Option[6] := false
         request.SetTimeouts(5000, 5000, 10000, 15000)

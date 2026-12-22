@@ -104,13 +104,20 @@ RunBackup() {
         return false
     ASCS_BackupAttempt := A_Now
     ASCS_BackupFailure := ""
+    ; PowerShell 7 where only Windows and administrators can write, as pairing
+    ; uses, never the first pwsh.exe on the PATH (2.20.0).
+    pwsh := FindPowerShell()
+    if (pwsh = "") {
+        FinishBackupRun("PowerShell 7 isn't installed, and backups need it. Install it from the Microsoft Store.")
+        return false
+    }
     try {
         ; The command is told which folder's data to copy, the one this Maestro
         ; runs from; only this child process is told.
         Critical("On")
         EnvSet("ASCS_REPO", A_ScriptDir)
         try {
-            Run('pwsh.exe -NoLogo -NoProfile -NonInteractive -File "' A_ScriptDir '\tools\cli\Maestro-Cli.ps1" backup-data', A_ScriptDir, "Hide", &pid)
+            Run('"' pwsh '" -NoLogo -NoProfile -NonInteractive -File "' A_ScriptDir '\tools\cli\Maestro-Cli.ps1" backup-data', A_ScriptDir, "Hide", &pid)
         } finally {
             EnvSet("ASCS_REPO")
             Critical("Off")

@@ -44,6 +44,7 @@ OpenGameNotesWindow() {
         win.Settings.IsZoomControlEnabled := false
         win.Settings.AreHostObjectsAllowed := false     ; as the main window: postMessage only
         DropWorkingFolderMapping(win)
+        LockDownWebView(win)
         win.WebMessageReceived(HandleNotesWindowMessage)
         win.NavigationStarting(HandleNavigationStarting)
         win.NewWindowRequested(HandleNewWindowRequested)

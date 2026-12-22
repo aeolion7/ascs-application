@@ -21,8 +21,20 @@ const gamesState = {
         games: new Map(), gameErrors: new Map(), asked: new Set(), openGame: 0, filter: "all", sort: "order",
         unlocks: "", unlocksError: "", unlocksOpen: false, unlockPage: 0,
         // 1.11.0, the site badges: the raw reply, and the tab showing.
-        awards: "", awardsError: "", awardsAsked: false, awardsTab: "all" },
+        awards: "", awardsError: "", awardsAsked: false, awardsTab: "all",
+        // 2.20.0, each game's time on all devices: the games played there, the
+        // library's matches to them, the times kept (id -> { seconds, at }),
+        // and what this run has asked for (id -> when it was last played, as
+        // known when asked); the recently played list's times (id -> ms) and
+        // the reply they came from; Sync now's state, and whether Setup
+        // says RetroAchievements is set up.
+        completion: [], matches: null, times: new Map(), timesAsked: false, timeAsked: new Map(), timeSentAt: 0,
+        played: new Map(), playedFrom: "",
+        sync: { state: "idle", done: 0, total: 0, synced: 0, message: "" }, setupReady: false },
     raImages: new Map(), raRequested: new Set(),
+    // 2.20.0: Play Time by program or by day, and the play log's last days;
+    // its bars split within each program, or on one scale (Games › Setup).
+    playTimeView: "programs", playLog: null, playLogAskedAt: 0, playLogBasis: "", playTimeBars: "split",
     liveTimer: null, runningTimer: null, playing: [], nowTimer: null, detailsAsked: new Set()
 };
 
@@ -149,41 +161,186 @@ function continueRow(game) {
     return row;
 }
 
-let playTimeShown = NaN;
-function renderPlayTime() {
-    const totals = Games.totalsByEmulator(gamesState.items).filter(total => total.seconds > 0);
-    const all = totals.reduce((sum, total) => sum + total.seconds, 0);
-    const max = Math.max(1, ...totals.map(total => total.seconds));
+// Play Time (2.20.0) shows each program's total, or the last 14 days from
+// Maestro's own play log; the switch is in its heading, so neither view
+// changes the module's height.
+const PLAY_TIME_VIEWS = [["programs", "By program"], ["days", "Last 14 days"]];
+
+function playTimeHead() {
     const head = element("div", "module-head");
     const heading = element("h2", "", "Play Time");
     heading.id = "gamesTotalsTitle";
-    head.append(heading);
+    const views = element("div", "play-time-views");
+    views.setAttribute("role", "group");
+    views.setAttribute("aria-label", "Show");
+    PLAY_TIME_VIEWS.forEach(([id, label]) => {
+        const button = element("button", "ra-award-tab", label);
+        button.type = "button";
+        button.setAttribute("aria-pressed", String(gamesState.playTimeView === id));
+        button.addEventListener("click", () => {
+            if (gamesState.playTimeView === id) return;
+            gamesState.playTimeView = id;
+            if (id === "days") askPlayLog(true);
+            renderPlayTime();
+        });
+        views.append(button);
+    });
+    head.append(heading, views);
+    return head;
+}
+
+// How Play Time's bars are drawn (2.20.0), kept on this PC: "split", each
+// program's bar full width and split between this PC and other devices, or
+// "scale", every bar on one scale so their lengths compare.
+const PLAY_TIME_BARS_KEY = "maestro.playTimeBars";
+function readPlayTimeBars() {
+    let kept = null;
+    try { kept = localStorage.getItem(PLAY_TIME_BARS_KEY); } catch { /* the default */ }
+    return kept === "scale" ? "scale" : "split";
+}
+gamesState.playTimeBars = readPlayTimeBars();
+
+function setPlayTimeBars(mode) {
+    if (mode !== "split" && mode !== "scale") return;
+    gamesState.playTimeBars = mode;
+    try { localStorage.setItem(PLAY_TIME_BARS_KEY, mode); } catch { /* not kept */ }
+    renderPlayTime();
+}
+
+let playTimeShown = NaN;
+function renderPlayTime() {
     const panel = $("gamesTotals");
+    const head = playTimeHead();
+    if (gamesState.playTimeView === "days") {
+        panel.replaceChildren(head, playDaysChart());
+        return;
+    }
+    const totals = Games.totalsByEmulator(gamesState.items).filter(total => total.seconds > 0);
     if (!totals.length) {
         panel.replaceChildren(head, (gamesState.loaded ? element("p", "module-empty", "No play time recorded yet.") : placeholder("meters")));
         return;
     }
+    // 2.20.0: each program's time on every device, one bar split between this
+    // PC (solid) and other devices (pale). Steam's own time counts every device
+    // without saying which, so its bar is striped. With no other device's time
+    // known there's nothing to split, and the bars are on one scale as before.
+    const everywhere = Games.allDeviceTotals(gamesState.items, raKeptSeconds);
+    // Games played on RetroAchievements and not here have a row of their own.
+    const elsewhere = gamesState.ra.completion.length
+        ? Games.otherDeviceGames(gamesState.ra.completion, raMatches(), gamesState.ra.times) : { games: 0, seconds: 0 };
+    const known = Object.values(everywhere).some(entry => entry.known > 0) || elsewhere.games > 0;
+    const all = totals.reduce((sum, total) => sum + everywhere[total.emulator].seconds, 0) + elsewhere.seconds;
+    const max = Math.max(1, elsewhere.seconds, ...totals.map(total => everywhere[total.emulator].seconds));
+    const ownScale = known && gamesState.playTimeBars === "split";
     const rows = element("div", "sys-rows");
     totals.forEach(total => {
+        const entry = everywhere[total.emulator];
+        const unknown = known && total.emulator === "steam";
         const row = element("div", "sys-row");
         const line = element("div", "sys-line");
+        const detail = unknown ? `Steam's own time, every device together: ${Games.formatDuration(entry.seconds)}`
+            : known ? splitText(entry) : "";
         line.append(element("span", "sys-name", Games.EMULATORS[total.emulator]),
             element("span", "sys-note", `${total.games} game${total.games === 1 ? "" : "s"}`),
-            element("span", "sys-value", Games.formatDuration(total.seconds)));
-        const bar = element("span", "home-bar");
-        bar.style.display = "block";
-        const fill = element("b");
-        fill.style.width = `${Math.max(2, Math.round(total.seconds / max * 100))}%`;
-        bar.append(fill);
-        row.append(line, bar);
+            element("span", "sys-value", Games.formatDuration(entry.seconds)));
+        if (detail) {
+            row.title = detail;
+            line.append(element("span", "sr-only", detail));
+        }
+        row.append(line, splitBar(entry, ownScale ? entry.seconds : max, { unknown }));
         rows.append(row);
     });
+    if (elsewhere.games) {
+        const row = element("div", "sys-row");
+        const line = element("div", "sys-line");
+        const detail = `Games played only on other devices, as RetroAchievements recorded: ${Games.formatDuration(elsewhere.seconds)}`;
+        line.append(element("span", "sys-name", "Other devices only"),
+            element("span", "sys-note", `${elsewhere.games} game${elsewhere.games === 1 ? "" : "s"}`),
+            element("span", "sys-value", Games.formatDuration(elsewhere.seconds)),
+            element("span", "sr-only", detail));
+        row.title = detail;
+        row.append(line, splitBar({ here: 0, other: elsewhere.seconds }, ownScale ? elsewhere.seconds : max));
+        rows.append(row);
+    }
     // The total counts to its new value when it changes in view (2.2.0).
     const total = element("strong", "games-total");
     total.dataset.countValue = String(playTimeShown);
-    panel.replaceChildren(head, total, rows);
+    const line = element("div", "games-total-line");
+    line.append(total);
+    if (known) line.append(playTimeKey(everywhere, elsewhere.seconds));
+    panel.replaceChildren(head, line, rows);
     countTo(total, all, Games.formatDuration);
     playTimeShown = all;
+}
+
+// Beside the total, what the bars' parts are (2.20.0), with the hours of each
+// in its tooltip; `elsewhere` is the time of games played only on other devices.
+function playTimeKey(everywhere, elsewhere = 0) {
+    const entries = Object.values(everywhere);
+    const sum = field => entries.filter(entry => entry.emulator !== "steam").reduce((total, entry) => total + entry[field], 0);
+    const key = element("span", "time-key");
+    const part = (className, label, tip) => {
+        const item = element("span", className);
+        item.append(element("i"), document.createTextNode(label));
+        item.title = tip;
+        key.append(item);
+    };
+    part("time-key-here", "This PC", `On this PC: ${Games.formatDuration(sum("here"))}`);
+    part("time-key-other", "Other devices", `On other devices, as RetroAchievements recorded: ${Games.formatDuration(sum("other") + elsewhere)}`);
+    if (everywhere.steam?.seconds) part("time-key-unknown", "Device unknown", `Steam's own time counts every device together: ${Games.formatDuration(everywhere.steam.seconds)}`);
+    return key;
+}
+
+// ---- the activity chart (2.20.0): play per day over the last 14 days, from
+// Maestro's own play log. One bar a day on one scale; each bar's tooltip has
+// the day, its total and its games, and the chart reads as a list to a screen
+// reader. It keeps the module's height: the bars take the room left.
+function askPlayLog(force = false) {
+    const basis = JSON.stringify((gamesState.playing || []).map(item => [item.emulator, item.title, item.since]));
+    const stale = Date.now() - gamesState.playLogAskedAt > 60000;
+    if (!force && !stale && basis === gamesState.playLogBasis) return;
+    gamesState.playLogBasis = basis;
+    gamesState.playLogAskedAt = Date.now();
+    send("GetPlayLog");
+}
+
+function playDaysChart() {
+    const box = element("div", "play-days");
+    const log = gamesState.playLog;
+    if (!log) {
+        box.append(placeholder("meters"));
+        return box;
+    }
+    const now = new Date(log.now * 1000);
+    const days = Games.playDays(log.sessions, now);
+    const max = Math.max(...days.map(day => day.seconds));
+    const total = days.reduce((sum, day) => sum + day.seconds, 0);
+    const since = log.first ? new Date(log.first * 1000) : null;
+    const dayText = date => date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+    const summary = element("p", "play-days-summary");
+    summary.append(element("strong", "", Games.formatDuration(total)), document.createTextNode(" in 14 days"));
+    const caption = !since ? "Maestro records each session from now on"
+        : since > days[0].start ? `Recorded by Maestro since ${since.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+            : "Recorded by Maestro";
+    summary.append(element("small", "", caption));
+    const bars = element("ol", "play-days-bars");
+    bars.setAttribute("aria-label", "Play per day, oldest first");
+    days.forEach((day, index) => {
+        const item = element("li", "play-day");
+        const games = day.games.slice(0, 3).map(game => `${game.title} ${Games.formatDuration(game.seconds)}`);
+        const more = day.games.length > 3 ? `, and ${day.games.length - 3} more` : "";
+        item.title = `${dayText(day.start)}: ${day.seconds ? Games.formatDuration(day.seconds) : "no play"}${games.length ? `\n${games.join("\n")}${more}` : ""}`;
+        item.setAttribute("aria-label", item.title.replace(/\n/g, "; "));
+        const bar = element("span", "play-day-bar");
+        if (day.seconds) bar.style.height = `${Math.max(3, Math.round(day.seconds / max * 100))}%`;
+        else bar.classList.add("is-empty");
+        const label = element("small", "play-day-label", day.start.toLocaleDateString("en-US", { weekday: "narrow" }));
+        item.classList.toggle("is-today", index === days.length - 1);
+        item.append(bar, label);
+        bars.append(item);
+    });
+    box.append(summary, bars);
+    return box;
 }
 
 function renderGames() {
@@ -203,7 +360,7 @@ function renderGames() {
 function renderLibrary() {
     if (!Games) return;
     const items = gamesState.items;
-    const visible = Games.sortGames(Games.filterGames(items, gamesState.query, gamesState.filter), gamesState.sort);
+    const visible = Games.sortGames(Games.filterGames(items, gamesState.query, gamesState.filter), gamesState.sort, shownSeconds);
     const shown = visible.slice(0, 300);
     if (!items.some(game => game.id === gamesState.openId) && shown[0]) gamesState.openId = shown[0].id;
     if (gamesState.openId) askGameDetails(gamesState.openId);
@@ -236,6 +393,137 @@ function renderGamesLive(data) {
     if (data.apps && typeof data.apps === "object") setRunningApps(data.apps);
     gameNotesLiveArrived();
     globalThis.homeLayoutsFollowGames?.(gamesState.playing.length > 0);
+    // 2.20.0: on this look, while Games shows, one game's time on all devices,
+    // and the activity chart's days when it shows.
+    if (pageSeen() && $("games").classList.contains("active")) {
+        pumpRaTimes();
+        if (gamesState.playTimeView === "days") askPlayLog();
+    }
+}
+
+// ---- each game's time on all devices (2.20.0)
+// RetroAchievements' list of the games played (asked once a run; Maestro asks
+// the site at most once a day) matches the library's games to theirs. Then,
+// on Games' look every 3 seconds while it shows, one game's time is asked at
+// most every 5 seconds: one never asked, or played since, here or where
+// RetroAchievements saw it; the library's most recently played first, then
+// the games its recently played list has that aren't in the library. Only
+// its seconds come back. Sync now asks for the rest, and the look waits while
+// it runs. The Podium shows what's kept, and asks only for its Now Playing
+// game's record (2.19.0).
+function raMatches() {
+    gamesState.ra.matches ||= Games.matchRaIds(gamesState.items, gamesState.ra.completion);
+    return gamesState.ra.matches;
+}
+
+// RetroAchievements' time for a library game, as kept; 0 when there's none.
+// Steam's own time already counts every device.
+function raKeptSeconds(game) {
+    if (!game || game.emulator === "steam") return 0;
+    const id = gamesState.ra.completion.length ? raMatches().get(game.id) : 0;
+    return id ? gamesState.ra.times.get(id)?.seconds || 0 : 0;
+}
+
+// The same, from the game's record when it's here (it's newer), else as kept.
+function raAllSeconds(game, record) {
+    if (!game || game.emulator === "steam") return 0;
+    return record?.playtime || raKeptSeconds(game);
+}
+
+// A library game's time as shown: on every device where it's known.
+const shownSeconds = game => Games.splitTime(game.seconds, raKeptSeconds(game)).total;
+
+// A time split between this PC and other devices, as one bar: the solid part
+// this PC, the pale part other devices, out of `scale` (its full length).
+// `unknown` stripes it, for Steam's time, which doesn't say where. The bar is
+// drawn only: what it shows is in its holder's text or tooltip.
+function splitBar(split, scale, { unknown = false } = {}) {
+    const bar = element("span", `time-split${unknown ? " is-unknown" : ""}`);
+    bar.setAttribute("aria-hidden", "true");
+    [["time-split-here", split.here], ["time-split-other", split.other]].forEach(([className, seconds]) => {
+        if (!seconds) return;
+        const part = element("b", className);
+        const share = Math.min(100, seconds / Math.max(1, scale) * 100);
+        // The second part gives up the 2 px gap, so a full bar ends rounded.
+        part.style.width = bar.childElementCount ? `calc(${share}% - 2px)` : `${share}%`;
+        bar.append(part);
+    });
+    return bar;
+}
+
+function splitText(split) {
+    return `This PC ${Games.formatDuration(split.here)} · Other devices ${split.other ? Games.formatDuration(split.other) : "none"}`;
+}
+
+// The recently played list's times, read again only when the reply changes.
+function raPlayed() {
+    const ra = gamesState.ra;
+    if (ra.playedFrom !== ra.recent) {
+        ra.played = Games.raRecentPlayed(ra.recent);
+        ra.playedFrom = ra.recent;
+    }
+    return ra.played;
+}
+
+const raSyncBusy = () => ["listing", "running", "stopping"].includes(gamesState.ra.sync.state);
+
+function pumpRaTimes() {
+    const ra = gamesState.ra;
+    if (ra.state !== "ok" || !gamesState.loaded) return;
+    if (!ra.timesAsked) {
+        ra.timesAsked = true;
+        send("GetRaPlaytimes");
+        send("GetRaCompletion");
+        return;
+    }
+    if (!ra.completion.length || raSyncBusy() || Date.now() - ra.timeSentAt < 5000) return;
+    const matches = raMatches();
+    const played = raPlayed();
+    const candidates = [];
+    Games.sortGames(gamesState.items, "recent").forEach(game => {
+        const id = matches.get(game.id);
+        if (id) candidates.push({ id, game });
+    });
+    const mine = new Set(candidates.map(entry => entry.id));
+    played.forEach((at, id) => {
+        if (!mine.has(id)) candidates.push({ id, game: null });
+    });
+    // A game is asked once for each time it's known to have been played, so
+    // one that couldn't be had waits until it's played again.
+    const basis = entry => Math.max(Games.parseLocal(entry.game?.last)?.getTime() ?? 0, played.get(entry.id) || 0);
+    const due = candidates.find(entry => !(ra.timeAsked.get(entry.id) >= basis(entry))
+        && Games.raTimeDue(ra.times.get(entry.id), entry.game, played.get(entry.id)));
+    if (!due) return;
+    ra.timeAsked.set(due.id, basis(due));
+    ra.timeSentAt = Date.now();
+    send("GetRaPlaytime", String(due.id));
+}
+
+// A game's time has come: Play Time alone shows a game the library hasn't.
+function raTimeArrived(id) {
+    const ra = gamesState.ra;
+    if (ra.completion.length && ![...raMatches().values()].includes(id)) renderPlayTime();
+    else raTimesChanged();
+}
+
+// Sync now's row in Games › Setup › RetroAchievements (2.20.0). Its line
+// keeps two lines' room, so the module doesn't change height as it goes.
+function renderRaSync() {
+    const sync = gamesState.ra.sync;
+    const busy = raSyncBusy();
+    const button = $("raSync");
+    button.textContent = busy ? "Stop" : "Sync now";
+    button.disabled = sync.state === "stopping" || (!busy && !gamesState.ra.setupReady);
+    const when = sync.synced
+        ? new Date(sync.synced * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+        : "";
+    $("raSyncText").textContent = Games.raSyncText(sync, when);
+}
+
+// A game's time has come (or couldn't be had): what shows it is drawn again.
+function raTimesChanged() {
+    renderGames();
+    renderNowPlaying();
 }
 
 // Now playing, drawn by drawNowPlaying (homeview.js) here and on Home. The notes
@@ -281,18 +569,20 @@ function setRunningApps(apps) {
 // Clicking a row opens a panel beneath it; one is open at a time. Details
 // that need ASCS (core, serial, file name and size) are asked for once.
 
+// A day alone (2.20.0: Dolphin's cache gives no time) shows as one.
 function formatExactPlayed(iso) {
     const date = Games.parseLocal(iso);
     return date
-        ? date.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })
+        ? date.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric",
+            ...(String(iso).includes("T") ? { hour: "numeric", minute: "2-digit" } : {}) })
         : "";
 }
 
 function raProgressFor(game) {
     if (!gamesState.ra.summary && !gamesState.ra.recent) return null;
-    const key = Games.titleKey(game.title);
+    const key = Games.raTitleKey(game.title);
     return Games.parseRetroAchievements(gamesState.ra.summary, gamesState.ra.recent).games
-        .find(entry => Games.titleKey(entry.title) === key) || null;
+        .find(entry => Games.raTitleKey(entry.title) === key) || null;
 }
 
 function askGameDetails(id) {
@@ -326,7 +616,16 @@ function libraryRow(game) {
     copy.append(element("strong", "", Games.displayTitle(game.title)), element("small", "", gameMeta(game, ["emulator", "system"])));
     toggle.append(gameCover(game, "game-cover-thumb"), copy);
     toggle.addEventListener("click", () => selectGame(game.id));
-    const time = element("span", "game-row-time", game.seconds ? Games.formatDuration(game.seconds) : "—");
+    // 2.20.0: the time on every device, and under it its split, where
+    // RetroAchievements timed the game; elsewhere the bar's room is kept, so
+    // the times line up.
+    const kept = raKeptSeconds(game);
+    const split = Games.splitTime(game.seconds, kept);
+    const time = element("span", "game-row-time", split.total ? Games.formatDuration(split.total) : "—");
+    if (kept) {
+        time.title = splitText(split);
+        time.append(element("span", "sr-only", `, ${time.title}`), splitBar(split, split.total));
+    } else time.append(element("span", "time-split is-blank"));
     const last = element("span", "game-row-last", Games.formatLastPlayed(game.last) || "—");
     main.append(toggle, time, last, playButton(game, "secondary"));
     row.append(main);
@@ -377,12 +676,17 @@ function gameDetailsPanel(game) {
         facts.append(element("dt", "", label), element("dd", "", value));
     };
     fact("Played on", [Games.EMULATORS[game.emulator], Games.systemName(game.system)].filter(Boolean).join(" · "));
-    // 2.19.0: beside this PC's time, RetroAchievements' from every device.
+    // RetroAchievements' time from every device (2.19.0), and this PC's: one
+    // time, with its split drawn and written (2.20.0).
     const progress = raProgressFor(game);
-    const { here, all } = Games.playTimes(game, raGameRecord(progress)?.playtime);
+    const { here, all } = Games.playTimes(game, raAllSeconds(game, raGameRecord(progress)));
     if (all) {
-        fact("On this PC", here ? Games.formatDuration(here) : "Not timed");
-        fact("On all devices", Games.formatDuration(all));
+        const split = Games.splitTime(here, all);
+        const value = element("dd", "game-time-split");
+        const top = element("span", "game-time-top");
+        top.append(element("strong", "", Games.formatDuration(split.total)), splitBar(split, split.total));
+        value.append(top, element("small", "", `${here ? Games.formatDuration(here) : "Not timed"} on this PC · ${split.other ? Games.formatDuration(split.other) : "none"} on other devices`));
+        facts.append(element("dt", "", "Play time"), value);
     } else fact("Play time", here ? Games.formatDuration(here) : "Not timed");
     if (game.plays) fact("Sessions", String(game.plays));
     fact("Last played", formatExactPlayed(game.last) || "Unknown");
@@ -1266,6 +1570,8 @@ function loadGameSettings(data) {
     }));
     const state = typeof data.retroAchievements === "string" ? data.retroAchievements : "off";
     $("raPictureRefresh").disabled = state !== "ready";
+    gamesState.ra.setupReady = state === "ready";
+    renderRaSync();
     $("raStatusText").textContent = state === "ready"
         ? "Set up: credentials found in data\\secrets.ini (kept on this PC, never committed). The key is never shown here."
         : state === "invalid"
@@ -1300,3 +1606,10 @@ $("raPictureRefresh").addEventListener("click", () => {
     setPageSaveStatus("gamesStatus", "Checking for a new profile picture…");
     if (!send("RefreshRaPicture")) setPageSaveStatus("gamesStatus", "Unable to contact Maestro.");
 });
+// 2.20.0: Sync now, or Stop while it runs; Maestro says how it goes.
+$("raSync").addEventListener("click", () => {
+    if (!send(raSyncBusy() ? "StopRaSync" : "SyncRaTimes")) setPageSaveStatus("gamesStatus", "Unable to contact Maestro.");
+});
+// 2.20.0: Play Time's bars, kept on this PC; nothing is sent.
+$("playTimeBars").value = gamesState.playTimeBars;
+$("playTimeBars").addEventListener("change", () => setPlayTimeBars($("playTimeBars").value));

@@ -304,6 +304,43 @@ const PreviewScenes = (() => {
         renderHomeToday();
     }
     const homeLive = () => live();
+    // 2.20.0: RetroAchievements' games played and their kept times on every device:
+    // Musashi 14 h, Ocarina 60 h, Metroid Prime 70 h, Okami 41 h (Steam's aren't theirs),
+    // and three games played only on other devices, 45 h together.
+    const raTimesData = () => {
+        const played = (id, title, consoleName) => ({ GameID: id, Title: title, ConsoleName: consoleName, MaxPossible: 40, NumAwarded: 12, NumAwardedHardcore: 9 });
+        say("RA\ncompletion\n" + JSON.stringify({ Count: 8, Total: 8, Results: [played(11, "Brave Fencer Musashi", "PlayStation"),
+            played(21, "The Legend of Zelda: Ocarina of Time", "Nintendo 64"), played(12, "Metroid Prime", "GameCube"),
+            played(31, "Okami", "PlayStation 2"), played(41, "Portal", "Windows"),
+            played(51, "Castlevania: Symphony of the Night", "PlayStation"), played(52, "Pokémon Emerald Version", "Game Boy Advance"),
+            played(53, "Kirby's Adventure", "NES/Famicom")] }));
+        const at = Math.floor(Date.now() / 1000) - 3600;
+        say({ type: "raPlaytimes", times: { 11: [50400, at], 21: [216000, at], 12: [252000, at], 31: [147600, at], 51: [64800, at], 52: [86400, at], 53: [10800, at] } });
+    };
+    // 2.20.0: the play log's last days, as the backend sends them: sessions across
+    // 12 of the 14 days, one over midnight, and one running now.
+    const playLogData = ({ empty = false, since = 30 } = {}) => {
+        const now = Math.floor(Date.now() / 1000);
+        const midnight = new Date();
+        midnight.setHours(0, 0, 0, 0);
+        const at = (daysBack, hour) => Math.floor(midnight.getTime() / 1000) - daysBack * 86400 + hour * 3600;
+        const plays = [[13, 20, 2, "pcsx2", "Okami"], [12, 21, 1.2, "retroarch", "Brave Fencer Musashi (USA)"], [10, 19, 3.6, "dolphin", "Metroid Prime"],
+            [9, 22, 1, "steam", "Portal"], [8, 23, 2.5, "dolphin", "Metroid Prime"], [7, 20, 0.6, "retroarch", "Brave Fencer Musashi (USA)"],
+            [6, 18, 4.2, "pcsx2", "Samurai Warriors 2 - Xtreme Legends"], [5, 21, 1.5, "steam", "Half-Life 2"], [4, 20, 2.1, "retroarch", "Brave Fencer Musashi (USA)"],
+            [3, 19, 0.8, "dolphin", "Super Paper Mario"], [2, 20, 3, "retroarch", "Brave Fencer Musashi (USA)"], [2, 23, 0.5, "pcsx2", "Okami"], [1, 21, 1.8, "dolphin", "Metroid Prime"]];
+        const sessions = empty ? [] : plays.map(([back, hour, hours, emulator, title]) => [at(back, hour), at(back, hour) + Math.round(hours * 3600), emulator, title]);
+        if (!empty) sessions.push([now - 2700, now, "retroarch", "Brave Fencer Musashi (USA)"]);
+        say({ type: "playLog", now, first: empty ? 0 : now - since * 86400, sessions });
+    };
+    const playTimeDays = options => {
+        baseData();
+        navigate("games");
+        gamesData();
+        live([]);
+        gamesState.playTimeView = "days";
+        playLogData(options);
+        renderPlayTime();
+    };
     // 2.19.0: Last Played with the given game last, changed as asked; "alone"
     // leaves it the only game played, so an older date can be the last.
     const lastPlayed = (view, id, changes = {}, { heights = null, alone = false } = {}) => {
@@ -1101,6 +1138,25 @@ const PreviewScenes = (() => {
         // 2.19.0: RetroAchievements' time beside this PC's, where you left off and the
         // last session's unlocks; then the widest row of figures that can come.
         "games-last-ra": () => lastPlayed("games", "ra:1"),
+        // 2.20.0: Play Time by day, from the play log: two weeks, recorded since
+        // last week, and nothing recorded yet.
+        "games-playtime-days": () => playTimeDays(),
+        "games-playtime-days-new": () => playTimeDays({ since: 5 }),
+        "games-playtime-days-empty": () => playTimeDays({ empty: true }),
+        // 2.20.0: RetroAchievements' time on every device across the library.
+        "games-playtime-all": () => { lastPlayed("games", "ra:1"); raTimesData(); },
+        "games-library-all": () => { baseData(); navigate("games"); gamesData(); live([]); raTimesData(); gamesSections.show("library"); gamesState.openId = "gc:GM8E01"; renderGames(); },
+        "home-all-devices": () => { lastPlayed("home", "ra:1"); raTimesData(); },
+        // Play Time's bars on one scale (Games › Setup), and RetroAchievements' time
+        // for Metroid Prime (50 h) below this PC's 63 h: all of it this PC's.
+        "games-playtime-scale": () => { lastPlayed("games", "ra:1"); raTimesData(); setPlayTimeBars("scale"); },
+        "games-library-less": () => {
+            baseData(); navigate("games"); gamesData(); live([]); raTimesData();
+            say({ type: "raPlaytimes", times: { 12: [180000, Math.floor(Date.now() / 1000) - 3600] } });
+            gamesSections.show("library"); gamesState.openId = "gc:GM8E01"; renderGames();
+        },
+        // A day alone (2.20.0: Dolphin's cache), with its tooltip.
+        "games-last-dolphin-day": () => lastPlayed("games", "gc:GM8E01", { last: "2026-11-09", plays: 0 }),
         "home-last-ra": () => lastPlayed("home", "ra:1"),
         "games-last-ra-longest": () => lastPlayed("games", "ra:1", { last: "2026-11-09T21:40:00", seconds: 4445928, plays: 1999 }),
         "home-empty": open("home"),
@@ -1299,6 +1355,19 @@ const PreviewScenes = (() => {
             say({ type: "gameSettings", paths: { retroarch: "C:\\RetroArch\\retroarch.exe", dolphin: "C:\\Dolphin\\Dolphin.exe", pcsx2: "C:\\PCSX2\\pcsx2-qt.exe", pso: "C:\\EphineaPSO\\online.exe", discord: "" },
                 headphones: "Headphones (SteelSeries Arctis Nova 5)", soundSwitch: "Ctrl+Alt+F11", covers: true, voiceChannel: "",
                 devices: ["Headphones (SteelSeries Arctis Nova 5)", "Monitor Speaker (LG ULTRAGEAR)"], retroAchievements: "ready" });
+        },
+        // 2.20.0: Sync now under way, synced before, and stopped by its longest error.
+        "games-setup-syncing": () => {
+            PreviewScenes["games-setup"]();
+            say({ type: "raSync", state: "running", done: 120, total: 312, synced: 0, message: "" });
+        },
+        "games-setup-synced": () => {
+            PreviewScenes["games-setup"]();
+            say({ type: "raSync", state: "idle", done: 0, total: 0, synced: Math.floor(Date.parse("2026-12-21T14:14:00") / 1000), message: "" });
+        },
+        "games-setup-sync-error": () => {
+            PreviewScenes["games-setup"]();
+            say({ type: "raSync", state: "error", done: 87, total: 312, synced: Math.floor(Date.parse("2026-12-14T09:02:00") / 1000), message: "not the reply expected" });
         },
         palette: open("home", () => openLauncher("all")),
         "calendar-edit-calendar": () => { PreviewScenes["calendar-week"](); openCalendarEditor(calState.calendars[0]); },

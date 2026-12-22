@@ -1,7 +1,8 @@
 <#
     Runs Maestro's automated checks:
       * core     tests\core.tests.ahk — lib\ASCS.Core.ahk (validators, workspace matching, search, activity),
-                 and (2.14.2) lib\features\SavedItems.ahk on a folder of its own in %TEMP%
+                 (2.14.2) lib\features\SavedItems.ahk on a folder of its own in %TEMP%, and (2.20.0)
+                 lib\features\RaTimes.ahk, Sync now included, with RetroAchievements' site stood in
       * printer  (2.15.0) tests\printer.tests.py — the Printer module's helper, with a stand-in for the printer
       * radicale (2.18.0) tests\radicale.tests.ps1 — the calendar account's renaming, the iPhone's pairing,
                  and a real server on 127.0.0.1:5241 started as Maestro starts the iPhone's
@@ -11,7 +12,8 @@
       * chords   tests\chords.tests.ps1 (2.14.4) — Super chords pressed as a keyboard presses them,
                  with two key codes no keyboard has standing in for Super and a letter
       * webview  (2.14.1) the WebView stays a page: no host objects or DevTools, WebViewToo's folder
-                 mapping dropped, navigation and messages only from Maestro's page, each page's CSP
+                 mapping dropped, navigation and messages only from Maestro's page, each page's CSP;
+                 (2.20.0) permissions refused, downloads canceled, form filling and file drops off
       * frontend tests\frontend.tests.html — the frontend modules' pure logic, in headless Edge
       * smoke    tests\smoke.js (1.9.0) — the real page, every module and stylesheet, with a stand-in
                  for WebView2: every view opens without script errors, every message it sends is
@@ -226,6 +228,9 @@ $checks = [ordered]@{
     "the daily backup waits for start-up to finish" = ((Get-Content (Join-Path $root "lib\features\Backups.ahk") -Raw -Encoding utf8) -match '(?s)CheckBackupDue\(\*\) \{.*?BackupWaitsForStart\(A_TickCount - ASCS_StartedAt\).*?RunBackup\(\)')
     # 2.14.1: the minute check runs only while backups are on, and a reminder is looked at when due.
     "the backup check runs only while backups are on, and saving starts or stops it" = ((Get-Content (Join-Path $root "lib\features\Backups.ahk") -Raw -Encoding utf8) -match '(?s)StartBackupSchedule\(\) \{[^}]*SetTimer\(CheckBackupDue, ASCS_BackupsEnabled && !BackupsOff\(\) \? 60000 : 0\).*?SaveBackupSettings\(content\) \{.*?ASCS_BackupsEnabled := enabled.*?StartBackupSchedule\(\)' -and $main.IndexOf("LoadBackupSettings()") -lt $main.IndexOf("StartBackupSchedule()   ;"))
+    # 2.20.0: PowerShell 7 from where only Windows and administrators can write, and https alone.
+    "the backup starts PowerShell through FindPowerShell, never from the PATH" = ((Get-Content (Join-Path $root "lib\features\Backups.ahk") -Raw -Encoding utf8) -match '(?s)RunBackup\(\) \{.*?pwsh := FindPowerShell\(\)\s+if \(pwsh = ""\) \{.*?Run\(''"'' pwsh ''" -NoLogo' -and (Get-Content (Join-Path $root "lib\features\Backups.ahk") -Raw -Encoding utf8) -notmatch 'Run(Wait)?\(\s*["'']pwsh')
+    "a web request goes only to an https address" = ((Get-Content (Join-Path $root "lib\features\Games.ahk") -Raw -Encoding utf8) -match '(?s)HttpGetAsync\([^)]*\) \{[^}]*?try \{\s+if !IsHttpsUrl\(url\)\s+throw [^\r\n]+\s+request := ComObject\("WinHttp\.WinHttpRequest\.5\.1"\)')
     "reminders are looked at when one is due, not every 15 s" = ((Get-Content (Join-Path $root "lib\features\Calendar.ahk") -Raw -Encoding utf8) -match '(?s)SetCalendarReminders\(content\) \{[^}]*ScheduleCalendarReminders\(now\).*?FireCalendarReminders\(\) \{.*?ScheduleCalendarReminders\(now\)\s*\}' -and (Get-Content (Join-Path $root "lib\features\Calendar.ahk") -Raw -Encoding utf8) -notmatch 'SetTimer\(FireCalendarReminders, [^)]*15000')
     "the launcher uses the toast, not a tooltip" = ((Get-Content (Join-Path $root "ASCS.Launcher.ahk") -Raw -Encoding utf8) -notmatch 'ToolTip\(')
     # 2.13.0: the keyboard hook sees every key, so key history stays as short as it can.
@@ -311,7 +316,27 @@ foreach ($name in $windows.Keys) {
     $checks["$name has no DevTools"] = $setup -match 'Settings\.AreDevToolsEnabled := false'
     $checks["$name drops the ahk.localhost folder mapping before its page loads"] = $setup -match 'DropWorkingFolderMapping\((ASCS_App|win)\)'
     $checks["$name filters navigation and new windows"] = $setup -match 'NavigationStarting\(HandleNavigationStarting\)' -and $setup -match 'NewWindowRequested\(HandleNewWindowRequested\)'
+    $checks["$name refuses permissions and downloads, forms and drops before its page loads"] = $setup -match 'LockDownWebView\((ASCS_App|win)\)'
 }
+# 2.20.0: the rest of a browser's habits. Each setting is asked for by the
+# interface that brings it, as the vendored classes declare them.
+$lockDown = Get-Between $main "LockDownWebView(win) {" "`n}"
+$checks["the lockdown refuses permissions, cancels downloads and turns off form filling and drops"] =
+    $lockDown -match 'add_PermissionRequested\(RefuseWebViewPermission\)' -and $lockDown -match 'add_DownloadStarting\(CancelWebViewDownload\)' -and
+    $lockDown -match 'IsGeneralAutofillEnabled := false' -and $lockDown -match 'IsPasswordAutosaveEnabled := false' -and $lockDown -match 'AllowExternalDrop := false' -and
+    (Get-Between $main "RefuseWebViewPermission(sender, args) {" "`n}") -match '(?s)if \(kind = 9\)\s*return\s*args\.State := 2' -and
+    (Get-Between $main "CancelWebViewDownload(sender, args) {" "`n}") -match 'args\.Cancel := true'
+$interfaces = [ordered]@{
+    'cb56846c-4168-4d53-b04f-03b6d6796ff2' = 'IsPasswordAutosaveEnabled'
+    '97d418d5-a426-4e49-a151-e1a10f327d9e' = 'AllowExternalDrop'
+    '20d02d59-6df2-42dc-bd06-f98a694b1302' = 'add_DownloadStarting'
+}
+$checks["each interface the lockdown asks for is the one that brings its setting"] = @($interfaces.Keys | Where-Object {
+    -not ($lockDown -match [regex]::Escape("{$_}") -and
+        $toolkit -match ("(?s)static IID_\d+ := '\{" + [regex]::Escape($_) + "\}'(?:(?!static IID_).)*?\b" + $interfaces[$_] + "\b"))
+}).Count -eq 0
+$checks["no script turns form filling or file drops back on, or calls WebViewToo's misspelled DownloadStarting"] =
+    -not ($appScripts | Where-Object { $_ -match '(IsGeneralAutofillEnabled|IsPasswordAutosaveEnabled|AllowExternalDrop)\s*:=\s*(true|1)\b' -or $_ -match '\.DownloadStarting\(' })
 $checks["the mapping dropped is the one WebViewToo makes"] = $toolkit -match '_DefaultHost := "ahk\.localhost"' -and $toolkit -match 'this\.BrowseFolder\(A_WorkingDir\)' -and
     (Get-Between $main "DropWorkingFolderMapping(win) {" "`n}") -match 'ClearVirtualHostNameToFolderMapping\("ahk\.localhost"\)'
 $checks["no script turns host objects or DevTools on"] = -not ($appScripts | Where-Object { $_ -match '(AreHostObjectsAllowed|AreDevToolsEnabled)\s*:=\s*(true|1)\b' })

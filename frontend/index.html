@@ -42,6 +42,7 @@
   <link rel="stylesheet" href="styles/63-2.16.0-conservatory.css">
   <link rel="stylesheet" href="styles/64-2.18.0-phonesync.css">
   <link rel="stylesheet" href="styles/65-2.19.0-last-played.css">
+  <link rel="stylesheet" href="styles/66-2.20.0-play.css">
 </head>
 <body>
   <div class="app-shell">
@@ -52,7 +53,7 @@
           <span>Aeolionware</span>
           <strong>Maestro</strong>
         </span>
-        <span id="sidebarVersion" hidden>Maestro <span>2.19.0</span></span>
+        <span id="sidebarVersion" hidden>Maestro <span>2.20.0</span></span>
       </div>
 
       <nav class="primary-nav" aria-label="Pages">
@@ -691,6 +692,11 @@
               <span><strong>Profile picture</strong><small>Checked for changes once a week.</small></span>
               <button class="secondary" type="button" id="raPictureRefresh">Check now</button>
             </div>
+            <div class="settings-row">
+              <span><strong>Time on other devices</strong><small id="raSyncText" class="ra-sync-text">Asks RetroAchievements for each game's time, one every 2 seconds.</small></span>
+              <button class="secondary" type="button" id="raSync" disabled>Sync now</button>
+            </div>
+            <label class="settings-field" for="playTimeBars"><span>Play Time bars</span><select id="playTimeBars"><option value="split">Each program's split</option><option value="scale">One scale for all programs</option></select><small>With RetroAchievements' times from other devices. Each program's split: every bar full width, divided between this PC and other devices. One scale: the bars' lengths compare the programs.</small></label>
           </section>
         </div>
       </section>
@@ -2074,7 +2080,7 @@
             <div class="module-head"><h2 id="prefElsewhereTitle">On Their Own Pages</h2></div>
             <p class="pref-note">A setting for one page lives on that page.</p>
             <ul class="pref-links">
-              <li><button class="link-button has-chevron" type="button" data-pref-go="games:setup">Games › Setup</button><span>Programs, the PSO session, RetroAchievements</span></li>
+              <li><button class="link-button has-chevron" type="button" data-pref-go="games:setup">Games › Setup</button><span>Programs, the PSO session, RetroAchievements, Play Time's bars</span></li>
               <li><button class="link-button has-chevron" type="button" data-pref-go="home:today">Podium › Today</button><span>The Wikipedia almanac, under the Today module's Settings</span></li>
               <li><button class="link-button has-chevron" type="button" data-pref-go="notes">Quick Notes</button><span>Spell-check, at the foot of a note</span></li>
               <li><button class="link-button has-chevron" type="button" data-pref-go="sounds">Sounds</button><span>Maestro's own sounds, in the bar</span></li>

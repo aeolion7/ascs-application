@@ -189,7 +189,7 @@ try {
     $buttons = Join-Path $work 'buttons'
     New-Item -ItemType Directory -Force (Join-Path $buttons 'lib\features'), (Join-Path $buttons 'data\radicale\venv') | Out-Null
     Copy-Item (Join-Path $venv 'pyvenv.cfg') (Join-Path $buttons 'data\radicale\venv\pyvenv.cfg')
-    Copy-Item (Join-Path $root 'lib\phone_pairing.ps1') (Join-Path $buttons 'lib')
+    Copy-Item (Join-Path $root 'lib\phone_pairing.ps1'), (Join-Path $root 'lib\lock_folder.ps1') (Join-Path $buttons 'lib')
     Copy-Item (Join-Path $PSScriptRoot 'phone-buttons.tests.ahk'), (Join-Path $PSScriptRoot 'phone-client.py') $buttons
     $changes = @{
         'lib\ASCS.Core.ahk' = @(

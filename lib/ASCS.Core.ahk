@@ -182,6 +182,13 @@ IsTrustedWebViewUrl(url) {
     return RegExMatch(url, "i)^https://ascs\.localhost(?::443)?(?:[/?#]|$)") > 0
 }
 
+; An address a web request may go to (2.20.0): https, a host with no user name
+; or password, and no spaces or control characters. Maestro builds every one
+; itself; this stops a later mistake reaching the network in plain text.
+IsHttpsUrl(url) {
+    return RegExMatch(url, "i)^https://[^\x00-\x20\x7F/?#@]+(?:[/?#][^\x00-\x20\x7F]*)?\z") > 0
+}
+
 ; ------------------------------------------
 ; Quick actions (1.7.0)
 ; ------------------------------------------
@@ -1810,6 +1817,59 @@ SavedGameTitles(text) {
     }
 }
 
+; ---- Saved cover references (2.20.0)
+; Start-up's covers come from data\games-covers.txt, written with the saved
+; list, so none waits for the library's build, which held Maestro for seconds
+; at every start. A line a game with a cover: its id, a tab and where the build
+; found the cover.
+
+; A cover reference as the build makes it: a PNG or JPEG's full path, or
+; "steam:<Steam's folder>|<app id>", found in Steam's cache as it's sent. Only
+; a local drive's path, with no "." or ".." in it.
+IsSavedCoverRef(ref) {
+    static file := '[A-Za-z]:\\(?:[^\\/:*?"<>|\x00-\x1F]+\\)*[^\\/:*?"<>|\x00-\x1F]+'
+    if (StrLen(ref) > 600 || RegExMatch(ref, "\\\.{1,2}(?:\\|\||$)"))
+        return false
+    ; \z, as $ would also end before a carriage return
+    return RegExMatch(ref, "i)^" file "\.(?:png|jpe?g)\z") || RegExMatch(ref, "^steam:" file "\|\d{1,10}\z")
+}
+
+SavedCoversText(covers) {
+    text := ""
+    for id, ref in covers
+        text .= id "`t" ref "`n"
+    return text
+}
+
+; The saved references, a Map of id to reference, when every line is one the
+; build writes, for a game of the saved list; "" otherwise, so a file changed
+; by hand is never read.
+ParseSavedCovers(text, titles) {
+    if (StrLen(text) > 4000000)
+        return ""
+    covers := Map()
+    for line in StrSplit(text, "`n") {
+        if (line = "")
+            continue
+        parts := StrSplit(line, "`t")
+        if (parts.Length != 2 || !titles.Has(parts[1]) || covers.Has(parts[1]) || !IsSavedCoverRef(parts[2]))
+            return ""
+        covers[parts[1]] := parts[2]
+    }
+    return covers
+}
+
+; The covers the page was sent that no longer fit their game: the game is
+; gone, its cover changed, or another game now has its id (RetroArch's are
+; numbered in order, so one played for the first time shifts those after it).
+StaleCoverIds(sent, current) {
+    stale := []
+    for id, ref in sent
+        if (!current.Has(id) || current[id] != ref)
+            stale.Push(id)
+    return stale
+}
+
 ; ---- Game records read before (2.17.0)
 ; What the last build read from each RetroArch runtime log and Steam app
 ; manifest, kept in data\games-files.txt, so a build reads only the files whose
@@ -2654,6 +2714,80 @@ PlaySessionSince(previous, owner, title, now, started := 0) {
     return (started > 0 && started <= now) ? started : now
 }
 
+; ---- Maestro's own play log (2.20.0)
+; data\play-log.txt holds one finished session a line: its start and end (Unix
+; seconds), the program, the game's library id when it's known (gc: Dolphin's
+; game ID, st: Steam's app id) and the game's name, split by tabs. A session
+; under a minute, or with no game, isn't kept.
+PlayLogLine(start, finish, emulator, id, title) {
+    title := SubStr(Trim(RegExReplace(title, "[\x00-\x1F\x7F]+", " ")), 1, 200)
+    if (title = "" || finish - start < 60 || !RegExMatch(emulator, "^(retroarch|dolphin|pcsx2|pso|steam)$")
+        || !RegExMatch(id, "^(gc:[A-Z0-9]{6}|st:\d{1,10})?$"))
+        return ""
+    return Integer(start) "`t" Integer(finish) "`t" emulator "`t" id "`t" title
+}
+
+; The log's sessions that ended at `since` or later, oldest first as written.
+; A line that isn't one is passed over.
+ParsePlayLog(text, since := 0) {
+    sessions := []
+    for line in StrSplit(text, "`n", "`r") {
+        if !RegExMatch(line, "^(\d{9,11})\t(\d{9,11})\t(retroarch|dolphin|pcsx2|pso|steam)\t((?:gc:[A-Z0-9]{6}|st:\d{1,10})?)\t([^\t]{1,200})$", &m)
+            continue
+        start := Integer(m[1]), finish := Integer(m[2])
+        if (finish >= start && finish >= since)
+            sessions.Push(Map("start", start, "end", finish, "emulator", m[3], "id", m[4], "title", m[5]))
+    }
+    return sessions
+}
+
+; Dolphin's game ID, from the end of its window's title ("… | Name (R8PE01)").
+DolphinTitleId(title) {
+    return RegExMatch(title, "\(([A-Z0-9]{6})\)\s*$", &m) ? "gc:" m[1] : ""
+}
+
+; When each game with a library id last ended a session, Unix seconds.
+PlayLogLastById(sessions) {
+    last := Map()
+    for session in sessions
+        if (session["id"] != "" && (!last.Has(session["id"]) || session["end"] > last[session["id"]]))
+            last[session["id"]] := session["end"]
+    return last
+}
+
+; The sessions running at Maestro's last look (data\play-log-open.txt): by
+; source, its owner (a process id, or Steam's app id), start, when it was last
+; seen, program, id and name.
+PlayLogOpenText(sessions, seen) {
+    text := ""
+    for source, session in sessions {
+        line := PlayLogLine(session["since"], Max(seen, session["since"] + 60), session["emulator"], session["logId"], session["title"])
+        if (line != "")
+            text .= source "`t" session["owner"] "`t" session["since"] "`t" seen "`t" StrSplit(line, "`t", , 3)[3] "`n"
+    }
+    return text
+}
+
+ParsePlayLogOpen(text) {
+    open := Map()
+    for line in StrSplit(text, "`n", "`r")
+        if RegExMatch(line, "^(retroarch|dolphin|pcsx2|pso|steam)\t(\d{1,10})\t(\d{9,11})\t(\d{9,11})\t(retroarch|dolphin|pcsx2|pso|steam)\t((?:gc:[A-Z0-9]{6}|st:\d{1,10})?)\t([^\t]{1,200})$", &m)
+            open[m[1]] := Map("owner", m[2], "since", Integer(m[3]), "seen", Integer(m[4]), "emulator", m[5], "logId", m[6], "title", m[7])
+    return open
+}
+
+; Whether a session open at Maestro's last look is the one running now: the
+; same owner and game, and, for a process, one that started no later than the
+; session did (not a new one given the same id). Steam's game has no process
+; here, so only a look within two minutes (a reload) carries it on.
+PlayLogContinues(open, owner, title, now, processStart := 0) {
+    if (String(open["owner"]) != String(owner) || open["title"] != title)
+        return false
+    if (processStart > 0)
+        return processStart <= open["since"]
+    return now - open["seen"] <= 120
+}
+
 ; Whether a file name in data\ra-images is one ASCS wrote (an image or a
 ; leftover partial write). Only these are ever deleted by the cache cap.
 IsRaImageCacheFile(name) {
@@ -3474,6 +3608,112 @@ ParseRaDiskCache(content, user) {
     if !RegExMatch(text, "^\s*[\{\[]")
         return ""
     return Map("at", Integer(head[2]), "text", text)
+}
+
+; ---- each game's time on all devices (2.20.0)
+; A game's record (API_GetGameInfoAndUserProgress) has the user's time in it
+; on every device, in seconds; 0 when it says none (null), -1 when it doesn't
+; say.
+RaPlaytimeFromReply(text) {
+    if RegExMatch(text, '"UserTotalPlaytime"\s*:\s*(\d{1,10})\b', &m)
+        return Integer(m[1])
+    return RegExMatch(text, '"UserTotalPlaytime"\s*:\s*null\b') ? 0 : -1
+}
+
+; data\retroachievements-playtime.txt: the user's name; when the last whole
+; Sync now ended, if one has ("synced", Unix seconds); then a game a line: its
+; id, seconds and when they were fetched (Unix seconds), split by tabs.
+RaPlaytimesText(user, times, synced := 0) {
+    text := user "`n" (synced ? "synced`t" synced "`n" : "")
+    for id, entry in times
+        text .= id "`t" entry["seconds"] "`t" entry["at"] "`n"
+    return text
+}
+
+; When the file's last whole sync ended; 0 for none, or another user's file.
+RaPlaytimesSyncedAt(content, user) {
+    lines := StrSplit(content, "`n", "`r")
+    if (user = "" || !lines.Length || lines[1] != user)
+        return 0
+    for line in lines
+        if (A_Index > 1 && RegExMatch(line, "^synced\t(\d{9,11})$", &m))
+            return Integer(m[1])
+    return 0
+}
+
+; ---- Sync now (2.20.0)
+; Each game id in the list of games played (FetchRaCompletion's pages), once,
+; in the list's order, at most 2,000.
+RaCompletionIds(pages) {
+    ids := [], seen := Map(), pos := 1
+    while (pos := RegExMatch(pages, '"GameID"\s*:\s*"?([1-9]\d{0,8})\b', &m, pos)) {
+        pos += m.Len
+        if seen.Has(m[1])
+            continue
+        seen[m[1]] := true
+        ids.Push(m[1])
+        if (ids.Length >= 2000)
+            break
+    }
+    return ids
+}
+
+; A page of the recently played list (API_GetUserRecentlyPlayedGames, a list
+; of flat records): each game's id and when it was last played, in Unix
+; seconds from the site's UTC; how many records the page held; its oldest time.
+ParseRaRecentPlayed(text) {
+    played := Map(), count := 0, oldest := 0, pos := 1
+    while (pos := RegExMatch(text, "\{[^{}]*\}", &item, pos)) {
+        pos += item.Len
+        count++
+        if !RegExMatch(item[0], '"GameID"\s*:\s*"?([1-9]\d{0,8})\b', &id)
+            || !RegExMatch(item[0], '"LastPlayed"\s*:\s*"(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)"', &at)
+            continue
+        stamp := at[1] at[2] at[3] at[4] at[5] at[6]
+        if !IsTime(stamp)
+            continue
+        unix := DateDiff(stamp, "19700101000000", "Seconds")
+        played[id[1]] := played.Has(id[1]) ? Max(played[id[1]], unix) : unix
+        oldest := oldest ? Min(oldest, unix) : unix
+    }
+    return Map("played", played, "count", count, "oldest", oldest)
+}
+
+; Whether Sync now reads the list's next page: only after a full one (50), at
+; most 2,000 games back, and while the page's oldest game was played after the
+; last whole sync; every game played before it was asked for then.
+RaRecentGoesOn(page, offset, syncedAt) {
+    return page["count"] >= 50 && offset + 50 < 2000 && page["oldest"] > syncedAt
+}
+
+; What Sync now asks for, in the list's order: each game with no time kept, or
+; played there since its time was. A game the recently played list has and
+; the list of games played doesn't yet is asked too.
+RaSyncQueue(ids, played, times) {
+    all := ids.Clone(), listed := Map()
+    for id in ids
+        listed[id] := true
+    for id in played
+        if !listed.Has(id)
+            all.Push(id)
+    queue := []
+    for id in all
+        if (!times.Has(id) || (played.Has(id) && played[id] > times[id]["at"]))
+            queue.Push(id)
+    return queue
+}
+
+; The file's times if it's the given user's (names compare without case, as
+; the site's do); a line that isn't one is passed over.
+ParseRaPlaytimes(content, user) {
+    times := Map()
+    lines := StrSplit(content, "`n", "`r")
+    if (user = "" || !lines.Length || lines[1] != user)
+        return times
+    for line in lines
+        if (A_Index > 1 && RegExMatch(line, "^([1-9]\d{0,8})\t(\d{1,10})\t(\d{9,11})$", &m))
+            times[m[1]] := Map("seconds", Integer(m[2]), "at", Integer(m[3]))
+    return times
 }
 
 MetricHistoryLimits() {

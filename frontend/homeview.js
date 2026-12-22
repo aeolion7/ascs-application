@@ -102,8 +102,9 @@ function lastPlayedActions(view, last, progress, tall) {
     return actions;
 }
 
-// Last Played's figures, in Now Playing's stats row. Dolphin keeps no time of
-// play: its date is when its cache of the game last changed, so no time is shown.
+// Last Played's figures, in Now Playing's stats row. Dolphin keeps no dates: its
+// date is when Maestro's play log last saw it played (2.20.0), with the time,
+// else the day its cache of the game last changed, the day alone.
 // Sessions show on Games only, as Now Playing's do: Home's row is narrower.
 function lastPlayedStats(last, detailed, raGame) {
     const stats = element("div", "home-now-stats");
@@ -113,30 +114,37 @@ function lastPlayedStats(last, detailed, raGame) {
         stats.append(span);
         return span;
     };
-    const dolphin = last.emulator === "dolphin";
-    const when = stat("Last played", Games.formatPlayedAt(last.last, { dateOnly: dolphin }));
-    if (dolphin) when.title = "Dolphin doesn't record when a game was played: this is the day its cache of the game last changed";
+    const dayOnly = !String(last.last).includes("T");
+    const when = stat("Last played", Games.formatPlayedAt(last.last, { dateOnly: dayOnly }));
+    if (last.emulator === "dolphin") {
+        when.title = dayOnly ? "Dolphin doesn't record when a game was played: this is the day its cache of the game last changed. Maestro records the time from your next session"
+            : "Dolphin doesn't record when a game was played: this is when Maestro last saw it played";
+    }
     appendPlayTimes(stats, last, raGame);
     if (detailed && last.plays) stat("Sessions", String(last.plays));
     return stats;
 }
 
 // A game's time in Now Playing's stats row (2.19.0): its emulator's total, or
-// beside it RetroAchievements' total from every device, which includes it.
+// (2.20.0) with RetroAchievements' from every device, the larger, with its
+// split between this PC and other devices drawn beside the label, clear of
+// the achievements bar the Podium puts beside the number.
 function appendPlayTimes(stats, game, raGame) {
-    const { here, all } = Games.playTimes(game, raGame?.playtime);
-    const stat = (label, seconds, tip) => {
-        const span = element("span");
-        span.append(element("small", "", label), element("strong", "", Games.formatDuration(seconds)));
-        if (tip) span.title = tip;
-        stats.append(span);
-    };
+    const { here, all } = Games.playTimes(game, raAllSeconds(game, raGame));
     if (!all) {
-        if (here) stat("All time", here);
+        if (!here) return;
+        const span = element("span");
+        span.append(element("small", "", "All time"), element("strong", "", Games.formatDuration(here)));
+        stats.append(span);
         return;
     }
-    if (here) stat("This PC", here, `What ${Games.EMULATORS[game.emulator] || "the emulator"} recorded on this PC`);
-    stat("All devices", all, "What RetroAchievements recorded on every device, this PC included");
+    const split = Games.splitTime(here, all);
+    const cell = element("span", "home-now-split");
+    const label = element("span", "home-now-split-label");
+    label.append(element("small", "", "Play time"), splitBar(split, split.total));
+    cell.append(label, element("strong", "", Games.formatDuration(split.total)), element("span", "sr-only", `, ${splitText(split)}`));
+    cell.title = splitText(split);
+    stats.append(cell);
 }
 
 // A game's RetroAchievements record (API_GetGameInfoAndUserProgress), parsed
@@ -179,7 +187,7 @@ function nowProgressBar(progress, sessionCount = 0) {
 function lastPlayedReport(last, sessionUnlocks) {
     const row = element("div", "home-now-report");
     const data = Games.parseRetroAchievements(gamesState.ra.summary, gamesState.ra.recent);
-    if (data.presence && Games.titleKey(data.lastGame) === Games.titleKey(last.title)) {
+    if (data.presence && Games.raTitleKey(data.lastGame) === Games.raTitleKey(last.title)) {
         const presence = element("p", "home-now-presence", data.presence);
         const when = Games.raWhen(data.presenceDate, weatherZone());
         presence.title = when ? `Where RetroAchievements last saw you, ${when}: ${data.presence}` : `Where RetroAchievements last saw you: ${data.presence}`;
@@ -199,6 +207,31 @@ function lastPlayedReport(last, sessionUnlocks) {
     return row.childElementCount ? [row] : [];
 }
 
+// Last Played's shelf (2.20.0): the games played before it, newest first, each
+// a small cover and its name that starts it. On Games (hidden at 1700 pixels or
+// narrower, where Continue Playing beside it lists them) and on the Podium two
+// squares tall, in room the module already has.
+function lastPlayedShelf(last, view) {
+    const games = Games.gamesBefore(gamesState.items, last.id, 4);
+    if (!games.length) return [];
+    const shelf = element("div", "home-now-shelf");
+    shelf.setAttribute("role", "group");
+    shelf.setAttribute("aria-label", "Played before it");
+    shelf.append(element("small", "home-now-shelf-label", "Before it"));
+    games.forEach(game => {
+        const button = element("button", "home-now-shelf-game");
+        button.type = "button";
+        button.title = `Play ${game.title}`;
+        const copy = element("span", "home-now-shelf-copy");
+        copy.append(element("strong", "", Games.displayTitle(game.title)), element("small", "", gameMeta(game, ["emulator", "last"])));
+        button.append(gameCover(game, "game-cover-thumb"), copy);
+        button.addEventListener("click", () => playGame(game));
+        shelf.append(button);
+    });
+    if ($(view).classList.contains("active")) requestCovers(games);
+    return [shelf];
+}
+
 // The game running with its clocks, or the last game played. The same module on
 // Home and Games: Games adds the sessions count and what the game itself reports.
 function drawNowPlaying(panel, view, { headingId, open, actions, detailed = false }) {
@@ -213,9 +246,12 @@ function drawNowPlaying(panel, view, { headingId, open, actions, detailed = fals
     const raGame = raGameRecord(progress);
 
     const tall = view === "home" && tallness("now") > 1;
+    // 2.20.0: the shelf's games, with their covers, when it shows.
+    const shelfed = last && (detailed || tall) ? Games.gamesBefore(gamesState.items, last.id, 4) : [];
     const signature = JSON.stringify([playing, game?.id, game?.seconds, last && [last.id, last.last, last.seconds, last.plays, last.launchable],
         shown ? gamesState.covers.has(shown.id) : false, progress?.achieved, progress?.possible, progress?.mastered, progress?.last, gamesState.loaded,
-        detailed ? gamesState.ra.updatedAt : 0, tall, raGame ? [raGame.playtime, raGame.earned, raGame.earnedHardcore, raGame.achievements.length] : 0]);
+        detailed ? gamesState.ra.updatedAt : 0, tall, raGame ? [raGame.playtime, raGame.earned, raGame.earnedHardcore, raGame.achievements.length] : 0,
+        shown ? raAllSeconds(shown, raGame) : 0, shelfed.map(item => [item.id, item.last, gamesState.covers.has(item.id)])]);
     if (panel.dataset.signature === signature) return;
     panel.dataset.signature = signature;
     // The game's RetroAchievements record (2.19.0): its time on every device,
@@ -274,6 +310,7 @@ function drawNowPlaying(panel, view, { headingId, open, actions, detailed = fals
         const session = raGame ? Games.lastSessionUnlocks(raGame, lastPlayedAt(last, progress)) : [];
         if (progress?.possible) copy.append(nowProgressBar(progress, session.length));
         if (detailed) copy.append(...lastPlayedReport(last, session));
+        if (shelfed.length) copy.append(...lastPlayedShelf(last, view));
         copy.append(lastPlayedActions(view, last, progress, tall));
         if (tall) copy.append(...nowPlayingMore(last, last.title, progress));
         return;
@@ -307,7 +344,7 @@ function drawNowPlaying(panel, view, { headingId, open, actions, detailed = fals
 
     if (detailed && game) {
         const data = Games.parseRetroAchievements(gamesState.ra.summary, gamesState.ra.recent);
-        if (data.presence && Games.titleKey(data.lastGame) === Games.titleKey(game.title)) {
+        if (data.presence && Games.raTitleKey(data.lastGame) === Games.raTitleKey(game.title)) {
             const presence = element("p", "home-now-presence", data.presence);
             presence.title = "From the game's rich presence, as of the last RetroAchievements refresh";
             copy.append(presence);

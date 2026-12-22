@@ -339,4 +339,140 @@
     equal("awards: nothing", G.parseRaAwards("").awards.length, 0);
     equal("awards: not a list", G.parseRaAwards('{"VisibleUserAwards":"x"}').awards.length, 0);
     equal("awards: a tab of nothing", G.awardsInTab(null, "all").length, 0);
+
+    // 2.20.0: the activity chart's days
+    const at = (day, hour) => new Date(2026, 10, day, hour).getTime() / 1000;
+    const days = G.playDays([
+        [at(2, 23), at(3, 1), "dolphin", "Metroid Prime"],
+        [at(3, 2), at(3, 3), "retroarch", "Okami (USA)"],
+        [at(3, 11), at(3, 14), "pcsx2", "Okami (USA)"],
+        [at(10, 1), at(9, 1), "pcsx2", "Backwards"],
+        [at(1, 1) - 30 * 86400, at(1, 2) - 30 * 86400, "pcsx2", "Too old"],
+        "junk", null
+    ], now);
+    equal("days: fourteen, oldest first", days.length, 14);
+    equal("days: the last is today", days[13].start.getDate(), 3);
+    equal("days: the first is thirteen days back", days[0].start.getDate(), 21);
+    equal("days: a session over midnight is split", days[12].seconds, 3600);
+    equal("days: a running session counts up to now", days[13].seconds, 3600 + 3600 + 3600);
+    equal("days: games by name, most first", days[13].games.map(game => game.title).join(), "Okami,Metroid Prime");
+    equal("days: a game's seconds add up", days[13].games[0].seconds, 7200);
+    equal("days: old and backwards sessions are left out", days.reduce((sum, day) => sum + day.seconds, 0), 14400);
+    equal("days: nothing gives empty days", G.playDays(null, now).every(day => day.seconds === 0), true);
+    equal("days: a session with no name counts under its program", G.playDays([[at(3, 9), at(3, 10), "dolphin", ""]], now)[13].games[0].title, G.EMULATORS.dolphin);
+
+    // 2.20.0: each game's time on all devices
+    const raPlayed = (GameID, Title, ConsoleName) => ({ GameID, Title, ConsoleName });
+    const completion = JSON.stringify({ Results: [raPlayed(11, "Brave Fencer Musashi", "PlayStation"), raPlayed(31, "Okami", "PlayStation 2"),
+        raPlayed(50, "Tetris", "Game Boy"), raPlayed(51, "Tetris", "NES/Famicom"), raPlayed(0, "No id", "NES"), raPlayed(52, "", "NES"), "junk"] })
+        + "\u001e" + JSON.stringify({ Results: [raPlayed(60, "Super Metroid", "SNES/Super Famicom")] });
+    const raGames = G.parseRaCompletion(completion);
+    equal("completion: pages joined, junk dropped", raGames.map(game => game.id).join(), "11,31,50,51,60");
+    equal("completion: not JSON", G.parseRaCompletion("<html>").length, 0);
+    equal("completion: not text", G.parseRaCompletion(null).length, 0);
+    equal("console: the same words", G.sameConsole("Sony - PlayStation 2", "PlayStation 2"), true);
+    equal("console: one of its names", G.sameConsole("Nintendo - Super Nintendo Entertainment System", "SNES/Super Famicom"), true);
+    equal("console: a short name", G.sameConsole("Nintendo - Nintendo Entertainment System", "NES/Famicom"), true);
+    equal("console: another", G.sameConsole("Sony - PlayStation", "PlayStation 2"), false);
+    equal("console: none", G.sameConsole("", "PlayStation"), false);
+    const raIds = G.matchRaIds([
+        { id: "ra:1", emulator: "retroarch", title: "Brave Fencer Musashi (USA)", system: "Sony - PlayStation" },
+        { id: "ps2:1", emulator: "pcsx2", title: "Okami", system: "PlayStation 2" },
+        { id: "ra:2", emulator: "retroarch", title: "Tetris (World)", system: "Nintendo - Nintendo Entertainment System" },
+        { id: "ra:3", emulator: "retroarch", title: "Tetris (World)", system: "Sega - Mega Drive - Genesis" },
+        { id: "st:1", emulator: "steam", title: "Okami", system: "" },
+        { id: "ra:4", emulator: "retroarch", title: "Unknown Game", system: "Sony - PlayStation" }
+    ], raGames);
+    equal("match: by name", raIds.get("ra:1"), 11);
+    equal("match: another program's game", raIds.get("ps2:1"), 31);
+    equal("match: two of a name, by console", raIds.get("ra:2"), 51);
+    equal("match: two of a name, no console, none", raIds.has("ra:3"), false);
+    equal("match: never Steam's", raIds.has("st:1"), false);
+    equal("match: not played there", raIds.has("ra:4"), false);
+    equal("match: nothing", G.matchRaIds(null, null).size, 0);
+    // RetroAchievements' tags and accents don't count in a match; the library's own key keeps them.
+    equal("ra title: a hack's tag and an accent", G.raTitleKey("~Hack~ Pokémon Polished Crystal"), G.raTitleKey("Pokemon - Polished Crystal (v3.2.3)"));
+    equal("ra title: two tags", G.raTitleKey("~Homebrew~ ~Demo~ Tetris"), G.raTitleKey("Tetris (World)"));
+    equal("ra title: a tilde inside the name", G.raTitleKey("Rock ~n~ Roll"), "rocknroll");
+    equal("ra title: the library's key is unchanged", G.titleKey("Pokémon Snap"), "pokémonsnap");
+    const hackIds = G.matchRaIds([{ id: "ra:9", emulator: "retroarch", title: "Pokemon - Polished Crystal (v3.2.3)", system: "Nintendo - Game Boy Color" }],
+        [{ id: 70, title: "~Hack~ Pokémon Polished Crystal", console: "Game Boy Color" }]);
+    equal("match: a hack, without its tag or accent", hackIds.get("ra:9"), 70);
+    const nowSeconds = Date.parse("2026-11-03T12:00:00") / 1000;
+    equal("time due: never asked", G.raTimeDue(undefined, { last: "" }), true);
+    equal("time due: asked since it was played", G.raTimeDue({ at: nowSeconds - 3600 }, { last: "2026-11-01T10:00:00" }), false);
+    equal("time due: played here since", G.raTimeDue({ at: nowSeconds - 3 * 86400 }, { last: "2026-11-02T10:00:00" }), true);
+    equal("time due: played elsewhere since", G.raTimeDue({ at: nowSeconds - 3 * 86400 }, { last: "" }, (nowSeconds - 86400) * 1000), true);
+    equal("time due: a game not in the library, played elsewhere since", G.raTimeDue({ at: nowSeconds - 3 * 86400 }, null, (nowSeconds - 86400) * 1000), true);
+    equal("time due: old, but not played since anywhere", G.raTimeDue({ at: nowSeconds - 30 * 86400 }, { last: "2026-10-01T10:00:00" }, (nowSeconds - 40 * 86400) * 1000), false);
+    // The recently played list: each game's last time, in ms; junk passed over.
+    const recentPlayed = G.raRecentPlayed(JSON.stringify([
+        { GameID: 11, Title: "Brave Fencer Musashi", LastPlayed: "2026-11-02 21:15:00" },
+        { GameID: "70", LastPlayed: "2026-11-01 08:00:00" },
+        { GameID: 12, LastPlayed: "yesterday" },
+        { Title: "No id", LastPlayed: "2026-11-01 08:00:00" },
+        null
+    ]));
+    equal("recent: games with a time", [...recentPlayed.keys()].join(), "11,70");
+    equal("recent: in UTC, as ms", recentPlayed.get(11), Date.UTC(2026, 10, 2, 21, 15, 0));
+    equal("recent: not a list", G.raRecentPlayed("{}").size + G.raRecentPlayed(null).size, 0);
+    // Games played on RetroAchievements that aren't in the library.
+    const elsewhere = G.otherDeviceGames(
+        [{ id: 11, title: "A" }, { id: 40, title: "B" }, { id: 41, title: "C" }, { id: 42, title: "D" }, { id: 40, title: "B" }],
+        new Map([["ra:1", 11]]),
+        new Map([[11, { seconds: 5000, at: 1 }], [40, { seconds: 3600, at: 1 }], [41, { seconds: 0, at: 1 }]]));
+    equal("elsewhere: only games not here, with a time, each once", JSON.stringify(elsewhere), JSON.stringify({ games: 1, seconds: 3600 }));
+    equal("elsewhere: nothing", JSON.stringify(G.otherDeviceGames(null, null, null)), JSON.stringify({ games: 0, seconds: 0 }));
+    // Sync now's line.
+    equal("sync: never", G.raSyncText({ state: "idle" }, ""), "Asks RetroAchievements for each game's time, one every 2 seconds.");
+    equal("sync: synced before", G.raSyncText({ state: "idle" }, "Dec 21, 2:14 PM"), "Last synced Dec 21, 2:14 PM.");
+    equal("sync: running", G.raSyncText({ state: "running", done: 120, total: 312 }, ""), "Syncing 120 of 312 games; it carries on whatever page shows.");
+    equal("sync: done", G.raSyncText({ state: "done", done: 1, total: 1 }, "Dec 21, 2:14 PM"), "Synced Dec 21, 2:14 PM: 1 game asked.");
+    equal("sync: done, nothing to ask", G.raSyncText({ state: "done", done: 0, total: 0 }, "Dec 21, 2:14 PM"), "Synced Dec 21, 2:14 PM: every time was up to date.");
+    equal("sync: an error, with how far it got", G.raSyncText({ state: "error", done: 3, total: 9, message: "HTTP 429" }, ""), "Stopped at 3 of 9: HTTP 429. Times so far are kept.");
+    equal("sync: an error before any game", G.raSyncText({ state: "error", done: 0, total: 0, message: "RetroAchievements isn't set up" }, ""), "Couldn't sync: RetroAchievements isn't set up.");
+    equal("sync: stopped", G.raSyncText({ state: "stopped", done: 3, total: 9 }, ""), "Stopped at 3 of 9. The times so far are kept.");
+    const split = (here, all) => JSON.stringify(G.splitTime(here, all));
+    equal("split: other devices beyond this PC", split(600, 5000), JSON.stringify({ here: 600, other: 4400, total: 5000 }));
+    equal("split: RetroAchievements' time below this PC's", split(600, 300), JSON.stringify({ here: 600, other: 0, total: 600 }));
+    equal("split: no other device's time", split(600, 0), JSON.stringify({ here: 600, other: 0, total: 600 }));
+    equal("split: nothing", split(undefined, null), JSON.stringify({ here: 0, other: 0, total: 0 }));
+    const deviceTotals = G.allDeviceTotals([
+        { id: "ra:1", emulator: "retroarch", seconds: 600 },
+        { id: "ra:2", emulator: "retroarch", seconds: 300 },
+        { id: "ra:3", emulator: "retroarch", seconds: 800 },
+        { id: "st:1", emulator: "steam", seconds: 900 }
+    ], game => ({ "ra:1": 5000, "ra:3": 200, "st:1": 9000 })[game.id] || 0);
+    equal("totals: RetroAchievements' where known and larger, else this PC's", deviceTotals.retroarch.seconds, 6100);
+    equal("totals: this PC's part", deviceTotals.retroarch.here, 1700);
+    equal("totals: other devices' part", deviceTotals.retroarch.other, 4400);
+    equal("totals: the games RetroAchievements timed", deviceTotals.retroarch.known, 2);
+    equal("totals: Steam's own time", deviceTotals.steam.seconds, 900);
+    equal("totals: Steam's, nothing put elsewhere", deviceTotals.steam.other, 0);
+    equal("totals: nothing", Object.keys(G.allDeviceTotals(null, () => 0)).length, 0);
+    const byShown = G.sortGames([{ id: "a", seconds: 100, last: "" }, { id: "b", seconds: 50, last: "" }], "time", game => (game.id === "b" ? 500 : game.seconds));
+    equal("sort: most played by the time shown", byShown.map(game => game.id).join(), "b,a");
+    equal("sort: most played by this PC's when none is given", G.sortGames([{ id: "a", seconds: 100, last: "" }, { id: "b", seconds: 50, last: "" }], "time").map(game => game.id).join(), "a,b");
+
+    // 2.20.0: Last Played's shelf
+    const shelfGames = G.gamesBefore([
+        { id: "a", last: "2026-11-03T10:00:00", launchable: true },
+        { id: "b", last: "2026-11-02T10:00:00", launchable: true },
+        { id: "c", last: "2026-11-01T10:00:00", launchable: false },
+        { id: "d", last: "2026-10-31T10:00:00", launchable: true, installed: false },
+        { id: "e", last: "", launchable: true },
+        { id: "f", last: "2026-10-30T10:00:00", launchable: true },
+        { id: "g", last: "2026-11-04T10:00:00", launchable: true }
+    ], "g", 2);
+    equal("shelf: the ones before it, newest first, that can start", shelfGames.map(game => game.id).join(), "a,b");
+    equal("shelf: four at most", G.gamesBefore(Array.from({ length: 9 }, (_, index) => ({ id: `x${index}`, last: `2026-11-0${index + 1}`, launchable: true })), "").length, 4);
+    equal("shelf: nothing", G.gamesBefore(null, "a").length, 0);
+
+    // 2.20.0: covers Maestro says no longer fit their game
+    const heldCovers = new Map([["ra:1", "data:a"], ["ra:2", "data:b"], ["st:5", "data:c"]]);
+    const askedCovers = new Set(["ra:1", "ra:2", "ra:3", "st:5"]);
+    equal("stale covers: the named ones the page holds go", G.dropStaleCovers(heldCovers, askedCovers, ["ra:2", "ra:3", 7, null]), 1);
+    equal("stale covers: the rest stay", [...heldCovers.keys()].join(), "ra:1,st:5");
+    equal("stale covers: each named is asked for again", [...askedCovers].join(), "ra:1,st:5");
+    equal("stale covers: none named, none go", G.dropStaleCovers(heldCovers, askedCovers, undefined) + heldCovers.size, 2);
 })();

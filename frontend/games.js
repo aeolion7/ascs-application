@@ -53,8 +53,8 @@
 
     // Last Played's stat (2.19.0): "Tue, Dec 16, 9:40 PM" this year, and
     // "Dec 16, 2025, 9:40 PM" before it (the weekday says little a year on, and
-    // the year takes its room). Dolphin's time is a cache file's, so it shows
-    // the day alone (dateOnly).
+    // the year takes its room). A day with no time (Dolphin's cache file's,
+    // 2.20.0) shows alone (dateOnly).
     function formatPlayedAt(iso, { dateOnly = false, now = new Date() } = {}) {
         const date = parseLocal(iso);
         if (!date) return "";
@@ -90,10 +90,12 @@
         return SYSTEM_NAMES[text] || text;
     }
 
-    function sortGames(games, mode = "recent") {
+    // Most played goes by the time shown (2.20.0: with other devices', where
+    // RetroAchievements has it), given as `secondsOf`.
+    function sortGames(games, mode = "recent", secondsOf = game => game.seconds) {
         const list = [...games];
         const time = game => parseLocal(game.last)?.getTime() ?? 0;
-        if (mode === "time") list.sort((a, b) => b.seconds - a.seconds || time(b) - time(a));
+        if (mode === "time") list.sort((a, b) => secondsOf(b) - secondsOf(a) || time(b) - time(a));
         else if (mode === "title") list.sort((a, b) => displayTitle(a.title).localeCompare(displayTitle(b.title)));
         else list.sort((a, b) => time(b) - time(a) || b.seconds - a.seconds);
         return list;
@@ -388,6 +390,13 @@
         return displayTitle(title).toLocaleLowerCase().replace(/^the\s+/, "").replace(/[^\p{L}\p{N}]+/gu, "");
     }
 
+    // A RetroAchievements title against a library one (2.20.0): its tags
+    // ("~Hack~", "~Homebrew~") and accents don't count, on either side, so
+    // "~Hack~ Pokémon Polished Crystal" is "Pokemon - Polished Crystal (v3.2.3)".
+    function raTitleKey(title) {
+        return titleKey(clean(title, 200).replace(/^(\s*~[^~]{1,24}~)+\s*/, "").normalize("NFD").replace(/\p{M}+/gu, ""));
+    }
+
     // Now playing: the library game behind a running item. Steam sends its
     // id; an emulator's game is matched by title within that emulator (the
     // most recently played if several share a title); PSO is its one entry.
@@ -576,6 +585,190 @@
     // A progress bar's classes: mastered games get the gold one (1.9.1).
     const raBarClass = mastered => (mastered ? "ra-bar is-mastered" : "ra-bar");
 
+    // ---- 2.20.0: the play log by day, for the activity chart. Sessions
+    // ([start, end, program, name], Unix seconds) over the last `days` days in
+    // this PC's time, each split at midnight: each day's start, its seconds,
+    // and its games' seconds, most first. A running session counts up to now.
+    function playDays(sessions, now = new Date(), days = 14) {
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const list = Array.from({ length: days }, (_, index) => {
+            const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (days - 1 - index));
+            return { start, end: new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1), seconds: 0, games: new Map() };
+        });
+        (Array.isArray(sessions) ? sessions : []).slice(0, 5000).forEach(item => {
+            if (!Array.isArray(item)) return;
+            const from = count(item[0]) * 1000;
+            const to = Math.min(count(item[1]) * 1000, now.getTime());
+            if (!(to > from)) return;
+            const name = displayTitle(item[3]) || EMULATORS[item[2]] || "";
+            list.forEach(day => {
+                const overlap = (Math.min(to, day.end.getTime()) - Math.max(from, day.start.getTime())) / 1000;
+                if (overlap <= 0) return;
+                day.seconds += overlap;
+                if (name) day.games.set(name, (day.games.get(name) || 0) + overlap);
+            });
+        });
+        return list.map(day => ({
+            start: day.start,
+            seconds: Math.round(day.seconds),
+            games: [...day.games].map(([title, seconds]) => ({ title, seconds: Math.round(seconds) })).sort((a, b) => b.seconds - a.seconds)
+        }));
+    }
+
+    // ---- 2.20.0: each game's time on all devices.
+    // The games played on RetroAchievements (API_GetUserCompletionProgress): its
+    // pages, split by a record separator; each game's id, name and console.
+    function parseRaCompletion(raw) {
+        if (typeof raw !== "string") return [];
+        const games = [];
+        raw.split("\u001e").slice(0, 4).forEach(page => {
+            const data = parseJson(page);
+            const results = Array.isArray(data?.Results) ? data.Results : Array.isArray(data?.results) ? data.results : [];
+            results.slice(0, 500).forEach(item => {
+                if (!item || typeof item !== "object") return;
+                const id = count(item.GameID ?? item.gameId);
+                const title = clean(item.Title ?? item.title, 120);
+                if (id && title) games.push({ id, title, console: clean(item.ConsoleName ?? item.consoleName, 60) });
+            });
+        });
+        return games;
+    }
+
+    // Whether a library game's system is a RetroAchievements console: the same
+    // words, or one of the console's names ("SNES/Super Famicom").
+    const RA_CONSOLE_OF = { SNES: "SNES", NES: "NES", Genesis: "Genesis", GBA: "Game Boy Advance", GBC: "Game Boy Color" };
+    const consoleKey = text => clean(text, 120).toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    function sameConsole(system, raConsole) {
+        const ours = consoleKey(RA_CONSOLE_OF[systemName(system)] || systemName(system));
+        return Boolean(ours) && clean(raConsole, 60).split("/").some(name => consoleKey(name) === ours);
+    }
+
+    // Each library game's RetroAchievements id, matched by name, and by console
+    // when two of the user's games share a name. Steam's and PSO's games aren't
+    // RetroAchievements', and Steam's time already counts every device.
+    function matchRaIds(items, completion) {
+        const byName = new Map();
+        (Array.isArray(completion) ? completion : []).forEach(game => {
+            const key = raTitleKey(game.title);
+            if (!key) return;
+            if (!byName.has(key)) byName.set(key, []);
+            byName.get(key).push(game);
+        });
+        const ids = new Map();
+        (Array.isArray(items) ? items : []).forEach(game => {
+            if (game.emulator === "steam" || game.emulator === "pso") return;
+            const found = byName.get(raTitleKey(game.title)) || [];
+            const pick = found.length === 1 ? found[0] : found.find(entry => sameConsole(game.system, entry.console));
+            if (pick) ids.set(game.id, pick.id);
+        });
+        return ids;
+    }
+
+    // Whether a game's kept time is due to be asked again: never asked, or
+    // played since it was, here (`game.last`) or where RetroAchievements saw it
+    // (`raLast`, ms, from its recently played list). Time elsewhere grows only
+    // while RetroAchievements sees the game played, so nothing else ages it.
+    function raTimeDue(kept, game, raLast = 0) {
+        if (!kept) return true;
+        const here = parseLocal(game?.last)?.getTime() ?? 0;
+        return kept.at * 1000 < Math.max(here, Number.isFinite(raLast) ? raLast : 0);
+    }
+
+    // RetroAchievements' recently played list (API_GetUserRecentlyPlayedGames):
+    // each game's id and when it was last played, in ms.
+    function raRecentPlayed(raw) {
+        const played = new Map();
+        const list = parseJson(raw);
+        (Array.isArray(list) ? list.slice(0, 50) : []).forEach(item => {
+            const id = count(item?.GameID);
+            const at = parseRaTime(clean(item?.LastPlayed, 19))?.getTime();
+            if (id && Number.isFinite(at)) played.set(id, Math.max(played.get(id) || 0, at));
+        });
+        return played;
+    }
+
+    // The games played on RetroAchievements that aren't in the library, with
+    // the time it recorded for them: Play Time's "Other devices only" row. A
+    // game with no time kept, or none recorded, isn't counted.
+    function otherDeviceGames(completion, matches, times) {
+        const mine = new Set(matches instanceof Map ? matches.values() : []);
+        const seen = new Set();
+        let games = 0, seconds = 0;
+        (Array.isArray(completion) ? completion : []).forEach(game => {
+            if (mine.has(game.id) || seen.has(game.id)) return;
+            seen.add(game.id);
+            const kept = times instanceof Map ? count(times.get(game.id)?.seconds) : 0;
+            if (kept > 0) {
+                games++;
+                seconds += kept;
+            }
+        });
+        return { games, seconds };
+    }
+
+    // Sync now's line in Games › Setup: what it does, how far it has got, or how
+    // it ended. `when` is the last whole sync, as shown ("" for none). Each fits
+    // two lines of Setup's narrowest column, which keeps two lines' room.
+    function raSyncText(sync, when) {
+        const of = `${sync?.done || 0} of ${sync?.total || 0}`;
+        const reason = sync?.message || "no answer";
+        switch (sync?.state) {
+            case "listing": return "Getting the list of games you've played there…";
+            case "running": return `Syncing ${of} games; it carries on whatever page shows.`;
+            case "stopping": return `Stopping at ${of}…`;
+            case "done": return `Synced ${when}: ${sync.total ? `${sync.total} game${sync.total === 1 ? "" : "s"} asked` : "every time was up to date"}.`;
+            case "stopped": return `Stopped at ${of}. The times so far are kept.`;
+            case "error": return sync.total ? `Stopped at ${of}: ${reason}. Times so far are kept.` : `Couldn't sync: ${reason}.`;
+            default: return when ? `Last synced ${when}.` : "Asks RetroAchievements for each game's time, one every 2 seconds.";
+        }
+    }
+
+    // A time split between this PC and other devices. RetroAchievements counts
+    // only time signed in, so its total can be less than this PC's: the total
+    // is then this PC's, and nothing is put down to other devices.
+    function splitTime(here, all) {
+        const mine = count(here);
+        const total = Math.max(mine, count(all));
+        return { here: mine, other: total - mine, total };
+    }
+
+    // Play Time's totals on all devices: each program's games at
+    // RetroAchievements' time where it's known (it includes this PC's), else
+    // this PC's, split as above. `known` counts the games RetroAchievements timed.
+    function allDeviceTotals(games, raSeconds) {
+        const totals = {};
+        (Array.isArray(games) ? games : []).forEach(game => {
+            const entry = totals[game.emulator] ||= { emulator: game.emulator, seconds: 0, here: 0, other: 0, known: 0 };
+            const { here, all } = playTimes(game, raSeconds(game));
+            const split = splitTime(here, all);
+            entry.seconds += split.total;
+            entry.here += split.here;
+            entry.other += split.other;
+            if (all) entry.known++;
+        });
+        return totals;
+    }
+
+    // Last Played's shelf (2.20.0): the games played before it, newest first,
+    // that can be started from here.
+    function gamesBefore(items, lastId, howMany = 4) {
+        return sortGames((Array.isArray(items) ? items : []).filter(game => game.id !== lastId && game.last && game.launchable && game.installed !== false), "recent")
+            .slice(0, howMany);
+    }
+
+    // Covers Maestro says no longer fit their game (2.20.0): its cover changed,
+    // or its id is now another game's. Each goes, and is asked for again when
+    // the game is drawn. Returns how many the page held.
+    function dropStaleCovers(covers, requested, ids) {
+        let dropped = 0;
+        for (const id of Array.isArray(ids) ? ids : []) {
+            if (typeof id !== "string") continue;
+            if (covers.delete(id)) dropped++;
+            requested.delete(id);
+        }
+        return dropped;
+    }
+
     global.ASCSGames = {
         raBarClass, raUnlocks, raBarParts, EMULATORS, systemName, formatDuration, formatLastPlayed, formatPlayedAt, parseLocal, displayTitle, sortGames,
         filterGames, totalsByEmulator, gameFromWindowTitle, parseRetroAchievements, rankPercentile, titleKey, imageToken,
@@ -583,6 +776,8 @@
         playTimes, lastSessionUnlocks,
         AWARD_TABS, parseRaAwards, awardsInTab, awardText,
         gameNoteKey, playingTitle, sessionSince, sessionStamp,
-        parseRaTime, cleanZone, formatRaTime, raWhen
+        parseRaTime, cleanZone, formatRaTime, raWhen,
+        playDays, parseRaCompletion, sameConsole, matchRaIds, raTimeDue, allDeviceTotals, gamesBefore, splitTime, raTitleKey,
+        dropStaleCovers, raRecentPlayed, otherDeviceGames, raSyncText
     };
 })(globalThis);

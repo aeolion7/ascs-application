@@ -1,0 +1,342 @@
+/* 2.20.0: Last Played's shelf, Play Time by day, and the time on all devices. */
+
+/* ---- Last Played's shelf: the games played before it, each a small cover and
+   its name that starts it, on one line above the buttons, in room the module
+   already has. On Games at 1700 px and narrower the module has none, and
+   Continue Playing beside it lists the same games, so it isn't shown there. */
+.home-now-shelf {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.home-now-shelf-label {
+  flex: none;
+  color: var(--text-soft);
+  font-size: var(--t-floor);
+}
+
+:root .home-now-shelf-game {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 260px;
+  padding: 4px 12px 4px 4px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-strong);
+  text-align: left;
+  cursor: pointer;
+}
+
+:root .home-now-shelf-game:hover {
+  background: var(--surface-raised);
+}
+
+:root .home-now-shelf-game .game-cover-thumb {
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+
+.home-now-shelf-copy {
+  display: grid;
+  min-width: 0;
+}
+
+.home-now-shelf-copy strong,
+.home-now-shelf-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-now-shelf-copy strong {
+  font-family: var(--font-display);
+  font-size: var(--t-floor);
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.home-now-shelf-copy small {
+  color: var(--text-soft);
+  font-size: var(--t-floor);
+  line-height: 1.2;
+}
+
+/* On the Podium the module's lines sit close: the shelf keeps a little air. */
+:root .face .home-now-shelf {
+  margin-block: 8px 4px;
+}
+
+/* Two tall, the notes give the shelf its room: their box is shorter, and
+   its text scrolls in it. */
+@media (min-width: 1701px) {
+  :root .face [data-module="now"][data-height="2"] .home-now-copy:has(> .home-now-shelf) > .game-notes {
+    gap: 10px;
+    margin-top: 8px;
+  }
+
+  :root .face [data-module="now"][data-height="2"] .home-now-copy:has(> .home-now-shelf) .game-notes-text {
+    height: 102px;
+    min-height: 0;
+    flex: none;
+  }
+}
+
+@media (max-width: 1700px) {
+  #gamesNow .home-now-shelf {
+    display: none;
+  }
+}
+
+/* ---- Play Time: by program or by day, switched in its heading. */
+.play-time-views {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+:root .play-time-views .ra-award-tab {
+  padding: 0 12px;
+}
+
+.games-total-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 16px;
+}
+
+/* With other devices' times, the key to the bars stands beside the total, one
+   part a line, so the line keeps the total's height. */
+.games-total-line:has(.time-key) {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.time-key {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 3px;
+  margin-left: auto;
+  color: var(--text-soft);
+  font-size: var(--t-floor);
+}
+
+.time-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.time-key i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+/* The last 14 days: one bar a day on one scale, growing from the baseline,
+   with a 2 px gap between bars, rounded only at their ends. The bars take the
+   module's room left under the summary, so the module keeps its height. */
+#gamesTotals:has(.play-days) {
+  display: flex;
+  flex-direction: column;
+}
+
+.play-days {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.play-days-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 16px;
+  margin: 0;
+}
+
+.play-days-summary strong {
+  color: var(--text-strong);
+  font-family: var(--font-display);
+  font-size: var(--t-number);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.play-days-summary small {
+  color: var(--text-soft);
+  font-size: var(--t-floor);
+}
+
+.play-days-bars {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 2px;
+  min-height: calc(120px * var(--text-scale));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.play-day {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 6px;
+  min-width: 0;
+}
+
+.play-day-bar {
+  align-self: end;
+  justify-self: center;
+  width: min(100%, 22px);
+  min-height: 3px;
+  border-radius: 4px 4px 0 0;
+  background: var(--brand-tint);
+}
+
+.play-day-bar.is-empty {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.play-day:hover .play-day-bar:not(.is-empty) {
+  background: var(--brand-indigo-control);
+  box-shadow: inset 0 0 0 1px var(--brand-tint);
+}
+
+.play-day-label {
+  color: var(--text-soft);
+  font-size: var(--t-floor);
+  text-align: center;
+}
+
+.play-day.is-today .play-day-label {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+/* ---- A time split between this PC and other devices: one bar, the solid
+   part this PC, the pale part other devices, 2 px apart, on the track the
+   other bars have. The pale part is the indigo halfway to the module, so it
+   stays clear of the track. Steam's time, which doesn't say where, is
+   striped in both. */
+:root .time-split {
+  display: flex;
+  flex-direction: row;
+  gap: 2px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--surface-raised);
+}
+
+.time-split b {
+  display: block;
+  flex: none;
+  min-width: 3px;
+  height: 100%;
+  border-radius: 4px;
+}
+
+.time-split-here,
+.time-key-here i {
+  background: var(--brand-tint);
+}
+
+.time-split-other,
+.time-key-other i {
+  background: color-mix(in srgb, var(--brand-tint) 55%, var(--surface-module));
+}
+
+:root .time-split.is-unknown .time-split-here,
+.time-key-unknown i {
+  background: repeating-linear-gradient(135deg, var(--brand-tint) 0 3px, color-mix(in srgb, var(--brand-tint) 55%, var(--surface-module)) 3px 6px);
+}
+
+/* Play Time's rows: the bar where the one-colored bar was. */
+.sys-row > .time-split {
+  flex: none;
+}
+
+/* The split in words, for screen readers, stays inside what scrolls: placed
+   from outside it, it lengthened the page at 1600 px. */
+#gamesTotals .sys-row,
+.game-row-time,
+.home-now-split {
+  position: relative;
+}
+
+/* The Library's rows: a thin bar under the time; a row without one keeps its
+   room, so every time sits on the same line. */
+:root .game-row-time .time-split {
+  width: 100%;
+  height: 4px;
+  margin-top: 7px;
+}
+
+.time-split.is-blank {
+  visibility: hidden;
+}
+
+/* A game's details: the time, its bar, and under them the split in words. */
+.game-time-split {
+  display: grid;
+  gap: 4px;
+}
+
+.game-time-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+:root .game-time-top .time-split {
+  flex: none;
+  width: 140px;
+  height: 6px;
+}
+
+.game-time-split small {
+  color: var(--text-soft);
+  font-size: var(--t-floor);
+}
+
+/* Now Playing: a short bar beside the label, clear of the achievements bar
+   that the Podium puts beside the number. */
+:root .home-now-stats .home-now-split-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+:root .home-now-split-label .time-split {
+  flex: none;
+  width: 64px;
+  height: 5px;
+}
+
+/* Sync now's line in Games › Setup keeps two lines' room, so the module
+   stays one height as it reports. */
+:root .settings-row small.ra-sync-text {
+  min-height: calc(2 * 1.45em);
+}
+
+/* Five rows (with "Other devices only"): closer together, so Play Time keeps
+   its height at 2540 x 1224 without scrolling. Four look as they did. */
+#gamesTotals .sys-rows:has(> :nth-child(5)) {
+  gap: 8px;
+  margin-top: 4px;
+}

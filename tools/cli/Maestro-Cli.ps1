@@ -669,21 +669,43 @@ function Get-TestTarget([string]$named) {
     return $others[0].Path
 }
 
-# Only ever deletes a folder that this command made and marked.
-function Remove-TestData([string]$folder) {
+# Only ever deletes a folder that this command made and marked. Returns '' once
+# it's gone, else what stopped it. What runs from the copy (its calendar
+# servers) has $waitSeconds to end with the test build, and is then stopped;
+# the marker goes last (2.20.0), so a removal cut short leaves a folder that the
+# next try or try --end still knows as its own and finishes.
+function Remove-TestData([string]$folder, [int]$waitSeconds = 15, [int]$tries = 10) {
     if (Test-SamePath $folder $Repo) { Stop-WithError 'Refusing to delete the real data folder.' }
     $data = Join-Path $folder 'data'
-    if (-not (Test-Path -LiteralPath $data)) { return $true }
-    if (-not (Test-Path -LiteralPath (Join-Path $data $TestMarker))) { Stop-WithError "$data wasn't made by maestro try, so it was left alone." }
-    for ($i = 0; $i -lt 10; $i++) {
+    if (-not (Test-Path -LiteralPath $data)) { return '' }
+    $marker = Join-Path $data $TestMarker
+    if (-not (Test-Path -LiteralPath $marker)) { Stop-WithError "$data wasn't made by maestro try, so it was left alone." }
+    $until = [DateTime]::UtcNow.AddSeconds($waitSeconds)
+    while ((Get-CopyProcesses $data).Count -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 500 }
+    $null = Stop-CopyProcesses $data
+    $problem = 'it was never tried'
+    for ($i = 0; $i -lt $tries; $i++) {
+        if ($i) { Start-Sleep -Seconds 1 }     # WebView2 can hold files briefly after Maestro closes.
+        # Each item on its own: one in use leaves the rest, the secrets file
+        # among them, to go.
+        $problem = ''
+        foreach ($item in @(Get-ChildItem -LiteralPath $data -Force | Where-Object { $_.Name -ne $TestMarker })) {
+            try {
+                if ($item.PSIsContainer) { [IO.Directory]::Delete($item.FullName, $true) } else { [IO.File]::Delete($item.FullName) }
+            } catch {
+                if (-not $problem) { $problem = $_.Exception.InnerException.Message ?? $_.Exception.Message }
+            }
+        }
+        if ($problem) { continue }
         try {
-            [IO.Directory]::Delete($data, $true)
-            return $true
+            [IO.File]::Delete($marker)
+            [IO.Directory]::Delete($data, $false)
+            return ''
         } catch {
-            Start-Sleep -Seconds 1     # WebView2 can hold files briefly after Maestro closes.
+            $problem = $_.Exception.InnerException.Message ?? $_.Exception.Message
         }
     }
-    return $false
+    return $problem
 }
 
 # The copy's own calendar: its config names real folders by their full paths,
@@ -715,8 +737,9 @@ function Invoke-Try([string[]]$options) {
         foreach ($checkout in (Get-Checkouts | Where-Object { -not (Test-SamePath $_.Path $Repo) })) {
             $data = Join-Path $checkout.Path 'data'
             if (Test-Path -LiteralPath (Join-Path $data $TestMarker)) {
-                if (Remove-TestData $checkout.Path) { Write-Host "Removed the copy of your data from $($checkout.Path)." }
-                else { Write-Host "WARNING: couldn't remove $data, which holds a copy of your secrets file. Delete it by hand." }
+                $problem = Remove-TestData $checkout.Path
+                if (-not $problem) { Write-Host "Removed the copy of your data from $($checkout.Path)." }
+                else { Write-Host "WARNING: couldn't finish removing $data, a copy of your data: $problem Run maestro try --end again to finish." }
             }
         }
         if (-not ($running | Where-Object { Test-SamePath $_.Folder $Repo })) {
@@ -744,7 +767,8 @@ function Invoke-Try([string[]]$options) {
 
     $realData = Join-Path $Repo 'data'
     try {
-        if (-not (Remove-TestData $target)) { throw "Couldn't clear the last test's copy in $targetData." }
+        $problem = Remove-TestData $target
+        if ($problem) { throw "Couldn't clear the last test's copy in ${targetData}: $problem" }
         Write-Host 'Copying your data...'
         $copy = Copy-DataFolder $realData $targetData
         if (-not $copy.Ok) { throw (Get-CopyFailure 'Some of your data could not be copied.' $copy) }
@@ -827,6 +851,35 @@ function Set-BackupStatus([string]$result, [string]$detail, [string]$folder = ''
     }
 }
 
+# Each backup holds the secrets file, so each folder a backup makes (its
+# .partial too) is this account's and SYSTEM's alone, as the iPhone's pairing
+# is (2.20.0), through lib\lock_folder.ps1, loaded here so that every other
+# command runs without it. The backups folder itself keeps its permissions: you
+# choose it, and it may be a drive's root or hold other things. Windows passes
+# a lock down to every file inside, which takes seconds for a full backup, so
+# one already locked is left as it is. A backup that can't be locked (on a
+# drive without permissions, say) is still made, with a warning.
+function Protect-Backups([string]$backups) {
+    try {
+        . (Join-Path $PSScriptRoot '..\..\lib\lock_folder.ps1')
+        $folders = @(Get-ChildItem -LiteralPath $backups -Directory | Where-Object { $_.Name -match '^(data|before-restore)-\d{8}-\d{6}(\.partial)?$' })
+    } catch {
+        Write-Host "WARNING: the backups couldn't be made yours alone: $($_.Exception.Message)"
+        return
+    }
+    $failed = @(foreach ($folder in $folders) {
+        try {
+            if (-not (Test-FolderLocked $folder.FullName)) { Lock-Folder $folder.FullName }
+        } catch {
+            $reason = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+            "$($folder.Name): $reason"
+        }
+    })
+    if ($failed.Count) {
+        Write-Host "WARNING: $($failed.Count) backup(s) couldn't be made yours alone, so other accounts on this PC may open them. $($failed[0])"
+    }
+}
+
 # Copies a data folder into $backups as <prefix>-<date>-<time>. The folder only
 # gets that name once every file has copied, so a partial copy is never taken
 # for a backup. Returns the new folder, or throws.
@@ -840,6 +893,7 @@ function New-Backup([string]$source, [string]$backups, [string]$prefix) {
     } while ($taken)
     $partial = "$final.partial"
     [IO.Directory]::CreateDirectory($partial) | Out-Null
+    Protect-Backups $backups
     $copy = Copy-DataFolder $source $partial
     if (-not $copy.Ok) {
         try { [IO.Directory]::Delete($partial, $true) } catch { }
@@ -1503,9 +1557,10 @@ function New-DriveCalendar([string]$copy) {
     [IO.File]::WriteAllText((Join-Path $copy 'data\secrets.ini'), "[Calendar]`r`nUser=drive`r`nPassword=$password`r`n", $utf8)
 }
 
-# What a copy left running once its runs are over (2.14.7): stand-in games and
-# the calendar server, with what they started (a venv's pythonw starts Python's own).
-function Stop-CopyProcesses([string]$copy) {
+# What runs from a copy (2.14.7): stand-in games and the calendar server, with
+# what they started (a venv's pythonw starts Python's own). Process ids, each
+# with when it started.
+function Get-CopyProcesses([string]$copy) {
     $all = @(Get-CimInstance Win32_Process)
     $inside = { param($text) $text -and $text.IndexOf("$copy\", [StringComparison]::OrdinalIgnoreCase) -ge 0 }
     $roots = @($all | Where-Object { (& $inside $_.ExecutablePath) -or ($_.Name -in 'pythonw.exe', 'python.exe', 'AutoHotkey64.exe' -and (& $inside $_.CommandLine)) })
@@ -1518,6 +1573,12 @@ function Stop-CopyProcesses([string]$copy) {
             if ($stop.ContainsKey($parent) -and -not $stop.ContainsKey([int]$process.ProcessId) -and $process.CreationDate -ge $stop[$parent]) { $stop[[int]$process.ProcessId] = $process.CreationDate; $added = $true }
         }
     } while ($added)
+    return $stop
+}
+
+# What a copy left running once its runs are over.
+function Stop-CopyProcesses([string]$copy) {
+    $stop = Get-CopyProcesses $copy
     foreach ($id in $stop.Keys) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
     return $stop.Count
 }
@@ -2228,7 +2289,11 @@ function Get-CommandCheckout([string]$command, [string[]]$options) {
 
 if ($Command -in '--help', '-h', '/?') { $Command = 'help' }
 if (-not $Commands.ContainsKey($Command)) { Stop-WithError "Unknown command: $Command. See: maestro help" }
-if (-not $env:MAESTRO_HANDED_OFF) {
+# The guard is for this run alone (2.20.0): what it starts, such as check
+# --release's tests, starts without it, or their own hand-offs are refused.
+$handedOff = [bool]$env:MAESTRO_HANDED_OFF
+Remove-Item Env:\MAESTRO_HANDED_OFF -ErrorAction SilentlyContinue
+if (-not $handedOff) {
     $target = Get-CommandCheckout $Command $Rest
     $own = if ($target) { Join-Path $target 'tools\cli\Maestro-Cli.ps1' } else { '' }
     if ($own -and -not (Test-SamePath $own $PSCommandPath) -and (Test-Path -LiteralPath $own)) {

@@ -4,14 +4,16 @@
 #Warn All, StdOut
 #Warn LocalSameAsGlobal, Off   ; test-level variables are globals here
 
-; Unit tests for lib\ASCS.Core.ahk and (2.14.2) lib\features\SavedItems.ahk,
-; which writes files: it runs on a folder of its own in %TEMP%, removed after,
-; with the page and the log caught here. Run through tests\run-tests.ps1, or:
+; Unit tests for lib\ASCS.Core.ahk, (2.14.2) lib\features\SavedItems.ahk and
+; (2.20.0) lib\features\RaTimes.ahk, which write files: each runs on a folder
+; of its own in %TEMP%, removed after, with the page, the log and the site
+; caught here. Run through tests\run-tests.ps1, or:
 ;   AutoHotkey64.exe tests\core.tests.ahk <results-file>
 ; Writes "PASS n FAIL m" plus one line per failure; exit code 1 on failure.
 
 #Include %A_ScriptDir%\..\lib\ASCS.Core.ahk
 #Include %A_ScriptDir%\..\lib\features\SavedItems.ahk
+#Include %A_ScriptDir%\..\lib\features\RaTimes.ahk
 
 global Passed := 0
 global Failures := []
@@ -61,6 +63,40 @@ WriteLog(message := "") {
 }
 LastSent() => Sent.Length ? Sent[Sent.Length] : ""
 LastLogged() => Logged.Length ? Logged[Logged.Length] : ""
+
+; Stand-ins for RaTimes.ahk (2.20.0): the sign-in, where its files go, the
+; lines the page is sent, and the site. RaSite holds each reply by endpoint
+; and offset or game ("GetGameInfoAndUserProgress|40"); one starting with "!"
+; is a failure with that message. Replies come on a timer, as real ones do.
+global ASCS_RaPlaytimes := 0, ASCS_RaSyncedAt := 0, ASCS_RaSync := 0, ASCS_RaSyncGap := 10
+global RaDir := A_Temp "\maestro-core-tests-ra", RaUser := "Lion", RaSite := Map(), RaAsked := [], RaUrls := [], RaTextSent := []
+RetroAchievementsCredentials() => RaUser = "" ? "" : Map("user", RaUser, "key", "k")
+RaDiskCachePath(kind) => RaDir "\retroachievements-" kind ".txt"
+SendRetroAchievementsText(kind, text) => RaTextSent.Push(kind)
+HttpGetAsync(name, url, onDone, maxBytes := 2000000, binary := false, options := 0) {
+    global RaAsked, RaUrls, RaSite
+    key := RegExMatch(url, "API_(\w+)\.php\?.*&[og]=(\d+)$", &m) ? m[1] "|" m[2] : url
+    RaAsked.Push(key), RaUrls.Push(url)
+    reply := RaSite.Has(key) ? RaSite[key] : "!nothing for " key
+    SetTimer(() => SubStr(reply, 1, 1) = "!" ? onDone(false, SubStr(reply, 2)) : onDone(true, reply), -1)
+}
+; Waits for Sync now to end, or for `ready`.
+WaitRaSync(ready := "") {
+    start := A_TickCount
+    while (A_TickCount - start < 5000) {
+        if (ready ? ready() : !IsObject(ASCS_RaSync))
+            return true
+        Sleep(5)
+    }
+    return false
+}
+SentOfType(type) {
+    found := []
+    for json in Sent
+        if InStr(json, '{"type":"' type '"')
+            found.Push(json)
+    return found
+}
 
 ; ------------------------------------------------------------ shortcuts
 used := Map()
@@ -1184,6 +1220,16 @@ for url in ["http://ascs.localhost/index.html", "https://ahk.localhost/data/secr
     " https://ascs.localhost/", ""]
     Equal("not its page: [" url "]", IsTrustedWebViewUrl(url), false)
 
+; 2.20.0: web requests go only to https addresses.
+for url in ["https://retroachievements.org/API/API_GetUserSummary.php?u=a&y=b&g=5&a=8", "https://media.retroachievements.org/Badge/123.png",
+    "HTTPS://en.wikipedia.org/api/rest_v1/feed/featured/2026/12/21", "https://api.open-meteo.com/v1/forecast?latitude=40.71&longitude=-74.01",
+    "https://example.com", "https://example.com:443/a#b"]
+    Equal("https: " url, IsHttpsUrl(url), true)
+for url in ["http://retroachievements.org/API/x.php", "file:///C:/Maestro/data/secrets.ini", "ftp://example.com/", "https://",
+    "https:///path", "https://user:pass@example.com/", "https://example.com/a b", "https://example.com/a`r`nHost: x", "https://exa mple.com/",
+    "https://example.com/`t", " https://example.com/", "//example.com/", "https:example.com", ""]
+    Equal("not https: [" url "]", IsHttpsUrl(url), false)
+
 ; ------------------------------------------------------------ processor and memory history (2.0.0)
 history := NewMetricHistory()
 Loop 9
@@ -2091,6 +2137,28 @@ Check("saved list: an item closing the list early", SavedGameTitles("[" savedOne
 Check("saved list: a bad id, a repeated one, or no list at all", SavedGameTitles(StrReplace(savedList, "st:620", "st:abc")) = "" && SavedGameTitles("[" savedOne "," savedOne "]") = "" && SavedGameTitles('{"id":1}') = "" && SavedGameTitles("") = "")
 Check("saved list: a number that isn't a whole one", SavedGameTitles(StrReplace(savedList, '"seconds":3600', '"seconds":36.5')) = "")
 
+; ---- Saved cover references (2.20.0)
+coverTitles := Map("ra:1", "A", "ra:2", "B", "st:620", "Portal 2")
+coverRefs := Map("ra:1", "C:\RetroArch\thumbnails\Nintendo - SNES\Named_Boxarts\A.png", "st:620", "steam:C:\Program Files (x86)\Steam|620")
+coverText := SavedCoversText(coverRefs)
+coverRead := ParseSavedCovers(coverText, coverTitles)
+Equal("saved covers: what the build writes is read back", IsObject(coverRead) ? coverRead.Count "|" coverRead["ra:1"] "|" coverRead["st:620"] : "refused",
+    "2|C:\RetroArch\thumbnails\Nintendo - SNES\Named_Boxarts\A.png|steam:C:\Program Files (x86)\Steam|620")
+Equal("saved covers: none is read as none", IsObject(ParseSavedCovers("", coverTitles)) ? ParseSavedCovers("", coverTitles).Count : "refused", 0)
+Check("saved covers: each kind of reference the build makes", IsSavedCoverRef("D:\PCSX2\covers\SLUS-20062.jpg") && IsSavedCoverRef("E:\Dolphin\Cache\GameCovers\GALE01.PNG")
+    && IsSavedCoverRef("C:\Steam\appcache\librarycache\620_library_600x900.jpg") && IsSavedCoverRef("steam:C:\Program Files (x86)\Steam|620"))
+Check("saved covers: nothing else: another kind of file, a share, a step up, a stream, a relative path, a control character",
+    !IsSavedCoverRef("C:\Windows\win.ini") && !IsSavedCoverRef("\\host\share\a.png") && !IsSavedCoverRef("C:\covers\..\a.png") && !IsSavedCoverRef("C:\covers\.\a.png")
+    && !IsSavedCoverRef("steam:C:\Steam\..|620") && !IsSavedCoverRef("steam:C:\Steam|62a") && !IsSavedCoverRef("C:\a.png:b.png") && !IsSavedCoverRef("covers\a.png")
+    && !IsSavedCoverRef("C:\a`n.png") && !IsSavedCoverRef("C:\a.png`r") && !IsSavedCoverRef("steam:C:\Steam|620`r") && !IsSavedCoverRef("C:\" StrRepeat("a", 600) ".png"))
+Check("saved covers: a game not in the saved list, a repeated one, a line out of shape or a carriage return refuses the file",
+    ParseSavedCovers(coverText "ra:9`tC:\x.png`n", coverTitles) = "" && ParseSavedCovers(coverText coverText, coverTitles) = ""
+    && ParseSavedCovers(coverText "ra:2`n", coverTitles) = "" && ParseSavedCovers(StrReplace(coverText, "`n", "`r`n"), coverTitles) = "")
+staleSent := Map("ra:1", "C:\a.png", "ra:2", "C:\b.png", "ra:3", "C:\c.png", "st:5", "steam:C:\S|5")
+staleNow := Map("ra:1", "C:\a.png", "ra:2", "C:\c.png", "st:5", "steam:C:\S|5")
+Equal("stale covers: a game gone, or its id now another game's cover", JoinList(StaleCoverIds(staleSent, staleNow)), "ra:2,ra:3")
+Equal("stale covers: none while each still fits", StaleCoverIds(staleNow, staleNow).Length, 0)
+
 ; ---- Game records read before (2.17.0)
 gameFiles := Map(
     "C:\RA\logs\core\Zelda.lrtl", RuntimeGameFile(Map("seconds", 3725, "last", "2026-12-01T10:00:00", "count", 4), "20261201100000/120"),
@@ -2319,6 +2387,127 @@ Check("firewall: such a rule keeps the server from starting, and is named", open
 Equal("firewall: off for the network's kind, the server never starts", fwState([fwRule], [], Map("enabled", 0, "allowsIn", false, "blocksAll", 0)), "off")
 Equal("firewall: nor when it lets everything in by default", fwState([fwRule], [], Map("enabled", -1, "allowsIn", true, "blocksAll", 0)), "off")
 Equal("firewall: blocking everything incoming is said", fwState([fwRule], [], Map("enabled", -1, "allowsIn", false, "blocksAll", -1)), "blocked")
+
+; ------------------------------------------------------------ the play log (2.20.0)
+Equal("play log: a session", PlayLogLine(1766000000, 1766003600, "dolphin", "gc:R8PE01", "Super Paper Mario"),
+    "1766000000`t1766003600`tdolphin`tgc:R8PE01`tSuper Paper Mario")
+Equal("play log: under a minute isn't kept", PlayLogLine(1766000000, 1766000059, "retroarch", "", "Golden Axe"), "")
+Equal("play log: nor one with no game", PlayLogLine(1766000000, 1766003600, "retroarch", "", "  "), "")
+Equal("play log: nor another program or a made-up id", PlayLogLine(1766000000, 1766003600, "notepad", "", "x") PlayLogLine(1766000000, 1766003600, "steam", "st:../x", "x"), "")
+Equal("play log: a name loses tabs and line breaks", PlayLogLine(1766000000, 1766003600, "pcsx2", "", "Okami`tHD`r`nx"), "1766000000`t1766003600`tpcsx2`t`tOkami HD x")
+Equal("play log: and is kept to 200 characters", StrLen(StrSplit(PlayLogLine(1766000000, 1766003600, "pso", "", StrRepeat("a", 300)), "`t")[5]), 200)
+logText := "1766000000`t1766003600`tdolphin`tgc:R8PE01`tSuper Paper Mario`n"
+    . "not a session`n1766100000`t1766000000`tretroarch`t`tbackwards`n"
+    . "1766200000`t1766207200`tsteam`tst:620`tPortal 2`r`n1766300000`t1766303600`tdolphin`tgc:R8PE01`tSuper Paper Mario`n"
+logged := ParsePlayLog(logText)
+Equal("play log: read back, passing over what isn't a session", logged.Length, 3)
+Equal("play log: each with its parts", logged[2]["emulator"] "|" logged[2]["id"] "|" logged[2]["title"] "|" (logged[2]["end"] - logged[2]["start"]), "steam|st:620|Portal 2|7200")
+Equal("play log: only those ending after a time", ParsePlayLog(logText, 1766207200).Length, 2)
+Equal("play log: Dolphin's game ID from its title", DolphinTitleId("Dolphin 2412 | JIT64 DC | Direct3D 11 | HLE | Super Paper Mario (R8PE01)"), "gc:R8PE01")
+Equal("play log: and none without one", DolphinTitleId("Dolphin 2412 | JIT64 DC | Direct3D 11 | HLE | Super Paper Mario"), "")
+lastById := PlayLogLastById(logged)
+Equal("play log: each game's last end", lastById["gc:R8PE01"] "|" lastById["st:620"] "|" lastById.Count, "1766303600|1766207200|2")
+running := Map("dolphin", Map("owner", 4120, "since", 1766400000, "emulator", "dolphin", "logId", "gc:R8PE01", "title", "Super Paper Mario"),
+    "retroarch", Map("owner", 77, "since", 1766400000, "emulator", "retroarch", "logId", "", "title", ""))
+reopened := ParsePlayLogOpen(PlayLogOpenText(running, 1766400500))
+Equal("play log: running sessions kept and read back, one with no game left out", reopened.Count, 1)
+Equal("play log: with their parts", reopened["dolphin"]["owner"] "|" reopened["dolphin"]["since"] "|" reopened["dolphin"]["seen"] "|" reopened["dolphin"]["logId"] "|" reopened["dolphin"]["title"],
+    "4120|1766400000|1766400500|gc:R8PE01|Super Paper Mario")
+openOne := reopened["dolphin"]
+Equal("play log: the same process and game carry on", PlayLogContinues(openOne, 4120, "Super Paper Mario", 1766409999, 1766399990), true)
+Equal("play log: not a new process given the same id", PlayLogContinues(openOne, 4120, "Super Paper Mario", 1766409999, 1766400400), false)
+Equal("play log: nor another game", PlayLogContinues(openOne, 4120, "Okami", 1766400510, 1766399990), false)
+steamOpen := Map("owner", "620", "since", 1766400000, "seen", 1766400500, "title", "Portal 2")
+Equal("play log: Steam's game carries on across a reload", PlayLogContinues(steamOpen, "620", "Portal 2", 1766400600), true)
+Equal("play log: but not after Maestro was away", PlayLogContinues(steamOpen, "620", "Portal 2", 1766400700), false)
+
+; ------------------------------------------------------------ time on all devices (2.20.0)
+Equal("ra time: a record's seconds", RaPlaytimeFromReply('{"ID":1,"Title":"Golden Axe","UserTotalPlaytime":50400,"Achievements":{}}'), 50400)
+Equal("ra time: none recorded", RaPlaytimeFromReply('{"ID":1,"UserTotalPlaytime":null}'), 0)
+Equal("ra time: not said", RaPlaytimeFromReply('{"ID":1,"Title":"Golden Axe"}'), -1)
+kept := Map("1", Map("seconds", 50400, "at", 1766000000), "228", Map("seconds", 60, "at", 1766000100))
+readBack := ParseRaPlaytimes(RaPlaytimesText("Lion", kept) "junk`n0`t1`t1766000000`n", "lion")
+Equal("ra time: kept and read back, its user's name without case", readBack.Count "|" readBack["1"]["seconds"] "|" readBack["228"]["at"], "2|50400|1766000100")
+Equal("ra time: another user's aren't read", ParseRaPlaytimes(RaPlaytimesText("Lion", kept), "Someone").Count, 0)
+syncedText := RaPlaytimesText("Lion", kept, 1766500000)
+Equal("ra time: the last whole sync kept and read back", RaPlaytimesSyncedAt(syncedText, "lion") "|" ParseRaPlaytimes(syncedText, "Lion").Count, "1766500000|2")
+Equal("ra time: no sync yet, or another user's", RaPlaytimesSyncedAt(RaPlaytimesText("Lion", kept), "Lion") "|" RaPlaytimesSyncedAt(syncedText, "Someone"), "0|0")
+
+; Sync now (2.20.0): the parts.
+Equal("sync: each game once, across pages, in the list's order", JoinList(RaCompletionIds('{"Total":3,"Results":[{"GameID":11},{"GameID":"40"}]}' Chr(30) '{"Results":[{"GameID":40},{"GameID":41},{"GameID":0}]}')), "11,40,41")
+recentPage := ParseRaRecentPlayed('[{"GameID":40,"Title":"A","LastPlayed":"2026-06-01 12:00:00"},{"GameID":77,"LastPlayed":"2026-05-01 08:30:00"},{"GameID":78,"LastPlayed":"soon"},{"GameID":40,"LastPlayed":"2026-04-01 00:00:00"}]')
+juneFirst := DateDiff("20260601120000", "19700101000000", "Seconds"), mayFirst := DateDiff("20260501083000", "19700101000000", "Seconds")
+Equal("sync: a page of the recently played list, a game's newest time kept", recentPage["count"] "|" recentPage["played"].Count "|" recentPage["played"]["40"] "|" recentPage["played"]["77"],
+    "4|2|" juneFirst "|" mayFirst)
+Equal("sync: the page's oldest", recentPage["oldest"], DateDiff("20260401000000", "19700101000000", "Seconds"))
+fullPage := Map("count", 50, "oldest", juneFirst)
+Equal("sync: a full page newer than the last sync goes on", RaRecentGoesOn(fullPage, 0, juneFirst - 1), true)
+Equal("sync: not past the last sync, a short page or 2,000 games",
+    RaRecentGoesOn(fullPage, 0, juneFirst) || RaRecentGoesOn(Map("count", 49, "oldest", juneFirst), 0, 0) || RaRecentGoesOn(fullPage, 1950, 0), false)
+queueTimes := Map("11", Map("seconds", 100, "at", juneFirst), "40", Map("seconds", 100, "at", juneFirst - 60))
+Equal("sync: never timed, or played there since, and a recently played game not yet listed",
+    JoinList(RaSyncQueue(["11", "40", "41"], Map("11", juneFirst - 5, "40", juneFirst, "77", mayFirst), queueTimes)), "40,41,77")
+
+; Sync now, through the functions the page's messages run, with the site stood in.
+try DirDelete(RaDir, true)
+DirCreate(RaDir)
+FileAppend(RaPlaytimesText("Lion", Map("11", Map("seconds", 100, "at", 1766000000), "40", Map("seconds", 50, "at", 1766000000))), RaDiskCachePath("playtime"), "UTF-8-RAW")
+RaSite["GetUserCompletionProgress|0"] := '{"Count":3,"Total":3,"Results":[{"GameID":11,"Title":"A"},{"GameID":40,"Title":"B"},{"GameID":41,"Title":"C"}]}'
+RaSite["GetUserRecentlyPlayedGames|0"] := '[{"GameID":40,"LastPlayed":"2026-06-01 12:00:00"},{"GameID":77,"LastPlayed":"2026-05-01 08:30:00"}]'
+RaSite["GetGameInfoAndUserProgress|40"] := '{"ID":40,"UserTotalPlaytime":7200}'
+RaSite["GetGameInfoAndUserProgress|41"] := '{"ID":41,"UserTotalPlaytime":null}'
+RaSite["GetGameInfoAndUserProgress|77"] := '{"ID":77,"UserTotalPlaytime":360}'
+Sent := [], Logged := [], RaAsked := []
+SendRaPlaytimes()
+Equal("sync button: before any, idle and never synced", LastSent(), '{"type":"raSync","state":"idle","done":0,"total":0,"synced":0,"message":""}')
+Sent := []
+StartRaSync()
+Check("sync button: runs to the end", WaitRaSync())
+Equal("sync button: the list, the recently played list, then each game due, one at a time", JoinList(RaAsked),
+    "GetUserCompletionProgress|0,GetUserRecentlyPlayedGames|0,GetGameInfoAndUserProgress|40,GetGameInfoAndUserProgress|41,GetGameInfoAndUserProgress|77")
+Equal("sync button: the address, with the key in it and nowhere else", RaUrls[1], "https://retroachievements.org/API/API_GetUserCompletionProgress.php?z=Lion&y=k&u=Lion&c=500&o=0")
+Equal("sync button: the recently played list, 50 a page", RaUrls[2], "https://retroachievements.org/API/API_GetUserRecentlyPlayedGames.php?z=Lion&y=k&u=Lion&c=50&o=0")
+syncStates := SentOfType("raSync")
+Check("sync button: says it's getting the list, then how far it's got", InStr(syncStates[1], '"state":"listing"') && InStr(syncStates[2], '"state":"running","done":0,"total":3') && InStr(syncStates[3], '"done":1,"total":3'))
+Check("sync button: ends done, with when", RegExMatch(LastSent(), '^\{"type":"raSync","state":"done","done":3,"total":3,"synced":(\d{10}),"message":""\}$', &endSaid) && Integer(endSaid[1]) = ASCS_RaSyncedAt)
+Equal("sync button: each time sent as it came", SentOfType("raPlaytime").Length, 3)
+Equal("sync button: the list sent to the page", JoinList(RaTextSent), "completion")
+syncFile := FileRead(RaDiskCachePath("playtime"), "UTF-8")
+syncKept := ParseRaPlaytimes(syncFile, "Lion")
+Equal("sync button: times kept, none recorded as 0, one not due left alone", syncKept["40"]["seconds"] "|" syncKept["41"]["seconds"] "|" syncKept["77"]["seconds"] "|" syncKept["11"]["at"], "7200|0|360|1766000000")
+Equal("sync button: the sync kept with them", RaPlaytimesSyncedAt(syncFile, "Lion"), ASCS_RaSyncedAt)
+Equal("sync button: logged", LastLogged(), "RetroAchievements sync done: 3 of 3 games asked.")
+RaAsked := []
+StartRaSync()
+WaitRaSync()
+Equal("sync button: again at once, nothing due, the list read only back to the last sync", JoinList(RaAsked), "GetUserCompletionProgress|0,GetUserRecentlyPlayedGames|0")
+Check("sync button: and done", InStr(LastSent(), '"state":"done","done":0,"total":0'))
+syncedBefore := ASCS_RaSyncedAt
+RaSite["GetUserCompletionProgress|0"] := '{"Count":4,"Total":4,"Results":[{"GameID":11},{"GameID":40},{"GameID":41},{"GameID":42}]}'
+RaSite["GetGameInfoAndUserProgress|42"] := "!HTTP 429"
+StartRaSync()
+WaitRaSync()
+Equal("sync button: an error stops it, said with how far it got", LastSent(), '{"type":"raSync","state":"error","done":0,"total":1,"synced":' syncedBefore ',"message":"HTTP 429"}')
+Equal("sync button: logged with its reason", LastLogged(), "RetroAchievements sync stopped by an error (HTTP 429): 0 of 1 games asked.")
+RaSite["GetUserCompletionProgress|0"] := '{"Count":5,"Total":5,"Results":[{"GameID":11},{"GameID":40},{"GameID":41},{"GameID":43},{"GameID":44}]}'
+RaSite["GetGameInfoAndUserProgress|43"] := '{"ID":43,"UserTotalPlaytime":60}'
+RaSite["GetGameInfoAndUserProgress|44"] := '{"ID":44,"UserTotalPlaytime":60}'
+ASCS_RaSyncGap := 400, RaAsked := []
+StartRaSync()
+Check("sync button: between two asks", WaitRaSync(() => IsObject(ASCS_RaSync) && ASCS_RaSync["waiting"]))
+StartRaSync()
+FetchRaPlaytime("11")
+Equal("sync button: while it runs, another Sync now and the page's own ask wait", JoinList(RaAsked), "GetUserCompletionProgress|0,GetUserRecentlyPlayedGames|0,GetGameInfoAndUserProgress|43")
+StopRaSync()
+Equal("sync button: Stop between asks ends it at once", LastSent(), '{"type":"raSync","state":"stopped","done":1,"total":2,"synced":' syncedBefore ',"message":""}')
+Sleep(450)
+Equal("sync button: and nothing more is asked", RaAsked.Length, 3)
+ASCS_RaSyncGap := 10
+RaUser := ""
+StartRaSync()
+Equal("sync button: not set up", LastSent(), '{"type":"raSync","state":"error","done":0,"total":0,"synced":' syncedBefore ',"message":"RetroAchievements isn`'t set up"}')
+RaUser := "Lion"
+try DirDelete(RaDir, true)
 
 SameBytes(a, b) {
     if (a.Size != b.Size)

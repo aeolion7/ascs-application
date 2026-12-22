@@ -215,6 +215,9 @@ Drive_Host(detail) {
             loop lines.Length - Drive_LogAtStart
                 text .= lines[Drive_LogAtStart + A_Index] "`n"
             return text
+        ; 2.20.0: whether the copy's game library has been built since it started.
+        case "gamesbuilt":
+            return ASCS_GameLibraryBuilt ? "1" : "0"
         case "gamenames":
             names := ""
             for name in ["retroarch", "dolphin", "pcsx2", "pso"]

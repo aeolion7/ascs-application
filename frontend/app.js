@@ -472,6 +472,11 @@ function handleWebMessage(event) {
             gamesState.ra.awards = rest.join("\n");
             gamesState.ra.awardsError = "";
             renderAchievements();
+        } else if (kind === "completion") {
+            // 2.20.0: the games played there, to match the library's to.
+            gamesState.ra.completion = Games.parseRaCompletion(rest.join("\n"));
+            gamesState.ra.matches = null;
+            raTimesChanged();
         }
         return;
     }
@@ -725,6 +730,8 @@ function handleWebMessage(event) {
                 game && typeof game.id === "string" && typeof game.title === "string" && typeof game.emulator === "string"
                 && Number.isFinite(game.seconds)) : [];
             gamesState.loaded = true;
+            gamesState.ra.matches = null;           // 2.20.0: matched again to RetroAchievements' games
+            Games.dropStaleCovers(gamesState.covers, gamesState.requested, data.staleCovers);
             gamesState.coversEnabled = data.covers === true;
             $("showCovers").checked = gamesState.coversEnabled;
             renderGames();
@@ -817,6 +824,43 @@ function handleWebMessage(event) {
                 else if (/^game:\d*$/.test(data.kind)) gamesState.ra.gameErrors.set(Number(data.kind.slice(5)) || gamesState.ra.openGame, data.message);
                 renderAchievements();
             }
+            break;
+        case "raPlaytimes":
+            // 2.20.0: each game's time on all devices, as kept: id -> [seconds, when].
+            if (data.times && typeof data.times === "object") {
+                Object.entries(data.times).slice(0, 5000).forEach(([id, entry]) => {
+                    if (/^[1-9]\d{0,8}$/.test(id) && Array.isArray(entry) && Number.isFinite(entry[0]) && Number.isFinite(entry[1]))
+                        gamesState.ra.times.set(Number(id), { seconds: Math.max(0, entry[0]), at: entry[1] });
+                });
+                raTimesChanged();
+            }
+            break;
+        case "raPlaytime":
+            // One game's time (one that couldn't be had isn't asked again this run).
+            if (Number.isInteger(data.id) && data.id > 0 && Number.isFinite(data.seconds) && Number.isFinite(data.at)) {
+                gamesState.ra.times.set(data.id, { seconds: Math.max(0, data.seconds), at: data.at });
+                raTimeArrived(data.id);
+            }
+            break;
+        case "raSync":
+            // 2.20.0: Sync now's progress, or how it ended, and the last whole sync.
+            if (["idle", "listing", "running", "stopping", "done", "stopped", "error"].includes(data.state)) {
+                const number = value => (Number.isInteger(value) && value >= 0 ? value : 0);
+                gamesState.ra.sync = {
+                    state: data.state, done: number(data.done), total: number(data.total), synced: number(data.synced),
+                    message: typeof data.message === "string" ? data.message.slice(0, 160) : ""
+                };
+                renderRaSync();
+            }
+            break;
+        case "playLog":
+            // 2.20.0: the play log's last days, for the activity chart.
+            gamesState.playLog = {
+                now: Number.isFinite(data.now) ? data.now : Date.now() / 1000,
+                first: Number.isFinite(data.first) ? data.first : 0,
+                sessions: Array.isArray(data.sessions) ? data.sessions.slice(0, 2500) : []
+            };
+            if (gamesState.playTimeView === "days") renderPlayTime();
             break;
         case "retroAchievementsAt":
             // 2.2.0: kept replies come with when they were fetched.

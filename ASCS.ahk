@@ -15,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.19.0
+; Version 2.20.0
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -25,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.19.0"
+global ASCS_Version := "2.20.0"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"
@@ -107,11 +107,20 @@ global ASCS_GameLibraryUseSaved := true     ; until built or settings change
 global ASCS_GameSavedTitles := Map()        ; id -> title, of the saved list shown
 global ASCS_GameLibrarySaved := ""          ; the list as last saved
 global ASCS_GameFiles := ""                 ; path -> record, once read
+; 2.20.0: start-up's covers come from references saved with the list.
+global ASCS_GameCoversFile := ASCS_DataDir "\games-covers.txt"
+global ASCS_GameSavedCovers := Map()        ; id -> cover reference, of the saved list shown
+global ASCS_GameCoversSaved := ""           ; the references as last saved
+global ASCS_CoversSent := Map()             ; id -> the cover reference the page was sent
 global ASCS_SecretsFile := ASCS_DataDir "\secrets.ini"
 global ASCS_RetroAchievementsAt := 0
 global ASCS_RetroAchievementsCache := Map()
 global ASCS_RetroAchievementsFetched := Map()  ; 2.2.0: when each reply was fetched, Unix seconds
 global ASCS_RaExtraCache := Map()      ; 1.9.0: one game's achievements, recent unlocks
+global ASCS_RaPlaytimes := 0           ; 2.20.0: game id -> Map(seconds, at), read from disk when first wanted
+global ASCS_RaSyncedAt := 0            ; 2.20.0: when the last whole Sync now ended, Unix seconds, read with the times
+global ASCS_RaSync := 0                ; 2.20.0: Sync now while it runs: Map(state, queue, done, total, stop…), else 0
+global ASCS_RaSyncGap := 2000          ; 2.20.0: ms from one game's reply to Sync now's next ask
 global ASCS_HttpRequests := Map()
 global ASCS_PsoSession := 0
 global ASCS_PsoStarting := false       ; 2.14.0: Super + M4 is switching to the headphones
@@ -170,9 +179,11 @@ global ASCS_AscsSoundFiles := Map(
     "hide", "C:\Sounds\all-windows-sounds-main\(2001) Windows XP\Windows XP Logoff Sound.wav")
 ; The PSO session's Discord voice channel (a validated discord:// link, or "").
 global ASCS_PsoVoiceChannel := ""
-; Now playing's sessions: source -> Map(owner, title, since in Unix seconds).
+; Now playing's sessions: source -> Map(owner, title, since in Unix seconds;
+; 2.20.0: emulator, logId and seen, for the play log).
 global ASCS_PlaySessions := Map()
 global ASCS_PlaySessionsSeen := false   ; 2.13.0: Now playing has had its first look
+global ASCS_PlayLogOpenAt := 0          ; 2.20.0: when the running sessions were last kept (tick)
 ; The cache cap (2.9.0: set in Preferences › Storage, 500 MB unless changed):
 ; past it, the least recently shown images are removed down to four-fifths.
 global ASCS_RaImageCacheMB := 500
@@ -330,6 +341,7 @@ try {
     ; allowlisted postMessage bridge, so host objects are disabled entirely.
     ASCS_App.Settings.AreHostObjectsAllowed := false
     DropWorkingFolderMapping(ASCS_App)
+    LockDownWebView(ASCS_App)
 
     ; Register WebView2 events.
     ASCS_App.WebMessageReceived(HandleWebMessage)
@@ -615,6 +627,61 @@ DropWorkingFolderMapping(win) {
     } catch as err {
         WriteLog("WebViewToo's ahk.localhost folder mapping wasn't removed: " err.Message)
     }
+}
+
+; The rest of a browser's habits, off in each window before its page loads
+; (2.20.0). The page asks for no permission (writing to the clipboard needs
+; none), so a request is refused rather than prompting. Nothing downloads,
+; forms aren't remembered and a file dropped on the window isn't opened. Each
+; setting needs a newer interface than WebView2's first, so it's asked for
+; first: a runtime without it logs rather than calling past the interface's end.
+LockDownWebView(win) {
+    try {
+        win.wv.add_PermissionRequested(RefuseWebViewPermission)
+    } catch as err {
+        WriteLog("WebView permission requests aren't refused: " err.Message)
+    }
+    try {
+        webSettings := win.Settings
+        ComObjQuery(webSettings, "{cb56846c-4168-4d53-b04f-03b6d6796ff2}")   ; ICoreWebView2Settings4
+        webSettings.IsGeneralAutofillEnabled := false
+        webSettings.IsPasswordAutosaveEnabled := false
+    } catch as err {
+        WriteLog("WebView form filling wasn't turned off: " err.Message)
+    }
+    try {
+        ComObjQuery(win.wvc, "{97d418d5-a426-4e49-a151-e1a10f327d9e}")       ; ICoreWebView2Controller4
+        win.wvc.AllowExternalDrop := false
+    } catch as err {
+        WriteLog("WebView file drops weren't turned off: " err.Message)
+    }
+    ; WebViewToo's own DownloadStarting() misspells the call, so it's made here.
+    try {
+        ComObjQuery(win.wv, "{20d02d59-6df2-42dc-bd06-f98a694b1302}")        ; ICoreWebView2_4
+        win.wv.add_DownloadStarting(CancelWebViewDownload)
+    } catch as err {
+        WriteLog("WebView downloads aren't canceled: " err.Message)
+    }
+}
+
+; Every kind is refused but autoplay (COREWEBVIEW2_PERMISSION_KIND 9): that's
+; the page's own sound, left as WebView2 has it. State 2 is DENY. Each kind is
+; logged once a run.
+RefuseWebViewPermission(sender, args) {
+    static logged := Map()
+    kind := args.PermissionKind
+    if (kind = 9)
+        return
+    args.State := 2
+    if !logged.Has(kind) {
+        logged[kind] := true
+        WriteLog("Refused the page a browser permission (kind " kind ").")
+    }
+}
+
+CancelWebViewDownload(sender, args) {
+    args.Cancel := true
+    WriteLog("Canceled a WebView download.")
 }
 
 HandleNavigationCompleted(sender, args) {
@@ -1323,6 +1390,16 @@ WebMessageTable() {
     table["SaveGameSettings"] := [4096, SaveGameSettings, "Rejected oversized games settings payload."]
     ; One game's achievements for the achievement browser (1.9.0).
     table["GetRaGame"] := ["any", FetchRaGame]
+    ; 2.20.0: every game's time on all devices. The games played (once a day
+    ; at most), one game's time by its id, and the times kept.
+    table["GetRaCompletion"] := ["empty", FetchRaCompletion, "Rejected GetRaCompletion payload."]
+    table["GetRaPlaytime"] := ["D)^\d{1,7}$", FetchRaPlaytime, "Rejected GetRaPlaytime payload."]
+    table["GetRaPlaytimes"] := ["empty", SendRaPlaytimes, "Rejected GetRaPlaytimes payload."]
+    ; Sync now in Games › Setup, and its Stop.
+    table["SyncRaTimes"] := ["empty", StartRaSync, "Rejected SyncRaTimes payload."]
+    table["StopRaSync"] := ["empty", StopRaSync, "Rejected StopRaSync payload."]
+    ; 2.20.0: the play log's last 15 days, for the activity chart.
+    table["GetPlayLog"] := ["empty", SendPlayLog, "Rejected GetPlayLog payload."]
     table["RefreshRaPicture"] := ["none", RefreshRaPicture]
     table["GetRaImages"] := [600, SendRaImages]
     table["GetCalendarState"] := ["none", SendCalendarState]
@@ -1523,6 +1600,8 @@ SendNotice(message) => SendToFrontend('{"type":"notice","message":' JsonQuote(me
 #Include lib\features\Printer.ahk
 #Include lib\features\Logs.ahk
 #Include lib\features\Games.ahk
+#Include lib\features\PlayLog.ahk
+#Include lib\features\RaTimes.ahk
 #Include lib\features\Sounds.ahk
 #Include lib\features\Calendar.ahk
 #Include lib\features\PhoneSync.ahk
