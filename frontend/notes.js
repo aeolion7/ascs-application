@@ -791,7 +791,48 @@
         return musicLink(`maestro:${target}`) ? `[${label}](maestro:${target})` : null;
     }
 
+    // ---- 2.21.0: a note in the list, a line of what it says.
+    // Its first line of text, without headings (a title, a game note's
+    // timestamps), rules, fences or Markdown's marks. Underscores stay: they're
+    // more often in a name than italics. Reads at most the first 2,000 characters.
+    function notePreview(text, limit = 140) {
+        for (const raw of String(text ?? "").slice(0, 2000).split(/\r?\n/)) {
+            const line = raw.trim();
+            if (!line || /^#{1,6}\s/.test(line) || /^(-{3,}|\*{3,}|`{3,}|~{3,})/.test(line)) continue;
+            const plain = line
+                .replace(/^>\s*/, "")
+                .replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "")
+                .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+                .replace(/[*~`]+/g, "")
+                .trim();
+            if (plain) return plain.length > limit ? `${plain.slice(0, limit - 1)}…` : plain;
+        }
+        return "";
+    }
+
+    // The same for a note in the list: an untitled note is named by its first
+    // line, so that line isn't said again under it.
+    function noteListPreview(note) {
+        const content = String(note?.content ?? "");
+        if (String(note?.title ?? "").trim()) return notePreview(content);
+        const [first, ...rest] = content.split(/\r?\n/);
+        return notePreview(first.trim() ? rest.join("\n") : content);
+    }
+
+    // When a note last changed, as short as it reads clearly: the time today,
+    // "Yesterday", the day this year, and the day and year before it.
+    function noteStamp(iso, now = new Date()) {
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime())) return "";
+        const midnight = value => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+        const days = Math.round((midnight(now) - midnight(date)) / 86400000);
+        if (days === 0) return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+        if (days === 1) return "Yesterday";
+        return date.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+    }
+
     global.ASCSNotes = {
+        notePreview, noteListPreview, noteStamp,
         musicLink, musicLinkText,
         extractTags, matchesNoteQuery, findMatches, tagCounts, parseMarkdown, parseInline, toggleTask, MARKDOWN_REFERENCE, wordCount, openingMode,
         MARK_CLIPBOARD, MARK_CURSOR, PLACEHOLDER_MENU, askLabel, placeholderAsks,

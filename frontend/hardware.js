@@ -60,6 +60,15 @@ globalThis.MaestroHardware = (() => {
         return values.length === 1 ? values[0] : "";
     }
 
+    // A memory bank as firmware labels it, made readable (2.21.0): "P0 CHANNEL A"
+    // reads "Channel A". The socket ("P0") goes only when every module is on the
+    // same one (oneSocket), where it says nothing; labels in mixed case are kept.
+    const SOCKET = /^(P\d+)\s+/i;
+    function bankName(value, oneSocket) {
+        const label = oneSocket ? text(value).replace(SOCKET, "") : text(value);
+        return /[a-z]/.test(label) ? label : label.toLowerCase().replace(/\b[a-z]/g, letter => letter.toUpperCase());
+    }
+
     function processorTile(cpu) {
         const cores = number(cpu?.cores);
         const clock = number(cpu?.clockMHz);
@@ -125,8 +134,10 @@ globalThis.MaestroHardware = (() => {
         const slots = number(memory?.slots);
         const width = number(shared(modules, module => number(module.widthBits)));
         const layout = modules.length && size ? `${modules.length} × ${capacity(size)}` : modules.length ? plural(modules.length, "module") : "";
+        const sockets = new Set(modules.map(module => SOCKET.exec(text(module.bank))?.[1].toUpperCase() || ""));
+        const oneSocket = sockets.size === 1 && !sockets.has("");
         const rows = modules.map((module, index) => [
-            text(module.bank) || text(module.slot) || `Module ${index + 1}`,
+            bankName(module.bank, oneSocket) || text(module.slot) || `Module ${index + 1}`,
             [capacity(module.sizeBytes), text(module.bank) ? text(module.slot) : ""].filter(Boolean).join(", ")
         ]);
         return {

@@ -638,7 +638,7 @@
         vevent.props = vevent.props.filter(p => p.name !== "SEQUENCE").concat({ name: "SEQUENCE", params: {}, value: "0" });
         const calendar = { name: "VCALENDAR", props: [
             { name: "VERSION", params: {}, value: "2.0" },
-            { name: "PRODID", params: {}, value: "-//Aeolionware//ASCS 2.20.0//EN" },
+            { name: "PRODID", params: {}, value: "-//Aeolionware//ASCS 2.21.0//EN" },
             { name: "CALSCALE", params: {}, value: "GREGORIAN" }
         ], children: [...(from ? from.children.filter(c => c.name === "VTIMEZONE") : []), vevent] };
         return serializeComponent(calendar) + "\r\n";
@@ -1114,7 +1114,7 @@
             uid,
             text: serializeComponent({ name: "VCALENDAR", props: [
                 { name: "VERSION", params: {}, value: "2.0" },
-                { name: "PRODID", params: {}, value: "-//Aeolionware//ASCS 2.20.0//EN" }
+                { name: "PRODID", params: {}, value: "-//Aeolionware//ASCS 2.21.0//EN" }
             ], children: [...zones, ...vevents] }) + "\r\n"
         }));
     }
@@ -1144,7 +1144,7 @@
                 else if (c.name === "VEVENT") events.push(c);
             });
         });
-        const props = [{ name: "VERSION", params: {}, value: "2.0" }, { name: "PRODID", params: {}, value: "-//Aeolionware//ASCS 2.20.0//EN" }, { name: "CALSCALE", params: {}, value: "GREGORIAN" }];
+        const props = [{ name: "VERSION", params: {}, value: "2.0" }, { name: "PRODID", params: {}, value: "-//Aeolionware//ASCS 2.21.0//EN" }, { name: "CALSCALE", params: {}, value: "GREGORIAN" }];
         if (name) props.push({ name: "X-WR-CALNAME", params: {}, value: escapeText(name) });
         return serializeComponent({ name: "VCALENDAR", props, children: [...zones.values(), ...events] }) + "\r\n";
     }
@@ -1248,8 +1248,24 @@
             .slice(0, limit);
     }
 
+    // How far a day is from today, in words, for the agenda (2.21.0): "Today",
+    // "Tomorrow", "In 4 days", "Yesterday", "3 days ago". Counts calendar days
+    // (local midnights), so a change of clock time doesn't make it a day off.
+    function relativeDay(day, today) {
+        const midnight = value => {
+            const t = new Date(value);
+            return Date.UTC(t.getFullYear(), t.getMonth(), t.getDate());
+        };
+        const days = Math.round((midnight(day) - midnight(today)) / DAY);
+        if (!Number.isFinite(days)) return "";
+        if (days === 0) return "Today";
+        if (days === 1) return "Tomorrow";
+        if (days === -1) return "Yesterday";
+        return days > 0 ? `In ${days} days` : `${-days} days ago`;
+    }
+
     global.ASCSCalendar = {
-        countdownDays, nextUp,
+        countdownDays, nextUp, relativeDay,
         DAY, WEEKDAYS, unfold, parseLine, parseComponent, serializeComponent, escapeText, unescapeText, fold,
         parseDateValue, parseDuration, formatTrigger, parseRrule, formatRrule, fitsEditor, sameRepeat, describeReminder, wallToInstant, zoneOffset,
         readEvent, readResource, expandStarts, occurrences, reminders, uidNew, newResource, editResource, skipOccurrence, snapStart,

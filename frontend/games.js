@@ -425,6 +425,17 @@
         return playing.emulator === "steam" || playing.emulator === "pso" ? clean(playing.title, 200) : gameFromWindowTitle(playing.emulator, playing.title);
     }
 
+    // What Now Playing shows (2.21.0): the first running item and its library
+    // game, or, with nothing running, the last game played; and the title it
+    // goes by, which Next Up compares with its own.
+    function nowShown(items, playing) {
+        const list = Array.isArray(items) ? items : [];
+        const lead = Array.isArray(playing) && playing[0] && typeof playing[0] === "object" ? playing[0] : null;
+        const game = lead ? matchPlayingGame(list, lead) : null;
+        const last = lead ? null : sortGames(list.filter(item => item.last && item.installed !== false), "recent")[0] || null;
+        return { lead, game, last, title: lead ? playingTitle(list, lead) : last?.title || "" };
+    }
+
     // When the session of the game with this note key started (0: not running).
     function sessionSince(items, playing, key) {
         if (!key || !Array.isArray(playing)) return 0;
@@ -628,7 +639,10 @@
                 if (!item || typeof item !== "object") return;
                 const id = count(item.GameID ?? item.gameId);
                 const title = clean(item.Title ?? item.title, 120);
-                if (id && title) games.push({ id, title, console: clean(item.ConsoleName ?? item.consoleName, 60) });
+                // 2.21.0: with its achievements, for the Library's column.
+                if (id && title) games.push({ id, title, console: clean(item.ConsoleName ?? item.consoleName, 60),
+                    possible: count(item.MaxPossible ?? item.maxPossible), achieved: count(item.NumAwarded ?? item.numAwarded),
+                    hardcore: count(item.NumAwardedHardcore ?? item.numAwardedHardcore) });
             });
         });
         return games;
@@ -662,6 +676,35 @@
             if (pick) ids.set(game.id, pick.id);
         });
         return ids;
+    }
+
+    // 2.21.0: each library game's achievements, for the Library's column, read
+    // once a render. From the list of games played there (at most a day old),
+    // matched by id as matchRaIds matches them, and from the recent games,
+    // which are fresher, where a game is among them. A recent game not matched
+    // by id is found by name, as a game's details find it; never for Steam or
+    // PSO, whose games aren't RetroAchievements'.
+    function libraryAchievements(items, completion, recent, matches) {
+        const progress = game => {
+            const possible = count(game.possible), achieved = Math.min(count(game.achieved), possible), hardcore = Math.min(count(game.hardcore), achieved);
+            return { possible, achieved, hardcore, mastered: possible > 0 && hardcore >= possible };
+        };
+        const byId = new Map();
+        (Array.isArray(completion) ? completion : []).forEach(game => { if (game?.id) byId.set(game.id, progress(game)); });
+        const byName = new Map();
+        (Array.isArray(recent) ? recent : []).forEach(game => {
+            if (!game) return;
+            if (game.id) byId.set(game.id, progress(game));
+            const key = raTitleKey(game.title);
+            if (key && !byName.has(key)) byName.set(key, progress(game));
+        });
+        const found = new Map();
+        (Array.isArray(items) ? items : []).forEach(game => {
+            const id = matches?.get(game.id);
+            const entry = id ? byId.get(id) : game.emulator === "steam" || game.emulator === "pso" ? null : byName.get(raTitleKey(game.title));
+            if (entry?.possible) found.set(game.id, entry);
+        });
+        return found;
     }
 
     // Whether a game's kept time is due to be asked again: never asked, or
@@ -775,9 +818,9 @@
         matchPlayingGame, formatClock, parseRaGame, filterRaAchievements, raCounts, nextUp, raHighlights, parseRaUnlocks,
         playTimes, lastSessionUnlocks,
         AWARD_TABS, parseRaAwards, awardsInTab, awardText,
-        gameNoteKey, playingTitle, sessionSince, sessionStamp,
+        gameNoteKey, playingTitle, nowShown, sessionSince, sessionStamp,
         parseRaTime, cleanZone, formatRaTime, raWhen,
-        playDays, parseRaCompletion, sameConsole, matchRaIds, raTimeDue, allDeviceTotals, gamesBefore, splitTime, raTitleKey,
+        playDays, parseRaCompletion, sameConsole, matchRaIds, libraryAchievements, raTimeDue, allDeviceTotals, gamesBefore, splitTime, raTitleKey,
         dropStaleCovers, raRecentPlayed, otherDeviceGames, raSyncText
     };
 })(globalThis);

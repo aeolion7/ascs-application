@@ -128,11 +128,6 @@
   min-height: calc(420px * var(--text-scale));
 }
 
-/* Without RetroAchievements, Continue playing takes Next up's place too. */
-.games-playing > #gamesNextUp[hidden] ~ #gamesContinueModule {
-  grid-column: span 8;
-}
-
 /* The backdrop: the running game's cover, blurred and faint. Even under a white
    cover, the secondary text keeps about 4.7:1. */
 .home-now {
@@ -178,8 +173,7 @@
 }
 
 @media (max-width: 1700px) {
-  .games-playing > .module,
-  .games-playing > #gamesNextUp[hidden] ~ #gamesContinueModule {
+  .games-playing > .module {
     grid-column: span 6;
   }
 
@@ -195,8 +189,7 @@
 }
 
 @media (max-width: 1100px) {
-  .games-playing > .module,
-  .games-playing > #gamesNextUp[hidden] ~ #gamesContinueModule {
+  .games-playing > .module {
     grid-column: 1 / -1;
   }
 }

@@ -1,0 +1,516 @@
+/* 2.21.0: polish. Fixes to what's there, more shown in the same room, and
+   empty space put to use. */
+
+/* ---- Podium: Quick Actions and Arrangements share one module ----
+   2.2.0's finish gave every module a top highlight and a drop shadow, and the
+   two stacked modules kept them though they lost their own background and
+   border, so each drew a faint box inside the module. */
+:root .face-stack > .module {
+  box-shadow: none;
+}
+
+/* "No arrangements saved yet." takes the row, not the first button's cell. */
+.home-buttons > .module-empty {
+  grid-column: 1 / -1;
+}
+
+/* ---- Games › Playing: one surface for the game, and a column beside it ----
+   The game's figures, its next achievement and its notes are parts of one
+   surface, with hairlines between them; Continue Playing and Play Time stand
+   in a column of their own, so neither is held to the game's rows. Nothing
+   scrolls inside at the smallest window, where five modules in a grid had
+   each scrolled. */
+@media (min-width: 1101px) {
+  :root .games-playing {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr) var(--space-between) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 0;
+  }
+
+  :root .games-playing > #gamesNow {
+    grid-column: 1 / 3;
+    grid-row: 1;
+    border-bottom: 0;
+    border-radius: var(--radius-module) var(--radius-module) 0 0;
+    box-shadow: none;
+  }
+
+  :root .games-playing > #gamesNextUp,
+  :root .games-playing > #gamesNowNotes {
+    grid-row: 2;
+    min-height: 0;
+    border-top: 1px solid var(--line);
+    background: var(--surface-module);
+    box-shadow: none;
+  }
+
+  :root .games-playing > #gamesNextUp {
+    grid-column: 1;
+    border-right: 0;
+    border-radius: 0 0 0 var(--radius-module);
+  }
+
+  :root .games-playing > #gamesNowNotes {
+    grid-column: 2;
+    border-radius: 0 0 var(--radius-module) 0;
+  }
+
+  /* Without RetroAchievements, the notes take Next Up's part too. */
+  :root .games-playing:has(> #gamesNextUp[hidden]) > #gamesNowNotes {
+    grid-column: 1 / 3;
+    border-radius: 0 0 var(--radius-module) var(--radius-module);
+  }
+
+  /* The column: Continue Playing takes what it needs, Play Time the rest. */
+  :root .games-rail {
+    grid-column: 4;
+    grid-row: 1 / 3;
+  }
+
+  :root .games-rail > #gamesContinueModule {
+    flex: none;
+  }
+
+  :root .games-rail > #gamesTotals {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  /* Next Up: the achievement under its heading, then the facts, the short
+     ones side by side as small figures and the long ones a row each. */
+  :root #gamesNextUp .games-next-target {
+    flex: none;
+  }
+
+  :root #gamesNextUp .game-facts-list {
+    flex-flow: row wrap;
+    column-gap: 20px;
+  }
+
+  :root #gamesNextUp .game-fact {
+    flex: 1 1 100%;
+  }
+
+  :root #gamesNextUp .game-fact.is-short {
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 2px;
+  }
+
+  :root #gamesNextUp .game-fact.is-short dt {
+    font-size: var(--t-floor);
+    white-space: nowrap;
+  }
+
+  :root #gamesNextUp .game-fact.is-short dd {
+    font-weight: 600;
+    text-align: left;
+  }
+
+  /* Play Time's key: three short lines beside the total. */
+  :root #gamesTotals .time-key {
+    gap: 0;
+    line-height: 1.3;
+  }
+
+  :root #gamesTotals .time-key > span {
+    white-space: nowrap;
+  }
+}
+
+/* Up to 1700 px the game has two thirds of the page: its cover and figures a
+   size down, and the column lists three games. */
+@media (min-width: 1101px) and (max-width: 1700px) {
+  :root .games-playing > .games-now {
+    min-height: 0;
+  }
+
+  :root #gamesNow .game-cover-home {
+    flex-basis: 132px;
+    width: 132px;
+    height: 198px;
+  }
+
+  :root #gamesNow .home-now-stats {
+    gap: 32px;
+  }
+
+  :root #gamesNow .home-now-stats strong {
+    font-size: var(--t-name);
+  }
+
+  :root #gamesNow .home-now-split-label,
+  :root #gamesNow .home-now-stats small {
+    white-space: nowrap;
+  }
+
+  /* Next Up's achievement: its name keeps its line, the type and points go
+     under it. */
+  :root #gamesNextUp .ra-unlock-head {
+    flex-wrap: wrap;
+  }
+
+  :root #gamesNextUp .ra-unlock-head > strong {
+    flex-basis: 100%;
+  }
+
+  :root #gamesNextUp .ra-unlock-head > .ra-points {
+    margin-left: 0;
+  }
+
+  :root #gamesNextUp .games-next-target .ra-image {
+    width: 56px;
+    height: 56px;
+  }
+
+  :root #gamesNextUp .game-fact {
+    min-height: 0;
+    padding-block: 6px;
+  }
+
+  :root .games-rail #gamesContinue > li:nth-child(n + 4) {
+    display: none;
+  }
+
+  :root #gamesTotals .games-total {
+    font-size: var(--t-name);
+  }
+
+  :root #gamesTotals .sys-rows {
+    gap: 8px;
+  }
+
+  /* Five rows (with 2.20.0's "Other devices only") without a gap between. */
+  :root #gamesTotals .sys-rows:has(> :nth-child(5)) {
+    gap: 0;
+    margin-top: 0;
+  }
+}
+
+/* Narrower than 1101 px, where the modules stack, the column's two among them. */
+.games-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-between);
+  min-width: 0;
+}
+
+@media (max-width: 1100px) {
+  .games-rail {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ---- Running text a line can be read across ----
+   About 80 characters at most, where a wide window let a line run to 130. */
+.ws-intro,
+.system-note,
+.sound-board-help p {
+  max-width: 80ch;
+}
+
+/* ---- Conservatory › Scales: the modules take the page's height ----
+   Spare height had sat as an empty band above the metronome. */
+#consScaleGrid {
+  flex: 1 0 auto;
+}
+
+/* The keyboard sits in the middle of the height it's given. */
+#consKeyboardModule > .cons-keys-holder {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  justify-content: center;
+}
+
+/* ---- Command palette: more results at once ----
+   The list stopped at 390 px, four and a half results, whatever the window's
+   height. Each result keeps its description's line, with less air around it. */
+:root .launcher-dialog {
+  max-height: min(840px, 86vh);
+}
+
+:root .launcher-results {
+  gap: 3px;
+  max-height: min(600px, 56vh);
+}
+
+:root .launcher-option {
+  min-height: 50px;
+  padding: 6px 12px;
+}
+
+:root .launcher-option-copy {
+  gap: 1px;
+}
+
+/* ---- Games › Library: named columns, and each game's achievements ----
+   Achievements, when RetroAchievements is set up, as wide as the time and
+   drawn as it is: the figure over a thin bar. */
+:root .game-row.has-achievements,
+.game-row-head.has-achievements {
+  grid-template-columns: minmax(0, 1fr) calc(130px * var(--text-scale)) calc(130px * var(--text-scale)) calc(160px * var(--text-scale)) calc(100px * var(--text-scale));
+}
+
+.game-row-head {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(130px * var(--text-scale)) calc(160px * var(--text-scale)) calc(100px * var(--text-scale));
+  gap: 16px;
+  padding: 0 12px 8px 0;
+  background: var(--surface-module);
+  color: var(--text-soft);
+  font-size: var(--t-floor);
+  list-style: none;
+}
+
+/* The words for screen readers stay inside what scrolls (as 2.20.0's time). */
+.game-row-ra {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: var(--t-body);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-row-ra .is-mastered {
+  color: var(--brand-gold-text);
+}
+
+:root .game-row-ra .ra-bar {
+  width: 100%;
+  height: 4px;
+  margin-top: 7px;
+}
+
+.game-row-ra .ra-bar.is-blank {
+  visibility: hidden;
+}
+
+@media (max-width: 1000px) {
+  :root .game-row.has-achievements {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .game-row-head,
+  .game-row-ra {
+    display: none;
+  }
+}
+
+/* ---- Games › Library up to 1800 px: the list and the game side by side, as
+   wider, rather than the game above a list pushed off the page. */
+@media (min-width: 1101px) and (max-width: 1800px) {
+  :root .games-library-layout {
+    grid-template-columns: minmax(0, 1fr) clamp(400px, 34%, 720px);
+  }
+
+  :root .games-library-layout > .game-detail {
+    order: 0;
+  }
+
+  :root .game-row,
+  :root .game-row-head {
+    grid-template-columns: minmax(0, 1fr) calc(112px * var(--text-scale)) calc(128px * var(--text-scale)) calc(96px * var(--text-scale));
+    gap: 12px;
+  }
+
+  /* With achievements, each figure's column as wide as its widest and closer
+     together, so the names keep about 20 letters. */
+  :root .game-row.has-achievements,
+  :root .game-row-head.has-achievements {
+    grid-template-columns: minmax(0, 1fr) calc(110px * var(--text-scale)) calc(108px * var(--text-scale)) calc(116px * var(--text-scale)) calc(88px * var(--text-scale));
+    gap: 8px;
+  }
+
+  /* A game's details in the narrower column: the cover beside its name and
+     Play, the facts and notes the full width under them, the notes taking the
+     height left. */
+  :root .game-detail .game-details {
+    display: grid;
+    flex: 1 0 auto;
+    grid-template-columns: 96px minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    gap: 8px 16px;
+  }
+
+  :root .game-detail .game-details-top,
+  :root .game-detail .game-details-body {
+    display: contents;
+  }
+
+  :root .game-detail .game-details-top > .game-cover-detail {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    width: 96px;
+    height: 128px;
+  }
+
+  :root .game-detail .game-details-body > h2 {
+    grid-column: 2;
+    grid-row: 1;
+    margin: 0;
+  }
+
+  :root .game-detail .game-details-actions {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: end;
+  }
+
+  :root .game-detail .game-details-body > .game-facts {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    margin-top: 12px;
+  }
+
+  :root .game-detail .game-details > .game-notes {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    margin-top: 12px;
+  }
+
+  :root .game-detail .game-notes-text {
+    height: 92px;
+    min-height: 0;
+    resize: none;
+  }
+}
+
+/* ---- Quick Notes' list: the name and when, then a line of the note ---- */
+.note-list-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+:root .note-list-head strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-list-when {
+  flex: none;
+  color: var(--text-soft);
+  font-size: var(--t-floor);
+  font-variant-numeric: tabular-nums;
+}
+
+:root .note-list-item .note-list-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Sounds › Library: your favorites under the versions ---- */
+.sound-favorites {
+  margin-top: var(--space-between);
+}
+
+.sound-favorites-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* ---- Calendar › Agenda: months named, and how far each day is ---- */
+:root .cal-agenda-month {
+  flex: none;
+  margin: 0;
+  padding: 22px 0 6px;
+  border-top: 1px solid var(--line);
+  color: var(--text-soft);
+  font-family: var(--font-display);
+  font-size: var(--t-tab);
+  font-weight: 600;
+}
+
+:root .cal-agenda-month + .cal-agenda-day {
+  border-top: 0;
+}
+
+.cal-agenda-when {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-soft);
+  font-family: var(--font-body);
+  font-size: var(--t-floor);
+  font-weight: 400;
+}
+
+.cal-agenda-day.is-today .cal-agenda-when {
+  color: var(--brand-tint-text);
+}
+
+/* ---- A game's notes, formatted until you write in them (2.21.0). The text box
+   stays under the view and keeps the size it had, so nothing moves. */
+
+.game-notes-field {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+:root .game-notes-text.is-covered {
+  visibility: hidden;
+}
+
+:root .game-notes-view {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 16px 20px;
+  overflow: auto;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background-color: var(--surface-field);
+  color: var(--text-strong);
+  font-size: var(--t-body);
+  line-height: 1.45;
+  cursor: text;
+}
+
+:root .game-notes-view:hover {
+  border-color: var(--brand-tint);
+}
+
+/* Headings a step smaller than a page's: a stamp is an h3. */
+:root .game-notes-view h1 {
+  font-size: var(--t-module);
+}
+
+:root .game-notes-view h2 {
+  font-size: var(--t-tab);
+}
+
+:root .game-notes-view h3 {
+  margin: 14px 0 4px;
+  color: var(--text-soft);
+  font-size: var(--t-body);
+}
+
+:root .game-notes-view h3:first-child {
+  margin-top: 0;
+}
+
+:root .game-notes-view p,
+:root .game-notes-view ul,
+:root .game-notes-view ol {
+  margin-bottom: 8px;
+}

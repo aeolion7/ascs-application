@@ -455,6 +455,8 @@ function handleWebMessage(event) {
             setTimeout(renderHomeUnlocks);
             gamesState.ra.updatedAt = Date.now();
             renderAchievements();
+            // 2.21.0: the Library's Achievements column, when it shows.
+            if (gamesSections.current() === "library" && $("games").classList.contains("active")) renderLibrary();
         } else if (/^game:[1-9]\d{0,8}$/.test(kind)) {
             const games = gamesState.ra.games;
             games.delete(Number(kind.slice(5)));

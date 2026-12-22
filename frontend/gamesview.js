@@ -163,8 +163,9 @@ function continueRow(game) {
 
 // Play Time (2.20.0) shows each program's total, or the last 14 days from
 // Maestro's own play log; the switch is in its heading, so neither view
-// changes the module's height.
-const PLAY_TIME_VIEWS = [["programs", "By program"], ["days", "Last 14 days"]];
+// changes the module's height. Its words are short (2.21.0), so the heading
+// keeps one line in the column beside the game.
+const PLAY_TIME_VIEWS = [["programs", "Programs"], ["days", "14 days"]];
 
 function playTimeHead() {
     const head = element("div", "module-head");
@@ -343,17 +344,29 @@ function playDaysChart() {
     return box;
 }
 
+// Continue Playing on Games (2.21.0): the games played before the one Now
+// Playing shows beside it, which it would otherwise list again.
+let continueAfter = null;
+function renderGamesContinue(shown = Games.nowShown(gamesState.items, gamesState.playing)) {
+    continueAfter = (shown.game || shown.last)?.id || "";
+    const recent = Games.gamesBefore(gamesState.items, continueAfter, GAMES_CONTINUE_ROWS);
+    $("gamesContinue").replaceChildren(...recent.map(continueRow));
+    if (!recent.length) {
+        $("gamesContinue").append(!gamesState.loaded ? placeholderItem("list")
+            : element("li", "module-empty", continueAfter ? "Games you played before this one appear here." : "No recent games yet. Games you play in RetroArch, Dolphin, or PCSX2 appear here."));
+    }
+    return recent;
+}
+
 function renderGames() {
     if (!Games) return;
     keepGameNoteFocus();
-    const recent = recentGames().slice(0, GAMES_CONTINUE_ROWS);
-    $("gamesContinue").replaceChildren(...recent.map(continueRow));
-    if (!recent.length) {
-        $("gamesContinue").append(gamesState.loaded ? element("li", "module-empty", "No recent games yet. Games you play in RetroArch, Dolphin, or PCSX2 appear here.") : placeholderItem("list"));
-    }
+    const shown = Games.nowShown(gamesState.items, gamesState.playing);
+    const recent = renderGamesContinue(shown);
     renderPlayTime();
     if (gamesSections.current() === "library") renderLibrary();
-    if (coversWanted()) requestCovers(recent);
+    // Now Playing's game too, which Continue Playing leaves out (2.21.0).
+    if (coversWanted()) requestCovers([shown.game || shown.last, ...recent].filter(Boolean));
     renderHomeContinue();
 }
 
@@ -364,7 +377,10 @@ function renderLibrary() {
     const shown = visible.slice(0, 300);
     if (!items.some(game => game.id === gamesState.openId) && shown[0]) gamesState.openId = shown[0].id;
     if (gamesState.openId) askGameDetails(gamesState.openId);
-    $("gamesLibrary").replaceChildren(...shown.map(libraryRow));
+    // 2.21.0: named columns, and each game's achievements, read once a render.
+    const achievements = shownAchievements(shown);
+    $("gamesLibrary").replaceChildren(...(gamesState.loaded && shown.length ? [libraryHead(achievements)] : []),
+        ...shown.map(game => libraryRow(game, achievements)));
     if (!gamesState.loaded) $("gamesLibrary").append(placeholderItem("list", 8));
     $("gamesMeta").textContent = !gamesState.loaded ? ""
         : !items.length ? "No play time found yet. Check the programs in Games › Setup."
@@ -531,15 +547,28 @@ function raTimesChanged() {
 function renderNowPlaying() {
     renderHomeNow();
     renderGamesNow();
-    const lead = (gamesState.playing || [])[0];
+    const shown = Games.nowShown(gamesState.items, gamesState.playing);
+    const { lead, game, last } = shown;
     if (lead) {
-        const game = Games.matchPlayingGame(gamesState.items, lead);
         const name = lead.emulator === "steam" || lead.emulator === "pso" ? lead.title : Games.gameFromWindowTitle(lead.emulator, lead.title);
         syncNowPlayingNotes(game?.title || name);
     } else {
-        const last = Games.sortGames(gamesState.items.filter(game => game.last && game.installed !== false), "recent")[0];
         syncNowPlayingNotes(last?.title || "");
     }
+    // 2.21.0: another game shown, so Continue Playing lists the games before it.
+    if (continueAfter !== null && ((game || last)?.id || "") !== continueAfter) {
+        const recent = renderGamesContinue(shown);
+        if (coversWanted()) requestCovers(recent);
+    }
+    markNextUpGame(shown);
+}
+
+// Next Up names its game only when it isn't the one Now Playing shows above it
+// (2.21.0): RetroAchievements' last game can be another, such as while a Steam
+// game runs.
+function markNextUpGame(shown = Games.nowShown(gamesState.items, gamesState.playing)) {
+    const line = $("gamesNextUp").querySelector(".games-next-game");
+    if (line) line.hidden = Games.raTitleKey(shown.title) === line.dataset.key;
 }
 
 function tickNowPlaying() {
@@ -603,7 +632,43 @@ function selectGame(id) {
     renderGameDetail();
 }
 
-function libraryRow(game) {
+// ---- the Library's columns (2.21.0)
+// Each shown game's RetroAchievements progress, or null when RetroAchievements
+// isn't set up, which leaves the column out.
+function shownAchievements(games) {
+    const ra = gamesState.ra;
+    if (ra.state !== "ok") return null;
+    const recent = ra.summary || ra.recent ? Games.parseRetroAchievements(ra.summary, ra.recent).games : [];
+    return Games.libraryAchievements(games, ra.completion, recent, ra.completion.length ? raMatches() : null);
+}
+
+// What the columns hold, over the rows and lined up with them; each row's
+// cells say it again to a screen reader, so the heads are hidden from one.
+function libraryHead(achievements) {
+    const head = element("li", `game-row-head${achievements ? " has-achievements" : ""}`);
+    head.setAttribute("aria-hidden", "true");
+    head.append(element("span"), ...(achievements ? [element("span", "", "Achievements")] : []),
+        element("span", "", "Time played"), element("span", "", "Last played"), element("span"));
+    return head;
+}
+
+// A game's achievements as its time is shown beside it: how many of how many
+// (Mastered, in gold, when all are in hardcore) over a thin bar. A game with
+// none keeps the bar's room, so every figure sits on the same line.
+function libraryProgress(progress) {
+    const cell = element("span", "game-row-ra");
+    if (!progress) {
+        cell.append(element("span", "", "—"), element("span", "sr-only", ", no achievements tracked"), element("span", "ra-bar is-blank"));
+        return cell;
+    }
+    cell.append(element("span", progress.mastered ? "is-mastered" : "", progress.mastered ? "Mastered" : `${progress.achieved} of ${progress.possible}`),
+        raProgressBar(progress.possible, progress.achieved, progress.hardcore, progress.mastered));
+    cell.title = `${progress.achieved} of ${progress.possible} achievements, ${progress.hardcore} in hardcore`;
+    cell.append(element("span", "sr-only", `, ${cell.title}`));
+    return cell;
+}
+
+function libraryRow(game, achievements) {
     const open = gamesState.openId === game.id;
     const row = element("li", `game-row-item${open ? " is-open" : ""}`);
     row.dataset.gameId = game.id;
@@ -627,7 +692,8 @@ function libraryRow(game) {
         time.append(element("span", "sr-only", `, ${time.title}`), splitBar(split, split.total));
     } else time.append(element("span", "time-split is-blank"));
     const last = element("span", "game-row-last", Games.formatLastPlayed(game.last) || "—");
-    main.append(toggle, time, last, playButton(game, "secondary"));
+    main.classList.toggle("has-achievements", Boolean(achievements));
+    main.append(toggle, ...(achievements ? [libraryProgress(achievements.get(game.id))] : []), time, last, playButton(game, "secondary"));
     row.append(main);
     return row;
 }
@@ -1178,7 +1244,10 @@ function renderGamesNextUp() {
     all.type = "button";
     all.addEventListener("click", () => openRaGame(gameId));
     head.append(heading, all);
-    panel.replaceChildren(head, element("p", "games-next-game", Games.displayTitle(game.title)));
+    const named = element("p", "games-next-game", Games.displayTitle(game.title));
+    named.dataset.key = Games.raTitleKey(game.title);
+    panel.replaceChildren(head, named);
+    markNextUpGame();
 
     const next = Games.nextUp(game);
     if (next) {
@@ -1201,6 +1270,8 @@ function renderGamesNextUp() {
     const facts = element("dl", "game-facts-list");
     const fact = (label, value, className = "") => {
         const row = element("div", "game-fact");
+        // 2.21.0: a short figure sits beside the others, its name above it.
+        if (value.length <= 12) row.classList.add("is-short");
         const detail = element("dd", className, value);
         detail.title = value;
         row.append(element("dt", "", label), detail);

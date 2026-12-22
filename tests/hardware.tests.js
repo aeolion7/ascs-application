@@ -78,7 +78,15 @@
     equal("slots", factOf(ram, "Slots"), "2 of 4 used");
     equal("maximum", factOf(ram, "Maximum"), "128 GB");
     equal("a shared part number shows once", factOf(ram, "Part number"), "UD5-5200");
-    equal("each module has a row", factOf(ram, "P0 CHANNEL B"), "16 GB, DIMM 1");
+    equal("each module has a row, its bank made readable", factOf(ram, "Channel B"), "16 GB, DIMM 1");
+    equal("and not as firmware spells it", factOf(ram, "P0 CHANNEL B"), undefined);
+    // 2.21.0: the socket stays when the modules aren't all on one; mixed case is kept.
+    const banks = (...labels) => H.describe({ memory: { modules: labels.map(bank => ({ sizeBytes: 8589934592, bank, slot: "DIMM 1" })) } })
+        .tiles[2].groups[0].facts.filter(([, value]) => value.endsWith("DIMM 1")).map(([label]) => label);
+    equal("two sockets keep theirs", banks("P0 CHANNEL A", "P1 CHANNEL A").join(), "P0 Channel A,P1 Channel A");
+    equal("a module without a socket keeps the others'", banks("P0 CHANNEL A", "BANK 2").join(), "P0 Channel A,Bank 2");
+    equal("one module loses its socket", banks("P0 CHANNEL A").join(), "Channel A");
+    equal("mixed case is kept", banks("ChannelA-DIMM0", "ChannelB-DIMM0").join(), "ChannelA-DIMM0,ChannelB-DIMM0");
     equal("an empty maker has no row", factOf(ram, "Maker"), undefined);
 
     equal("storage leads with its total", storage.lead, "2.7 TB");

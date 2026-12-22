@@ -259,9 +259,9 @@ const PreviewScenes = (() => {
     const audioSample = { type: "audioDevices", soundSwitch: true, items: [{ name: "Headphones (2- SteelSeries Arctis Nova 5)", label: "Headphones (SteelSeries Arctis Nova 5)", current: true }, { name: "LG ULTRAGEAR (NVIDIA High Definition Audio)", label: "Monitor Speaker (LG ULTRAGEAR)", current: false }] };
 
     // A list's rows again and again, to see how a page holds up to real amounts.
-    function longer(selector, times) {
+    function longer(selector, times, only = "*") {
         const list = document.querySelector(selector);
-        const rows = [...(list?.children || [])];
+        const rows = [...(list?.children || [])].filter(row => row.matches(only));
         for (let i = 0; i < times && rows.length; i++) list.append(rows[i % rows.length].cloneNode(true));
     }
 
@@ -630,6 +630,19 @@ const PreviewScenes = (() => {
             ]);
             say({ type: "workspaces", monitors: 1, items: ["Default", "Coding", "PSO session", "Streaming", "Writing", "Reading"].map(name => ({ name, windows: 1, saved: stamp, desktopNames: [""], aspects: { 1: 2.4571 }, layout: [] })) });
             say({ type: "metrics", cpu: 23, ram: 47, ramUsed: 30, ramTotal: 64, drives: ["C", "D", "E", "F"].map((letter, index) => ({ letter, online: true, usage: 40 + index * 15, used: 1000, total: 2000 })) });
+        },
+        // 2.21.0: Next Up with more coming than one square lists (six, with New
+        // event a + in the heading), timed from today so they're always ahead.
+        "home-next-full": () => {
+            PreviewScenes["home-full"]();
+            const two = n => String(n).padStart(2, "0");
+            const at = (days, hour) => { const t = new Date(); t.setDate(t.getDate() + days); return `${t.getFullYear()}${two(t.getMonth() + 1)}${two(t.getDate())}T${two(hour)}0000`; };
+            ["Physical therapy", "Car service", "Piano lesson with a longer name than fits", "Book club", "Haircut", "Board meeting", "Recital"].forEach((summary, index) => {
+                const name = `soon-${index}`;
+                const text = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:${name}\r\nDTSTART:${at(1 + index, 10)}\r\nDTEND:${at(1 + index, 11)}\r\nSUMMARY:${summary}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+                calState.resources.set(`personal/${name}`, { calendar: "personal", name, etag: "1", text, parsed: Cal.readResource(text), editable: true });
+            });
+            renderHomeToday();
         },
         // Module widths (2.0.0): every module one square; then System across the
         // page, with Quick Actions and Arrangements two squares wide. Shown, not
@@ -1246,10 +1259,13 @@ const PreviewScenes = (() => {
         "workspaces-saving": () => { baseData(); navigate("workspaces"); workspacesData(); document.querySelector(".ws-save-open").click(); },
         games: () => { baseData(); navigate("games"); gamesData(); gamesState.covers.set("ra:1", painted(["#e8c04a", "#c23b5a", "#2a7bd6"])); live(); },
         "games-idle": () => { baseData(); navigate("games"); gamesData(); live([]); },
+        "games-notes": () => { baseData(); notesData.notes.find(item => item.id === "mus").content = "Boss on floor 3 needs the **blue key**.\n\n- [x] Clear the ice cave\n- [ ] Find the *Earth Scroll*\n- [ ] Upgrade Fusion before Steamwood\n\n### Nov 8, 2026, 3:42 PM\nSaved before the ice cave.\n\n### Nov 9, 2026, 8:10 PM · 1:12:40 into this session\nBincho at the waterfall: [map](https://example.com/musashi-map).\n"; navigate("games"); gamesData(); gamesState.covers.set("ra:1", painted(["#e8c04a", "#c23b5a", "#2a7bd6"])); live(); },
+        "games-notes-writing": () => { baseData(); notesData.notes.find(item => item.id === "mus").content = "Boss on floor 3 needs the **blue key**.\n\n- [x] Clear the ice cave\n- [ ] Find the *Earth Scroll*\n- [ ] Upgrade Fusion before Steamwood\n\n### Nov 8, 2026, 3:42 PM\nSaved before the ice cave.\n\n### Nov 9, 2026, 8:10 PM · 1:12:40 into this session\nBincho at the waterfall: [map](https://example.com/musashi-map).\n"; navigate("games"); gamesData(); gamesState.covers.set("ra:1", painted(["#e8c04a", "#c23b5a", "#2a7bd6"])); live(); editGameNotesBox(gameNoteBoxes.get("now:bravefencermusashi")); },
+        "games-library-notes": () => { baseData(); notesData.notes.find(item => item.id === "mus").content = "Boss on floor 3 needs the **blue key**.\n\n- [x] Clear the ice cave\n- [ ] Find the *Earth Scroll*\n- [ ] Upgrade Fusion before Steamwood\n\n### Nov 8, 2026, 3:42 PM\nSaved before the ice cave.\n\n### Nov 9, 2026, 8:10 PM · 1:12:40 into this session\nBincho at the waterfall: [map](https://example.com/musashi-map).\n"; navigate("games"); gamesData(); live(); gamesSections.show("library"); gamesState.openId = "ra:1"; say({ type: "gameDetails", id: "ra:1", fields: [["Core", "Beetle PSX"], ["File", "Musashi.chd"]], canShow: true, showLabel: "Show file" }); renderGames(); },
         "games-last-mastered": () => lastPlayed("games", "gc:GM8E01", { plays: 0 }),
         "games-empty": () => { baseData(); navigate("games"); say({ type: "games", covers: false, items: [] }); live([]); },
         "games-long": () => { baseData(); navigate("games"); gamesData(); live(); },
-        "games-library-long": () => { baseData(); navigate("games"); gamesData(); live(); gamesSections.show("library"); setTimeout(() => longer("#gamesLibrary", 200), 60); },
+        "games-library-long": () => { baseData(); navigate("games"); gamesData(); live(); gamesSections.show("library"); setTimeout(() => longer("#gamesLibrary", 200, ".game-row-item"), 60); },
         "games-achievements-long": () => { baseData(); navigate("games"); gamesData(); live(); gamesSections.show("achievements"); setTimeout(() => { longer(".ra-progress", 40); longer(".ra-award-grid", 300); }, 60); },
         "games-achievement-list-long": () => { baseData(); navigate("games"); gamesData(); live(); openRaGame(11); setTimeout(() => longer(".ra-list", 120), 60); },
         "calendar-agenda-long": () => { calendar("agenda")(); setTimeout(() => longer(".cal-agenda", 60), 60); },
@@ -1284,6 +1300,8 @@ const PreviewScenes = (() => {
             soundSections.show("inuse");
         },
         "sounds-library": () => { baseData(); navigate("sounds"); soundsData(); soundSections.show("library"); },
+        // 2.21.0: favorites under the versions.
+        "sounds-favorites": () => { baseData(); navigate("sounds"); soundsData(); ["xp/ding.wav", "xp/logon.wav", "11/chimes.wav", "*\\PS3 Trophy.wav"].forEach(id => soundPrefs.favorites.add(id)); soundSections.show("library"); renderSounds(); },
         "sounds-inuse": () => { baseData(); navigate("sounds"); soundsData(); soundSections.show("inuse"); },
         "sounds-startup": () => { baseData(); navigate("sounds"); soundsData(); soundSections.show("startup"); },
         dashboard: open("dashboard", systemHistory),

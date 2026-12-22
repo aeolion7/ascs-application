@@ -322,4 +322,26 @@
         equal("music link: parsed back from a note", json(N.musicLink(linked?.url)), json({ kind: "chord", instrument: "guitar", name: "E7♯9" }));
         equal("music link: none for a reference that isn't one", N.musicLinkText("X", { kind: "song", id: "NOT VALID" }), null);
     })();
+
+    // 2.21.0: the list's line of each note, and when it changed.
+    (() => {
+        equal("preview: the first line of text", N.notePreview("Buy strings\nand picks"), "Buy strings");
+        equal("preview: headings, rules and fences are passed over", N.notePreview("# Title\n### Nov 8, 2026, 3:42 PM\n---\n```\nSaved before the ice cave."), "Saved before the ice cave.");
+        equal("preview: Markdown's marks go, the words stay", N.notePreview("- [x] **Call** the [shop](https://example.com) about `E7`"), "Call the shop about E7");
+        equal("preview: a quote and a numbered item", `${N.notePreview("> Quoted words")}|${N.notePreview("2. Second step")}`, "Quoted words|Second step");
+        equal("preview: underscores in a name stay", N.notePreview("save_file_2"), "save_file_2");
+        equal("preview: long text is cut with an ellipsis", N.notePreview("x".repeat(200), 20), `${"x".repeat(19)}…`);
+        equal("preview: nothing to say", `${N.notePreview("")}|${N.notePreview("# Only a heading\n\n")}|${N.notePreview(null)}`, "||");
+        equal("list preview: a titled note starts at its first line", N.noteListPreview({ title: "Shopping", content: "Milk\nEggs" }), "Milk");
+        equal("list preview: an untitled note skips the line it's named by", N.noteListPreview({ title: "", content: "Milk\nEggs" }), "Eggs");
+        equal("list preview: named Untitled, nothing is skipped", N.noteListPreview({ title: " ", content: "\nEggs" }), "Eggs");
+        const now = new Date(2026, 11, 20, 10, 30);
+        // Chromium puts a narrow no-break space before AM.
+        equal("stamp: today, the time", N.noteStamp(new Date(2026, 11, 20, 8, 5).toISOString(), now).replace(/\s/g, " "), "8:05 AM");
+        equal("stamp: yesterday", N.noteStamp(new Date(2026, 11, 19, 23, 59).toISOString(), now), "Yesterday");
+        equal("stamp: this year, the day", N.noteStamp(new Date(2026, 2, 3, 12).toISOString(), now), "Mar 3");
+        equal("stamp: before this year, with the year", N.noteStamp(new Date(2025, 11, 31, 12).toISOString(), now), "Dec 31, 2025");
+        equal("stamp: across a clock change, still a day count", N.noteStamp(new Date(2026, 2, 7, 12).toISOString(), new Date(2026, 2, 8, 12)), "Yesterday");
+        equal("stamp: not a date", N.noteStamp("soon", now), "");
+    })();
 })();

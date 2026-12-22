@@ -2,8 +2,8 @@
 
 /* ---- Last Played's shelf: the games played before it, each a small cover and
    its name that starts it, on one line above the buttons, in room the module
-   already has. On Games at 1700 px and narrower the module has none, and
-   Continue Playing beside it lists the same games, so it isn't shown there. */
+   already has: on the Podium two tall. On Games, Continue Playing beside it
+   lists the same games (2.21.0). */
 .home-now-shelf {
   display: flex;
   align-items: center;
@@ -85,12 +85,6 @@
     height: 102px;
     min-height: 0;
     flex: none;
-  }
-}
-
-@media (max-width: 1700px) {
-  #gamesNow .home-now-shelf {
-    display: none;
   }
 }
 

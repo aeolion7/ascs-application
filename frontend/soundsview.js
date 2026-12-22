@@ -376,7 +376,7 @@ function renderSounds() {
         library.sounds.forEach(sound => counts.set(sound.era, (counts.get(sound.era) || 0) + 1));
         const cards = element("div", "sound-versions");
         cards.append(...versions.map(era => versionCard(era, counts.get(era.folder) || 0)));
-        groups.replaceChildren(cards);
+        groups.replaceChildren(cards, ...favoritesShelf(library.sounds));
     } else if (!sounds.length) {
         groups.replaceChildren(element("p", "settings-note", soundState.favoritesOnly ? "No favorites yet. Click ♥ on a sound to add it." : "No sounds match."));
     } else {
@@ -409,6 +409,29 @@ function renderSounds() {
     renderSoundDetail();
     renderSoundAssignments();
     fitSoundSide();
+}
+
+// Your favorites under the versions (2.21.0), so the sounds you use most are a
+// click away on the Library's first view. Nothing when there are none; the
+// first 24 by name, with All favorites for the rest.
+const FAVORITES_SHOWN = 24;
+function favoritesShelf(sounds) {
+    const favorites = sounds.filter(sound => soundPrefs.favorites.has(sound.id))
+        .sort((left, right) => left.name.localeCompare(right.name));
+    if (!favorites.length) return [];
+    const section = element("section", "sound-group sound-favorites");
+    const head = element("div", "sound-favorites-head");
+    head.append(element("h3", "", `Favorites · ${favorites.length}`));
+    if (favorites.length > FAVORITES_SHOWN) {
+        const all = element("button", "link-button has-chevron", "All favorites");
+        all.type = "button";
+        all.addEventListener("click", () => $("soundFavoritesOnly").click());
+        head.append(all);
+    }
+    const grid = element("div", "sound-grid");
+    grid.append(...favorites.slice(0, FAVORITES_SHOWN).map(soundTile));
+    section.append(head, grid);
+    return [section];
 }
 
 function soundTile(sound) {

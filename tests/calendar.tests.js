@@ -369,6 +369,12 @@ END:VCALENDAR</C:calendar-data></prop><status>HTTP/1.1 200 OK</status></propstat
     const noon = local(2026, 11, 12, 12, 30);
     equal("next up: by day, all-day first, ended left out", names(C.nextUp(coming, noon, 10)), "Late call, Trip, Lunch, Dinner, Family visit, Thanksgiving");
     equal("next up: a holiday weeks out doesn't push out tonight", names(C.nextUp(coming, noon, 3)), "Late call, Trip, Lunch");
+
+    // The agenda's "how far" line (2.21.0): calendar days, whatever the hour.
+    const morning = local(2026, 12, 21, 8);
+    equal("relative day: today, tomorrow, yesterday, ahead and past", [local(2026, 12, 21, 23, 59), local(2026, 12, 22, 0, 1), local(2026, 12, 20), local(2026, 12, 25), local(2026, 12, 18)].map(d => C.relativeDay(d, morning)).join(", "), "Today, Tomorrow, Yesterday, In 4 days, 3 days ago");
+    equal("relative day: counts calendar days across a clock change", C.relativeDay(local(2026, 11, 2), local(2026, 10, 31, 23)), "In 2 days");
+    equal("relative day: nothing for a day it can't read", C.relativeDay(NaN, morning), "");
     equal("next up: five by default", C.nextUp(coming, local(2026, 11, 1)).length, 5);
     equal("next up: the list given isn't reordered", coming[0].name, "Thanksgiving");
     equal("countdowns: a one-off appears once",C.countdownDays(countdowns, local(2027, 11, 1), local(2028, 1, 1)).some(d => d.name === "Thanksgiving"), false);

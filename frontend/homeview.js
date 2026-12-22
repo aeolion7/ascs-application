@@ -208,9 +208,9 @@ function lastPlayedReport(last, sessionUnlocks) {
 }
 
 // Last Played's shelf (2.20.0): the games played before it, newest first, each
-// a small cover and its name that starts it. On Games (hidden at 1700 pixels or
-// narrower, where Continue Playing beside it lists them) and on the Podium two
-// squares tall, in room the module already has.
+// a small cover and its name that starts it. On the Podium two squares tall, in
+// room the module already has; on Games, Continue Playing beside it lists them
+// (2.21.0).
 function lastPlayedShelf(last, view) {
     const games = Games.gamesBefore(gamesState.items, last.id, 4);
     if (!games.length) return [];
@@ -237,17 +237,15 @@ function lastPlayedShelf(last, view) {
 function drawNowPlaying(panel, view, { headingId, open, actions, detailed = false }) {
     if (!panel || !Games) return;
     const playing = gamesState.playing || [];
-    const lead = playing[0];
-    const game = lead ? Games.matchPlayingGame(gamesState.items, lead) : null;
+    const { lead, game, last } = Games.nowShown(gamesState.items, playing);
     const name = lead ? (lead.emulator === "steam" || lead.emulator === "pso" ? lead.title : Games.gameFromWindowTitle(lead.emulator, lead.title)) : "";
-    const last = lead ? null : Games.sortGames(gamesState.items.filter(item => item.last && item.installed !== false), "recent")[0] ?? null;
     const shown = game || last;
     const progress = shown ? raProgressFor(shown) : null;
     const raGame = raGameRecord(progress);
 
     const tall = view === "home" && tallness("now") > 1;
     // 2.20.0: the shelf's games, with their covers, when it shows.
-    const shelfed = last && (detailed || tall) ? Games.gamesBefore(gamesState.items, last.id, 4) : [];
+    const shelfed = last && tall ? Games.gamesBefore(gamesState.items, last.id, 4) : [];
     const signature = JSON.stringify([playing, game?.id, game?.seconds, last && [last.id, last.last, last.seconds, last.plays, last.launchable],
         shown ? gamesState.covers.has(shown.id) : false, progress?.achieved, progress?.possible, progress?.mastered, progress?.last, gamesState.loaded,
         detailed ? gamesState.ra.updatedAt : 0, tall, raGame ? [raGame.playtime, raGame.earned, raGame.earnedHardcore, raGame.achievements.length] : 0,

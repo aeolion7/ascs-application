@@ -79,13 +79,14 @@ function noteListItem(note) {
         title.prepend(mark);
     }
     item.classList.toggle("is-pinned", Boolean(note.pinned));
-    const updated = document.createElement("small");
-    updated.textContent = new Date(note.updated).toLocaleString([], {
-        dateStyle: "medium",
-        timeStyle: "short"
-    });
-
-    item.append(title, updated);
+    // 2.21.0: the name with when it last changed, short (in full on hover),
+    // and a line of what the note says below.
+    const updated = element("time", "note-list-when", ASCSNotes.noteStamp(note.updated));
+    updated.dateTime = note.updated;
+    updated.title = `Updated ${new Date(note.updated).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`;
+    const head = element("span", "note-list-head");
+    head.append(title, updated);
+    item.append(head, element("small", "note-list-preview", ASCSNotes.noteListPreview(note) || "No text yet"));
     item.addEventListener("click", () => {
         if (notesData.activeId === note.id) return;
         notesData.activeId = note.id;
@@ -927,19 +928,24 @@ $("notePreview").addEventListener("change", event => {
     $("notePreview").querySelector(`.md-task > input[data-line="${box.dataset.line}"]`)?.focus();
 });
 
-// Ctrl + click on a web address opens it; a plain click does nothing.
-$("notePreview").addEventListener("click", event => {
+// Ctrl + click on a web address opens it; a plain click does nothing. Says
+// whether it opened one; a game's notes (2.21.0) use it too.
+function followMarkdownLink(event) {
+    if (!event.ctrlKey) return false;
     const music = event.target.closest(".md-link.is-music");
-    if (music && event.ctrlKey) {
+    if (music) {
         event.preventDefault();
         globalThis.openMusicLink?.(music.dataset.url);
-        return;
+        return true;
     }
     const link = event.target.closest(".md-link.is-web");
-    if (!link || !event.ctrlKey) return;
+    if (!link) return false;
     event.preventDefault();
     if (send("OpenNoteLink", link.dataset.url)) showToast("Opening the link in your browser.");
-});
+    return true;
+}
+
+$("notePreview").addEventListener("click", followMarkdownLink);
 
 // ---- The Markdown reference (2.0.0): each row drawn by the viewer itself.
 

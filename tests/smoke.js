@@ -3001,9 +3001,17 @@
             checks.push(["with its heading", $("gamesNextUp").querySelector("h2")?.textContent === "Next Up" ? [] : ["no heading"]]);
             handleWebMessage({ data: { type: "retroAchievements", state: "off" } });
             checks.push(["without RetroAchievements it steps aside", $("gamesNextUp").hidden ? [] : ["showing"]]);
+            const notesPart = $("gamesNowNotes").getBoundingClientRect(), gamePart = $("gamesNow").getBoundingClientRect();
+            checks.push(["2.21.0: and the game's notes take its part, under the whole game", Math.abs(notesPart.left - gamePart.left) <= 1 && Math.abs(notesPart.width - gamePart.width) <= 1 ? [] : [`${Math.round(notesPart.width)} of ${Math.round(gamePart.width)}`]]);
             handleWebMessage({ data: { type: "retroAchievements", state: "loading" } });
             const continueAfter = $("gamesContinueModule").getBoundingClientRect();
             checks.push(["Continue Playing keeps its place while it loads", continueBefore.width === continueAfter.width && continueBefore.left === continueAfter.left ? [] : ["moved"]]);
+            // 2.21.0: the game is one surface, and a column beside it holds
+            // Continue Playing with Play Time under it, its heading one line.
+            const railTotals = $("gamesTotals").getBoundingClientRect();
+            const totalsHeading = $("gamesTotals").querySelector("h2").getBoundingClientRect(), totalsSwitch = $("gamesTotals").querySelector(".play-time-views").getBoundingClientRect();
+            checks.push(["2.21.0: Continue Playing and Play Time stand in a column beside the game", Math.round(continueAfter.left) === Math.round(railTotals.left) && railTotals.top >= continueAfter.bottom && continueAfter.left > $("gamesNow").getBoundingClientRect().right ? [] : ["not a column"]]);
+            checks.push(["with Play Time's switch beside its name", totalsSwitch.top < totalsHeading.bottom && totalsSwitch.bottom > totalsHeading.top ? [] : ["on its own line"]]);
             handleWebMessage({ data: { type: "retroAchievements", state: "off" } });
             navigate("sounds");
             navigate("dashboard");
@@ -3822,7 +3830,13 @@
             $("gamesLibrary").replaceChildren();
             handleWebMessage({ data: { type: "games", covers: true, items: [sectionGame("st:1", "Newer Game", "2026-11-08T10:00:00"), sectionGame("st:2", "Older Game", "2026-10-01T10:00:00")] } });
             checks.push(["the library waits until it's opened", $("gamesLibrary").children.length === 0 && !messages.some(message => message.startsWith("GetGameDetails")) ? [] : ["drawn"]]);
-            checks.push(["Continue playing gives each game a Play button", [...$("gamesContinue").querySelectorAll("button")].map(button => button.textContent).join() === "Play,Play" ? [] : ["no button"]]);
+            // 2.21.0: Continue Playing leaves out the game Now Playing shows.
+            const continueNames = () => [...$("gamesContinue").querySelectorAll(".game-line strong")].map(name => name.textContent).join();
+            checks.push(["Continue playing gives each game a Play button, but not the one Now Playing shows", [...$("gamesContinue").querySelectorAll("button")].map(button => button.textContent).join() === "Play" && continueNames() === "Older Game" ? [] : [continueNames()]]);
+            handleWebMessage({ data: { type: "gamesLive", playing: [{ emulator: "steam", title: "Older Game", id: "st:2", since: 5 }], apps: {}, controllers: [] } });
+            const continueWhileOlder = continueNames();
+            handleWebMessage({ data: { type: "gamesLive", playing: [], apps: {}, controllers: [] } });
+            checks.push(["and follows the game it shows as one starts and stops", continueWhileOlder === "Newer Game" && continueNames() === "Older Game" ? [] : [`${continueWhileOlder} / ${continueNames()}`]]);
             checks.push(["and the cover art box shows the setting", $("showCovers").checked ? [] : ["unchecked"]]);
             $("gamesOpenLibrary").click();
             checks.push(["Library opens with its first game selected", gamesState.openId === "st:1" && $("gameDetail").textContent.includes("Newer Game") && !$("gameDetail").hidden ? [] : [gamesState.openId]]);
@@ -3880,6 +3894,15 @@
             handleWebMessage({ data: "RA\nrecent\n[]" });
             const nextUpText = () => $("gamesNextUp").textContent;
             checks.push(["Next up names the step and the game", !$("gamesNextUp").hidden && nextUpText().includes("Next Step") && nextUpText().includes("Newer Game") ? [] : [nextUpText()]]);
+            // 2.21.0: the game's name only when Now Playing above shows another.
+            const nextUpGame = () => $("gamesNextUp").querySelector(".games-next-game");
+            checks.push(["2.21.0: under Now Playing's own game, it doesn't name the game again", nextUpGame()?.hidden === true ? [] : ["named"]]);
+            handleWebMessage({ data: { type: "gamesLive", playing: [{ emulator: "steam", title: "Another Game", since: 5 }], apps: {}, controllers: [] } });
+            const namedWhileOther = nextUpGame()?.hidden === false;
+            handleWebMessage({ data: { type: "gamesLive", playing: [], apps: {}, controllers: [] } });
+            checks.push(["while another game runs it names its own, until that game stops", namedWhileOther && nextUpGame()?.hidden === true ? [] : ["not followed"]]);
+            const factShort = label => [...$("gamesNextUp").querySelectorAll(".game-fact")].find(row => row.querySelector("dt")?.textContent === label)?.classList.contains("is-short");
+            checks.push(["its short figures sit side by side, the long ones a row each", factShort("Points earned") === true && factShort("Latest unlock") === false ? [] : ["not marked"]]);
             checks.push(["with the game's latest unlock", nextUpText().includes("Got It") ? [] : [nextUpText()]]);
             checks.push(["Achievements draws nothing while it's closed", !$("gamesAchievements").querySelector(".ra-stats") && !messages.some(message => message.startsWith("GetRaAwards")) ? [] : ["asked"]]);
             [...$("gamesNextUp").querySelectorAll("button")].find(button => button.textContent === "All achievements").click();
@@ -4948,6 +4971,57 @@
             checks.push(["and adds the time into the session", /\n\n### .+ · 1:0\d into this session\n$/.test(nowBox()?.value || "") ? [] : [nowBox()?.value]]);
             checks.push(["leaving the cursor under it, ready to type", document.activeElement === nowBox() && nowBox().selectionStart === nowBox().value.length ? [] : ["elsewhere"]]);
 
+            // 2.21.0: a game's notes show formatted until you write in them. A
+            // click, Enter or Tab writes; focus from a script, ticking a task and
+            // Ctrl + click on a link don't; a redraw while you write leaves you be.
+            {
+                const box = gameNoteBoxes.get(`now:${gameKey}`);
+                const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+                const note = () => ASCSNotes.findGameNote(notesData.notes, gameKey);
+                const formatted = () => !!box && !box.view.hidden && box.text.classList.contains("is-covered");
+                const writing = () => !!box && box.view.hidden && !box.text.classList.contains("is-covered") && document.activeElement === box.text;
+                const before = note()?.content ?? "";
+                typeInto(nowBox(), "Boss needs the **blue key**.\n\n- [x] Clear the ice cave\n- [ ] Find the Earth Scroll\n\nSee [map](https://example.com/map).\n");
+                checks.push(["2.21.0: while you write, a game's notes stay a text box", writing() ? [] : ["formatted"]]);
+                nowBox().blur();
+                await settle();
+                checks.push(["leaving them shows them formatted", formatted() && box.view.querySelector("strong")?.textContent === "blue key" ? [] : ["not formatted"]]);
+                box.view.focus();
+                checks.push(["focus a script puts there leaves them formatted", formatted() ? [] : ["writing"]]);
+                box.view.dispatchEvent(new KeyboardEvent("keyup", { key: "Tab", bubbles: true }));
+                checks.push(["Tab into them writes", writing() ? [] : ["formatted"]]);
+                box.text.blur();
+                await settle();
+                box.view.querySelector("p").click();
+                checks.push(["a click writes", writing() ? [] : ["formatted"]]);
+                box.text.blur();
+                await settle();
+                messages.length = 0;
+                box.view.querySelector(".md-link.is-web").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
+                checks.push(["Ctrl + click opens a link and leaves them formatted", messages.some(message => message.startsWith("OpenNoteLink\nhttps://example.com/map")) && formatted() ? [] : messages.slice(0, 3)]);
+                box.view.querySelectorAll(".md-task > input")[1].click();
+                checks.push(["ticking a task saves it and leaves them formatted", note()?.content.includes("- [x] Find the Earth Scroll") && formatted() ? [] : [note()?.content]]);
+                box.view.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+                checks.push(["Enter writes", writing() ? [] : ["formatted"]]);
+                typeInto(box.text, `${box.text.value}typed`);
+                live(gameTitle, Date.now() / 1000 - 90);
+                refreshGameNotes();
+                checks.push(["a redraw while you write leaves you writing, with what you typed", writing() && note()?.content.endsWith("typed") ? [] : ["lost"]]);
+                box.stamp.focus();
+                checks.push(["moving to Add timestamp keeps the text box", box.view.hidden && !box.text.classList.contains("is-covered") ? [] : ["formatted"]]);
+                box.stamp.blur();
+                await settle();
+                checks.push(["leaving the box formats them again, with the new text", formatted() && box.view.textContent.includes("typed") ? [] : ["not again"]]);
+                note().type = "code";
+                refreshGameNotes();
+                checks.push(["a code note stays plain text", box.view.hidden && !box.text.classList.contains("is-covered") ? [] : ["formatted"]]);
+                note().type = "note";
+                typeInto(nowBox(), "");
+                checks.push(["an empty note is the text box, ready to type", box.view.hidden && !box.text.classList.contains("is-covered") ? [] : ["formatted"]]);
+                typeInto(nowBox(), before);
+                checks.push(["no errors from a game's formatted notes", errors.splice(0)]);
+            }
+
             // 2.9.0: Games › Consoles.
             {
                 const consolesData = {
@@ -5036,7 +5110,8 @@
             renderGames();
             const libraryArea = $("gameDetail").querySelector(".game-notes-text");
             checks.push(["a library game's details show the same notes", libraryArea?.value === nowBox()?.value ? [] : [libraryArea?.value ?? "no box"]]);
-            libraryArea.focus();
+            // 2.21.0: the notes show formatted until a click writes in them.
+            gameNoteBoxes.get(`library:${gameKey}`)?.view.click();
             libraryArea.setSelectionRange(2, 2);
             renderGames();
             await Promise.resolve();

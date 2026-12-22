@@ -398,6 +398,32 @@
     const hackIds = G.matchRaIds([{ id: "ra:9", emulator: "retroarch", title: "Pokemon - Polished Crystal (v3.2.3)", system: "Nintendo - Game Boy Color" }],
         [{ id: 70, title: "~Hack~ Pokémon Polished Crystal", console: "Game Boy Color" }]);
     equal("match: a hack, without its tag or accent", hackIds.get("ra:9"), 70);
+
+    // 2.21.0: the Library's Achievements column
+    const json = value => JSON.stringify(value);
+    const counted = G.parseRaCompletion(JSON.stringify({ Results: [{ GameID: 11, Title: "Brave Fencer Musashi", ConsoleName: "PlayStation", MaxPossible: 40, NumAwarded: 12, NumAwardedHardcore: 9 },
+        { gameId: 31, title: "Okami", consoleName: "PlayStation 2", maxPossible: 50, numAwarded: 50, numAwardedHardcore: 50 }] }));
+    equal("completion: each game's achievements", json(counted.map(game => [game.possible, game.achieved, game.hardcore])), json([[40, 12, 9], [50, 50, 50]]));
+    equal("completion: none given, none counted", json([raGames[0].possible, raGames[0].achieved, raGames[0].hardcore]), json([0, 0, 0]));
+    const shelf = [
+        { id: "ra:1", emulator: "retroarch", title: "Brave Fencer Musashi (USA)", system: "Sony - PlayStation" },
+        { id: "ps2:1", emulator: "pcsx2", title: "Okami", system: "PlayStation 2" },
+        { id: "ra:5", emulator: "retroarch", title: "Super Metroid (USA)", system: "Nintendo - Super Nintendo Entertainment System" },
+        { id: "st:1", emulator: "steam", title: "Super Metroid", system: "" },
+        { id: "ra:6", emulator: "retroarch", title: "Homebrew Thing", system: "Sony - PlayStation" }
+    ];
+    const recentGames = [{ id: 11, title: "Brave Fencer Musashi", possible: 40, achieved: 14, hardcore: 14 }, { id: 60, title: "Super Metroid", possible: 20, achieved: 20, hardcore: 20 },
+        { id: 99, title: "Homebrew Thing", possible: 0, achieved: 0, hardcore: 0 }];
+    const column = G.libraryAchievements(shelf, counted, recentGames, G.matchRaIds(shelf, counted));
+    equal("achievements: the recent games are fresher", json(column.get("ra:1")), json({ possible: 40, achieved: 14, hardcore: 14, mastered: false }));
+    equal("achievements: from the list of games played", json(column.get("ps2:1")), json({ possible: 50, achieved: 50, hardcore: 50, mastered: true }));
+    equal("achievements: a recent game not on the list, by name", column.get("ra:5")?.mastered, true);
+    equal("achievements: never a Steam game by name", column.has("st:1"), false);
+    equal("achievements: a game with none has no figure", column.has("ra:6"), false);
+    equal("achievements: before the list comes, by name", G.libraryAchievements(shelf, [], recentGames, null).get("ra:1")?.achieved, 14);
+    equal("achievements: counts kept in order", json(G.libraryAchievements([shelf[0]], [], [{ id: 11, title: "Brave Fencer Musashi", possible: 10, achieved: 30, hardcore: 40 }], null).get("ra:1")),
+        json({ possible: 10, achieved: 10, hardcore: 10, mastered: true }));
+    equal("achievements: nothing", G.libraryAchievements(null, null, null, null).size, 0);
     const nowSeconds = Date.parse("2026-11-03T12:00:00") / 1000;
     equal("time due: never asked", G.raTimeDue(undefined, { last: "" }), true);
     equal("time due: asked since it was played", G.raTimeDue({ at: nowSeconds - 3600 }, { last: "2026-11-01T10:00:00" }), false);
@@ -467,6 +493,20 @@
     equal("shelf: the ones before it, newest first, that can start", shelfGames.map(game => game.id).join(), "a,b");
     equal("shelf: four at most", G.gamesBefore(Array.from({ length: 9 }, (_, index) => ({ id: `x${index}`, last: `2026-11-0${index + 1}`, launchable: true })), "").length, 4);
     equal("shelf: nothing", G.gamesBefore(null, "a").length, 0);
+
+    // 2.21.0: what Now Playing shows
+    const nowItems = [
+        { id: "st:220", emulator: "steam", title: "Half-Life 2", last: "2026-11-01T10:00:00", launchable: true },
+        { id: "ra:1", emulator: "retroarch", title: "Brave Fencer Musashi", last: "2026-11-08T10:00:00", launchable: true },
+        { id: "st:9", emulator: "steam", title: "Gone", last: "2026-11-09T10:00:00", launchable: true, installed: false }
+    ];
+    const runningShown = G.nowShown(nowItems, [{ emulator: "steam", title: "Half-Life 2", id: "st:220" }]);
+    equal("now shown: a running game, matched", [runningShown.game?.id, runningShown.last, runningShown.title].join(), "st:220,,Half-Life 2");
+    const unmatchedShown = G.nowShown(nowItems, [{ emulator: "dolphin", title: "Dolphin 2512 | JIT64 DC | D3D12 | HLE | Super Paper Mario (R8PP01)" }]);
+    equal("now shown: a running game not in the library, by its window", [unmatchedShown.game, unmatchedShown.last, unmatchedShown.title].join(), ",,Super Paper Mario");
+    const lastShown = G.nowShown(nowItems, []);
+    equal("now shown: none running, the last game played that's installed", [lastShown.lead, lastShown.last?.id, lastShown.title].join(), ",ra:1,Brave Fencer Musashi");
+    equal("now shown: nothing", JSON.stringify(G.nowShown(null, null)), JSON.stringify({ lead: null, game: null, last: null, title: "" }));
 
     // 2.20.0: covers Maestro says no longer fit their game
     const heldCovers = new Map([["ra:1", "data:a"], ["ra:2", "data:b"], ["st:5", "data:c"]]);

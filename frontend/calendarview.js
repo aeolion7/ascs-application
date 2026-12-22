@@ -989,12 +989,24 @@ function renderAgenda(main) {
     const occs = visibleOccurrences(start, end);
     const list = element("div", "cal-agenda");
     list.dataset.start = String(start);
+    const today = startOfDay(Date.now());
+    let month = new Date(start).getMonth();
     for (let day = start; day < end; day = addDays(day, 1)) {
         const next = addDays(day, 1);
         const items = occs.filter(o => o.start < next && o.end > day);
         if (!items.length) continue;
+        // 2.21.0: a month's name where the list moves into it (the title has the
+        // first), with its year when that isn't the year the list starts in.
+        const shown = new Date(day);
+        if (shown.getMonth() !== month) {
+            month = shown.getMonth();
+            const year = shown.getFullYear() !== new Date(start).getFullYear();
+            list.append(element("h2", "cal-agenda-month", fmt(day, { month: "long", ...(year ? { year: "numeric" } : {}) })));
+        }
         const group = element("section", `cal-agenda-day${sameDay(day, Date.now()) ? " is-today" : ""}`);
-        group.append(element("h3", "", fmt(day, { weekday: "long", month: "long", day: "numeric" })));
+        const heading = element("h3", "", fmt(day, { weekday: "long", month: "long", day: "numeric" }));
+        heading.append(element("small", "cal-agenda-when", Cal.relativeDay(day, today)));
+        group.append(heading);
         items.forEach(o => {
             const row = element("button", "cal-agenda-row");
             row.type = "button";
@@ -1886,7 +1898,8 @@ document.querySelectorAll("[data-cal-close]").forEach(b => b.addEventListener("c
 // The page's own clock: keep "today" and the now line current while open.
 setInterval(() => { if ($("calendar").classList.contains("active") && $("calEventDialog").hidden) renderCalendar(); }, 5 * 60000);
 // ---- the Podium's Next up (2.0.0)
-// What's left today and coming in the next two weeks, up to five.
+// What's left today and coming in the next two weeks, up to six (five before
+// 2.21.0, when New event left the foot for the heading).
 function nextUpWhen(occ, now, today) {
     const tomorrow = addDays(today, 1);
     // From a week out, a weekday alone could mean either week.
@@ -1915,7 +1928,7 @@ function renderHomeToday() {
     const today = startOfDay(now);
     // 2.9.0: a taller Next Up looks further ahead and lists more.
     const tall = tallness("next") > 1;
-    const coming = Cal.nextUp(visibleOccurrences(today, addDays(today, tall ? 60 : 15)), now, homeRoom("next", 5, 8));
+    const coming = Cal.nextUp(visibleOccurrences(today, addDays(today, tall ? 60 : 15)), now, homeRoom("next", 6, 8));
     if (!coming.length) {
         list.replaceChildren(element("li", "module-empty", tall ? "Nothing in the next two months." : "Nothing in the next two weeks."));
         return;

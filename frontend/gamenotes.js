@@ -91,8 +91,15 @@ function buildGameNotesBox(key, title) {
     const text = element("textarea", "game-notes-text");
     text.rows = 4;
     text.setAttribute("aria-label", `Notes for ${Games.displayTitle(title)}`);
-    root.append(head, text, actions);
-    const box = { key, title, root, text, stamp, open };
+    // The notes formatted (2.21.0), over the text box, which keeps its size so
+    // nothing moves when one gives way to the other.
+    const view = element("div", "game-notes-view note-preview");
+    view.tabIndex = 0;
+    view.hidden = true;
+    const field = element("div", "game-notes-field");
+    field.append(text, view);
+    root.append(head, field, actions);
+    const box = { key, title, root, text, view, stamp, open, editing: false, shown: null };
 
     text.addEventListener("input", () => {
         if (!notesLoaded) return;
@@ -105,11 +112,41 @@ function buildGameNotesBox(key, title) {
     text.addEventListener("blur", () => setTimeout(() => {
         if ($("gamesNowNotes").contains(text)) syncNowPlayingNotes(nowNotesTitle);
     }));
-    stamp.addEventListener("click", () => addGameNoteStamp(key, title, () => {
-        syncGameNotesBox(box);
-        text.focus();
-        moveCaretToEnd(text);
+    // Formatted again once the focus has left the box. Switching to the game
+    // leaves it here, so what you were writing stays as it was.
+    root.addEventListener("focusout", () => setTimeout(() => {
+        if (root.isConnected && !root.contains(document.activeElement)) syncGameNotesBox(box);
     }));
+    stamp.addEventListener("click", () => addGameNoteStamp(key, title, () => editGameNotesBox(box)));
+    // A click, Enter or Tab writes in the notes. Ticking a task, selecting text
+    // to copy and Ctrl + click on a link don't, nor does focus a script puts
+    // here. Tab's key-up comes to the element it moved the focus to.
+    view.addEventListener("keyup", event => {
+        if (event.key === "Tab" && event.target === view) editGameNotesBox(box);
+    });
+    view.addEventListener("keydown", event => {
+        if (event.key !== "Enter" || event.target !== view) return;
+        event.preventDefault();
+        editGameNotesBox(box);
+    });
+    view.addEventListener("click", event => {
+        if (followMarkdownLink(event) || event.target.closest("input")) return;
+        if (event.target === view && event.offsetX >= view.clientWidth) return;     // the scroll bar
+        if (String(getSelection()).trim()) return;
+        editGameNotesBox(box);
+    });
+    view.addEventListener("change", event => {
+        const tick = event.target.closest(".md-task > input[type='checkbox']");
+        const note = gameNoteFor(key);
+        if (!tick || !note) return;
+        const next = ASCSNotes.toggleTask(note.content, Number(tick.dataset.line));
+        if (next !== null) {
+            note.content = next;
+            saveGameNote(note);
+        }
+        refreshGameNotes();
+        view.querySelector(`.md-task > input[data-line="${tick.dataset.line}"]`)?.focus();
+    });
     open.addEventListener("click", () => {
         const note = gameNoteFor(key);
         if (!note) return;
@@ -128,6 +165,26 @@ function syncGameNotesBox(box) {
     box.text.placeholder = notesLoaded ? "Notes for this game. They're also in Quick Notes." : "Loading notes…";
     box.text.spellcheck = notesSpellcheck();
     box.open.hidden = !note;
+    // Formatted unless you're writing in it, it's empty or it's code. Drawn
+    // again only when the text changed, not with each reading of what's running.
+    if (!box.root.contains(document.activeElement)) box.editing = false;
+    const reading = !box.editing && document.activeElement !== box.text && ASCSNotes.openingMode(note) === "read";
+    box.view.hidden = !reading;
+    box.text.classList.toggle("is-covered", reading);
+    if (reading && box.shown !== value) {
+        box.shown = value;
+        renderMarkdown(box.view, ASCSNotes.parseMarkdown(value));
+    }
+}
+
+function editGameNotesBox(box) {
+    if (!notesLoaded) return;
+    syncGameNotesBox(box);
+    box.editing = true;
+    box.view.hidden = true;
+    box.text.classList.remove("is-covered");
+    box.text.focus({ preventScroll: true });
+    moveCaretToEnd(box.text);
 }
 
 function gameNotesBox(place, title) {

@@ -43,6 +43,7 @@
   <link rel="stylesheet" href="styles/64-2.18.0-phonesync.css">
   <link rel="stylesheet" href="styles/65-2.19.0-last-played.css">
   <link rel="stylesheet" href="styles/66-2.20.0-play.css">
+  <link rel="stylesheet" href="styles/67-2.21.0-polish.css">
 </head>
 <body>
   <div class="app-shell">
@@ -53,7 +54,7 @@
           <span>Aeolionware</span>
           <strong>Maestro</strong>
         </span>
-        <span id="sidebarVersion" hidden>Maestro <span>2.20.0</span></span>
+        <span id="sidebarVersion" hidden>Maestro <span>2.21.0</span></span>
       </div>
 
       <nav class="primary-nav" aria-label="Pages">
@@ -234,9 +235,9 @@
           <section class="module" id="homeToday" data-module="next" aria-labelledby="todayHeading">
             <div class="module-head">
               <h2 id="todayHeading"><button class="module-link" type="button" id="todayOpen" title="Open Calendar">Next Up</button></h2>
+              <button class="link-button icon-action" type="button" id="homeNewEvent" title="New event" aria-label="New event"><svg data-icon="plus"></svg></button>
             </div>
             <ol class="module-list" id="todayList" data-placeholder="rows" data-placeholder-count="3"></ol>
-            <div class="module-foot"><button class="secondary" type="button" id="homeNewEvent">New event</button></div>
           </section>
 
           <section class="module" data-module="system" aria-labelledby="homeSystemTitle">
@@ -584,13 +585,15 @@
           <article class="module home-now games-now" id="gamesNow" aria-live="polite"></article>
           <section class="module" id="gamesNowNotes" aria-label="Notes for this game"></section>
           <section class="module" id="gamesNextUp" aria-labelledby="gamesNextUpTitle" hidden></section>
-          <section class="module" id="gamesTotals" aria-labelledby="gamesTotalsTitle"></section>
-          <section class="module" id="gamesContinueModule" aria-labelledby="continueHeading">
-            <div class="module-head">
-              <h2 id="continueHeading"><button class="module-link" type="button" id="gamesOpenLibrary" title="Open the Library">Continue Playing</button></h2>
-            </div>
-            <ol class="module-list" id="gamesContinue"></ol>
-          </section>
+          <div class="games-rail">
+            <section class="module" id="gamesContinueModule" aria-labelledby="continueHeading">
+              <div class="module-head">
+                <h2 id="continueHeading"><button class="module-link" type="button" id="gamesOpenLibrary" title="Open the Library">Continue Playing</button></h2>
+              </div>
+              <ol class="module-list" id="gamesContinue"></ol>
+            </section>
+            <section class="module" id="gamesTotals" aria-labelledby="gamesTotalsTitle"></section>
+          </div>
         </div>
 
         <div id="gamesLibraryPanel" role="tabpanel" aria-labelledby="gamesTabLibrary" hidden>
