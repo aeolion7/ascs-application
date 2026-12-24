@@ -124,6 +124,47 @@ const PreviewScenes = (() => {
         context.fillRect(0, 0, 96, 128);
         return canvas.toDataURL(type);
     };
+    // 2.22.0: Steam's achievements as Maestro reads them from Steam's files. Half-Life 2
+    // part way: 14 of 33 unlocked, two in the session that ended Nov 9, 9:40 PM, two
+    // counted toward, one unlocked hidden and three still locked hidden, one with no
+    // icon; Portal every one. `onlyHidden` leaves Half-Life 2 only its hidden ones.
+    function steamData({ onlyHidden = false } = {}) {
+        const at = Math.floor(new Date("2026-11-09T21:30:00").getTime() / 1000);
+        const day = 86400;
+        const names = ["Off the Train", "Crowbar in Hand", "Up the Canal", "Water Hazard", "Over the Dam", "Fast Boat", "Black Mesa East", "Ravenholm", "The Mines", "Highway Drive",
+            "Sand Traps", "Lighthouse Point", "Nova Prospekt", "Entanglement", "Anticitizen", "Follow the Leader", "The Bridge", "Gravity Gun Ace", "Citadel Gates", "Dark Energy",
+            "Collector", "Long Way Round", "Steady Aim", "Quiet Steps", "Two Hundred Barrels", "Every Lambda", "Rocket Science", "Crate Smasher", "No Detour", "Sharpshooter",
+            "Untouched", "Secret Cache", "Last Stand"];
+        const hidden = new Set([12, 30, 31, 32]);
+        const achievements = names.map((name, index) => {
+            const unlocked = onlyHidden ? !hidden.has(index) || index === 12 : index < 14 || index === 12;
+            const time = !unlocked ? 0 : index === 13 ? at : index === 12 ? at - 2400 : at - day * (40 - index);
+            const item = { key: `HL2_${index}`, name, desc: hidden.has(index) && !unlocked ? "Keep going to find out." : `${name}: reach it in the story.`,
+                hidden: hidden.has(index), icon: index === 20 ? "" : `hl2_${index}.jpg`, gray: index === 20 ? "" : `hl2_${index}_gray.jpg`, unlocked, time };
+            if (index === 24) item.progress = [137, 200];
+            if (index === 25) item.progress = [41, 45];
+            if (index === 21) item.progress = [0, 10];
+            return item;
+        });
+        const unlocked = achievements.filter(item => item.unlocked);
+        const newest = Math.max(...unlocked.map(item => item.time));
+        const recent = unlocked.filter(item => item.time).sort((a, b) => b.time - a.time).slice(0, 8).map(item => ["st:220", item.time, item.name, item.icon]);
+        recent.splice(2, 0, ["st:400", at - day * 2, "Cake at Last", "portal_14.jpg"]);
+        say({ type: "steamAchievements", state: "ok", at: at + 600, games: { "st:220": [33, unlocked.length, newest], "st:400": [15, 15, at - day * 2] }, recent: recent.slice(0, 12) });
+        say({ type: "steamGame", id: "st:220", title: "Half-Life 2", updated: at + 600, achievements });
+        const shades = [["#5a3e1b", "#e0a84a"], ["#173a52", "#6fb6e0"], ["#3d1730", "#d26a8e"], ["#22401f", "#8fd07a"]];
+        achievements.filter(item => item.icon).forEach((item, index) => handleSteamImage(`s:220/${item.icon}`, painted(shades[index % 4], "image/jpeg")));
+        handleSteamImage("s:400/portal_14.jpg", painted(["#3b3b3b", "#f0a030"], "image/jpeg"));
+    }
+    // Achievements on Steam: the switch and the summary; one game's list (hidden ones
+    // folded or shown); the Library with a Steam game open.
+    const steamAchievements = (source, then = () => {}) => {
+        baseData(); navigate("games"); gamesData(); live([]); steamData();
+        gamesState.achievementsSource = source;
+        gamesSections.show("achievements");
+        then();
+    };
+
     const live = (playing = [{ emulator: "retroarch", title: "RetroArch Beetle PSX HW 0.9.44 || Brave Fencer Musashi (USA) || FPS: 60", since: Date.now() / 1000 - 4325 }]) =>
         say({ type: "gamesLive", playing, apps: {}, controllers: [{ id: "x1", key: "x1", name: "Xbox Wireless Controller", mode: "xinput", connection: "bluetooth", slot: 1, battery: "high" }] });
 
@@ -132,6 +173,7 @@ const PreviewScenes = (() => {
         const MB = 1024 * 1024;
         say({ type: "storage", limitMB: 500, limits: [100, 250, 500, 1000], caches: [
             { id: "images", bytes: Math.round(imagesMB * MB), files: Math.round(imagesMB * 108), limit: 500 * MB },
+            { id: "steamImages", bytes: 2 * MB, files: 812, limit: 500 * MB },
             { id: "almanac", bytes: 446000, files: 2 },
             { id: "forecast", bytes: 5120, files: 1 }] });
     }
@@ -1272,6 +1314,22 @@ const PreviewScenes = (() => {
         "games-library": () => { baseData(); navigate("games"); gamesData(); live(); gamesSections.show("library"); gamesState.openId = "ra:1"; say({ type: "gameDetails", id: "ra:1", fields: [["Core", "Beetle PSX"], ["File", "Musashi.chd"]], canShow: true, showLabel: "Show file" }); renderGames(); },
         "games-achievements": () => { baseData(); navigate("games"); gamesData(); live(); gamesSections.show("achievements"); handleRaImage("u:Player", painted(["#7b5cf0", "#d9b95f"])); },
         "games-achievement-list": () => { baseData(); navigate("games"); gamesData(); live(); openRaGame(11); },
+        // 2.22.0: Steam's achievements beside RetroAchievements'.
+        "games-achievements-steam": () => steamAchievements("steam"),
+        "games-achievements-switch": () => { steamAchievements("ra"); handleRaImage("u:Player", painted(["#7b5cf0", "#d9b95f"])); },
+        "games-steam-list": () => steamAchievements("steam", () => openSteamGame("st:220")),
+        "games-steam-list-hidden": () => steamAchievements("steam", () => { openSteamGame("st:220"); gamesState.steam.showHidden = true; renderAchievements(); }),
+        "games-steam-list-closest": () => steamAchievements("steam", () => { openSteamGame("st:220"); gamesState.steam.sort = "closest"; gamesState.steam.filter = "locked"; renderAchievements(); }),
+        "games-steam-list-fold": () => steamAchievements("steam", () => { openSteamGame("st:220"); gamesState.steam.filter = "locked"; renderAchievements(); setTimeout(() => { const list = document.querySelector(".ra-list"); list.scrollTop = list.scrollHeight; }, 60); }),
+        "games-steam-list-long": () => steamAchievements("steam", () => { openSteamGame("st:220"); setTimeout(() => longer(".ra-list", 20), 60); }),
+        "games-steam-library": () => steamAchievements("steam", () => { gamesSections.show("library"); gamesState.openId = "st:220"; renderGames(); }),
+        // Last Played on a Steam game: its unlocks, Next up (one counted toward), and
+        // Next Up on Games; Portal perfect; only hidden ones left.
+        "home-last-steam-ach": () => { lastPlayed("home", "st:220"); steamData(); },
+        "home-last-steam-ach-tall": () => { lastPlayed("home", "st:220", {}, { heights: { now: 2 } }); steamData(); },
+        "home-last-steam-perfect": () => { lastPlayed("home", "st:400", { plays: 0 }); steamData(); },
+        "games-last-steam": () => { lastPlayed("games", "st:220"); steamData(); },
+        "games-last-steam-hidden": () => { lastPlayed("games", "st:220"); steamData({ onlyHidden: true }); },
         // 2.9.0: the console hub, with a Switch in RCM mode and its card in.
         "games-consoles": () => {
             baseData(); navigate("games"); gamesData(); live();

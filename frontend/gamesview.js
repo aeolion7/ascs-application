@@ -35,7 +35,9 @@ const gamesState = {
     // 2.20.0: Play Time by program or by day, and the play log's last days;
     // its bars split within each program, or on one scale (Games › Setup).
     playTimeView: "programs", playLog: null, playLogAskedAt: 0, playLogBasis: "", playTimeBars: "split",
-    liveTimer: null, runningTimer: null, playing: [], nowTimer: null, detailsAsked: new Set()
+    liveTimer: null, runningTimer: null, playing: [], nowTimer: null, detailsAsked: new Set(),
+    // 2.22.0: the game Next Up was last drawn for (steamview.js has Steam's state).
+    nextUpFor: null
 };
 
 // Games' sections. Library, Achievements and (2.9.0) Consoles draw only while they show, so
@@ -560,6 +562,8 @@ function renderNowPlaying() {
         const recent = renderGamesContinue(shown);
         if (coversWanted()) requestCovers(recent);
     }
+    // 2.22.0: Next Up follows the game shown, a Steam game's being its own.
+    if (((game || last)?.id || "") !== gamesState.nextUpFor) renderGamesNextUp();
     markNextUpGame(shown);
 }
 
@@ -633,13 +637,16 @@ function selectGame(id) {
 }
 
 // ---- the Library's columns (2.21.0)
-// Each shown game's RetroAchievements progress, or null when RetroAchievements
-// isn't set up, which leaves the column out.
+// Each shown game's RetroAchievements progress and (2.22.0) Steam's, or null
+// when neither has any, which leaves the column out.
 function shownAchievements(games) {
     const ra = gamesState.ra;
-    if (ra.state !== "ok") return null;
-    const recent = ra.summary || ra.recent ? Games.parseRetroAchievements(ra.summary, ra.recent).games : [];
-    return Games.libraryAchievements(games, ra.completion, recent, ra.completion.length ? raMatches() : null);
+    const steam = steamReady();
+    if (ra.state !== "ok" && !steam) return null;
+    const recent = ra.state === "ok" && (ra.summary || ra.recent) ? Games.parseRetroAchievements(ra.summary, ra.recent).games : [];
+    const found = ra.state === "ok" ? Games.libraryAchievements(games, ra.completion, recent, ra.completion.length ? raMatches() : null) : new Map();
+    if (steam) Games.steamLibraryAchievements(games, gamesState.steam.games).forEach((progress, id) => found.set(id, progress));
+    return found;
 }
 
 // What the columns hold, over the rows and lined up with them; each row's
@@ -661,9 +668,11 @@ function libraryProgress(progress) {
         cell.append(element("span", "", "—"), element("span", "sr-only", ", no achievements tracked"), element("span", "ra-bar is-blank"));
         return cell;
     }
-    cell.append(element("span", progress.mastered ? "is-mastered" : "", progress.mastered ? "Mastered" : `${progress.achieved} of ${progress.possible}`),
-        raProgressBar(progress.possible, progress.achieved, progress.hardcore, progress.mastered));
-    cell.title = `${progress.achieved} of ${progress.possible} achievements, ${progress.hardcore} in hardcore`;
+    // 2.22.0: a Steam game's, Perfect once all are in, with no hardcore.
+    cell.append(element("span", progress.mastered ? "is-mastered" : "", progress.mastered ? (progress.steam ? "Perfect" : "Mastered") : `${progress.achieved} of ${progress.possible}`),
+        progress.steam ? steamBar(progress) : raProgressBar(progress.possible, progress.achieved, progress.hardcore, progress.mastered));
+    cell.title = progress.steam ? `${progress.achieved} of ${progress.possible} Steam achievements`
+        : `${progress.achieved} of ${progress.possible} achievements, ${progress.hardcore} in hardcore`;
     cell.append(element("span", "sr-only", `, ${cell.title}`));
     return cell;
 }
@@ -744,7 +753,7 @@ function gameDetailsPanel(game) {
     fact("Played on", [Games.EMULATORS[game.emulator], Games.systemName(game.system)].filter(Boolean).join(" · "));
     // RetroAchievements' time from every device (2.19.0), and this PC's: one
     // time, with its split drawn and written (2.20.0).
-    const progress = raProgressFor(game);
+    const progress = achievementProgressFor(game);
     const { here, all } = Games.playTimes(game, raAllSeconds(game, raGameRecord(progress)));
     if (all) {
         const split = Games.splitTime(here, all);
@@ -764,7 +773,7 @@ function gameDetailsPanel(game) {
         facts.append(element("dt", "", "Details"), waiting);
     }
     if (progress && progress.possible) {
-        fact("Achievements", `${progress.achieved} of ${progress.possible} (${progress.percent}%)${progress.mastered ? " · mastered" : ""}`);
+        fact("Achievements", `${progress.achieved} of ${progress.possible} (${progress.percent}%)${progress.mastered ? (progress.steam ? " · perfect" : " · mastered") : ""}`);
     }
     body.append(facts);
     top.append(gameCover(game, "game-cover-detail"), body);
@@ -1026,7 +1035,8 @@ $("rumbleController").addEventListener("click", () => {
 
 function updateRaTimestamp() {
     const at = gamesState.ra.updatedAt;
-    if (!at) {
+    // 2.22.0: Steam's files are read on this PC, so it says no age.
+    if (!at || achievementsSource() === "steam") {
         $("raUpdated").textContent = "";
         return;
     }
@@ -1063,6 +1073,7 @@ function askRaRecord(progress, game) {
 
 function openRaGame(id) {
     if (!id) return;
+    setAchievementsSource("ra");
     gamesState.ra.openGame = id;
     gamesState.ra.filter = "all";
     requestRaGame(id);
@@ -1217,6 +1228,12 @@ function renderRaBrowser(box) {
 // Next up, on Playing, for the last game RetroAchievements saw: its next locked
 // progression step (or the next locked achievement), and where the game stands.
 function renderGamesNextUp() {
+    // 2.22.0: while Now Playing shows a Steam game with achievements, its own
+    // (steamview.js); drawn again when the game shown changes.
+    const shown = Games.nowShown(gamesState.items, gamesState.playing);
+    const shownGame = shown.game || shown.last;
+    gamesState.nextUpFor = shownGame?.id || "";
+    if (shownGame && renderSteamNextUp(shownGame)) return;
     const panel = $("gamesNextUp");
     const ra = gamesState.ra;
     const data = ra.state === "ok" && (ra.summary || ra.recent) ? Games.parseRetroAchievements(ra.summary, ra.recent) : null;
@@ -1293,6 +1310,14 @@ function renderAchievements() {
     const box = $("gamesAchievements");
     const ra = gamesState.ra;
     box.replaceChildren();
+    // 2.22.0: Steam's, when the heading's switch says so (steamview.js).
+    renderAchievementSources();
+    if (achievementsSource() === "steam") {
+        showSteamActions();
+        renderSteamAchievements(box);
+        return;
+    }
+    $("refreshAchievements").title = "Refresh from RetroAchievements";
     const live = ra.state === "ok" || ra.state === "error";
     $("refreshAchievements").hidden = !live;
     $("raProfile").hidden = ra.state !== "ok";
@@ -1525,9 +1550,12 @@ function prepareViews() {
 // prep above, and as the start screen goes up, whichever comes first (Maestro
 // answers from memory within 10 minutes). They wait on the network, not on
 // AutoHotkey's thread, so the start screen's swing goes on.
+// 2.22.0: and for Steam's achievements, which Maestro reads from Steam's files
+// on this PC a slice at a time.
 function prepareGames() {
     send("GetRetroAchievements");
     send("GetRaAwards");
+    askSteamAchievements();
 }
 
 // The library loads once, in the background, after the Podium first
@@ -1551,6 +1579,7 @@ function startGamesPolling() {
     pollStarted("gamesLive");
     send("GetRetroAchievements");
     askForRaAwards();
+    askSteamAchievements();
     gamesState.liveTimer = setInterval(() => {
         if (!$("games").classList.contains("active")) stopGamesPolling();
         else pollIfSeen("gamesLive", askGamesLive);
@@ -1612,6 +1641,10 @@ $("showCovers").addEventListener("change", () => {
     send("SetShowCovers", $("showCovers").checked ? "1" : "0");
 });
 $("refreshAchievements").addEventListener("click", () => {
+    if (achievementsSource() === "steam") {
+        refreshSteamAchievements();
+        return;
+    }
     send("GetRetroAchievements", "refresh");
     if (gamesState.ra.openGame) requestRaGame(gamesState.ra.openGame, true);
     if (gamesState.ra.unlocksOpen) send("GetRaUnlocks", "refresh");

@@ -515,4 +515,61 @@
     equal("stale covers: the rest stay", [...heldCovers.keys()].join(), "ra:1,st:5");
     equal("stale covers: each named is asked for again", [...askedCovers].join(), "ra:1,st:5");
     equal("stale covers: none named, none go", G.dropStaleCovers(heldCovers, askedCovers, undefined) + heldCovers.size, 2);
+    // 2.22.0: Steam's achievements, as Maestro reads them from Steam's files.
+    const steamSummary = G.parseSteamSummary({
+        games: { "st:100": [5, 3, 1700000500], "st:7": [0, 0, 0], "st:200": [4, 9, 1700000900], "ra:1": [5, 1, 1], "st:0": [1, 1, 1], "st:300": "no" },
+        recent: [["st:100", 1700000500, "Counted Wrong", ""], ["st:100", 1700000100, "Plain\u0007Name", "ep1_old.jpg"], ["st:100", 1700000000, "First", "../x.jpg"],
+            ["ra:1", 5, "Not Steam", ""], ["st:100", 0, "No time", ""], ["st:100", 5, "", ""]],
+        at: 1700001000
+    });
+    equal("steam summary: games with achievements, by library id", [...steamSummary.games.keys()].join(), "st:100,st:200");
+    equal("steam summary: unlocked never past possible", json(steamSummary.games.get("st:200")), json({ possible: 4, unlocked: 4, newest: 1700000900 }));
+    equal("steam summary: recent unlocks, names cleaned, icons only as file names", json(steamSummary.recent.map(item => [item.name, item.icon])),
+        json([["Counted Wrong", ""], ["Plain Name", "ep1_old.jpg"], ["First", ""]]));
+    equal("steam summary: when", steamSummary.at, 1700001000);
+    equal("steam summary: nothing sent, nothing read", G.parseSteamSummary(null).games.size + G.parseSteamSummary({ games: [1] }).games.size, 0);
+    equal("steam progress: as the Library shows one", json(G.steamProgress(steamSummary.games.get("st:100"), "st:100")),
+        json({ steam: true, gameId: "st:100", possible: 5, achieved: 3, hardcore: 3, percent: 60, mastered: false, newest: 1700000500 }));
+    equal("steam progress: every one unlocked is perfect", G.steamProgress(steamSummary.games.get("st:200"), "st:200").mastered, true);
+    equal("steam progress: 99.6% isn't 100", G.steamProgress({ possible: 250, unlocked: 249, newest: 1 }, "st:1").percent, 99);
+    equal("steam progress: none without achievements", G.steamProgress(undefined, "st:1"), null);
+    const steamShelf = [{ id: "st:100", emulator: "steam", title: "Test Quest" }, { id: "st:300", emulator: "steam", title: "None Here" },
+        { id: "ra:1", emulator: "retroarch", title: "Test Quest" }];
+    const steamColumn = G.steamLibraryAchievements(steamShelf, steamSummary.games);
+    equal("steam column: Steam's games by id, never another's by name", [...steamColumn.keys()].join(), "st:100");
+    const steamGame = G.parseSteamGame({
+        id: "st:100", title: "Test Quest", updated: 1700002000, achievements: [
+            { key: "FIRST", name: "First Steps", desc: "Finish it", hidden: false, icon: "abc.jpg", gray: "abc_gray.jpg", unlocked: true, time: 1700000000 },
+            { key: "KILLS", name: "Seulement", desc: "", hidden: false, icon: "", gray: "", unlocked: false, time: 5, progress: [37, 50] },
+            { key: "SECRET", name: "Secret", desc: "Spoiler", hidden: true, icon: "c:/x.jpg", gray: "", unlocked: false, time: 0 },
+            { key: "TENTH", name: "", desc: "", hidden: true, icon: "", gray: "", unlocked: true, time: 1700000100 },
+            { key: "LATE", name: "Late", desc: "", hidden: false, icon: "", gray: "", unlocked: false, time: 0, progress: [3, 4] },
+            { key: "PLAIN", name: "Plain", desc: "", hidden: false, icon: "", gray: "", unlocked: false, time: 0, progress: [9, 0] },
+            "not an achievement"]
+    });
+    equal("steam game: its achievements, in Steam's order", steamGame.achievements.map(item => item.key).join(), "FIRST,KILLS,SECRET,TENTH,LATE,PLAIN");
+    equal("steam game: possible and unlocked", `${steamGame.possible}|${steamGame.unlocked}`, "6|2");
+    equal("steam game: a locked one keeps no time", steamGame.achievements[1].time, 0);
+    equal("steam game: a name in place of none", steamGame.achievements[3].name, "Achievement 4");
+    equal("steam game: an icon that's a path is left out", steamGame.achievements[2].icon, "");
+    equal("steam game: a count, and none with nothing to count to", json([steamGame.achievements[1].progress, steamGame.achievements[5].progress]), json([{ now: 37, max: 50 }, null]));
+    equal("steam game: not one", G.parseSteamGame({ id: "ra:1", achievements: [] }), null);
+    equal("steam counts", json(G.steamCounts(steamGame.achievements)), json({ all: 6, locked: 4, unlocked: 2, hidden: 1 }));
+    const folded = G.filterSteamAchievements(steamGame.achievements);
+    equal("steam filter: a hidden one still locked is folded, one unlocked shows", `${folded.list.map(item => item.key).join()}|${folded.hidden}`, "FIRST,KILLS,TENTH,LATE,PLAIN|1");
+    equal("steam filter: shown, it's in its place", G.filterSteamAchievements(steamGame.achievements, "all", "order", true).list.map(item => item.key).join(), "FIRST,KILLS,SECRET,TENTH,LATE,PLAIN");
+    equal("steam filter: locked", G.filterSteamAchievements(steamGame.achievements, "locked").list.map(item => item.key).join(), "KILLS,LATE,PLAIN");
+    equal("steam filter: unlocked, newest first", G.filterSteamAchievements(steamGame.achievements, "unlocked", "unlocked").list.map(item => item.key).join(), "TENTH,FIRST");
+    equal("steam filter: closest to unlocking first, unlocked last", G.filterSteamAchievements(steamGame.achievements, "all", "closest").list.map(item => item.key).join(), "LATE,KILLS,PLAIN,FIRST,TENTH");
+    const steamUp = G.steamNext(steamGame);
+    equal("steam next: the one furthest along its count", `${steamUp.achievement.key}|${steamUp.locked}|${steamUp.hidden}`, "LATE|4|1");
+    equal("steam next: else the first locked in Steam's order", G.steamNext({ achievements: [steamGame.achievements[0], { ...steamGame.achievements[5], progress: null }] }).achievement.key, "PLAIN");
+    equal("steam next: only hidden ones left", json(G.steamNext({ achievements: [steamGame.achievements[2]] })), json({ achievement: null, locked: 1, hidden: 1 }));
+    equal("steam next: all unlocked", G.steamNext({ achievements: [steamGame.achievements[0]] }), null);
+    equal("steam session: the newest unlocks, each within two hours of the next", G.steamSessionUnlocks(steamGame, new Date(1700000100 * 1000 + 3600000)).map(item => item.key).join(), "TENTH,FIRST");
+    equal("steam session: none when the newest is long before the last play", G.steamSessionUnlocks(steamGame, new Date(1700000100 * 1000 + 13 * 3600000)).length, 0);
+    equal("steam time: as RetroAchievements writes one", G.steamTimeText(1700000000), "2023-11-14 22:13:20");
+    equal("steam time: none", G.steamTimeText(0), "");
+    equal("steam icon token: the app id and the file", G.steamIconToken("st:100", "abc.jpg"), "s:100/abc.jpg");
+    equal("steam icon token: none for a path or another id", G.steamIconToken("st:100", "../abc.jpg") + G.steamIconToken("ra:1", "abc.jpg"), "");
 })();

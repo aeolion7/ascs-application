@@ -1,7 +1,9 @@
 ; Storage (2.9.0): Preferences › Storage shows what Maestro's caches hold,
-; sets the RetroAchievements image cache's limit, and clears a cache. Only
-; files named like Maestro's own cache files are ever deleted, as the cache
-; cap already does (IsRaImageCacheFile, IsAlmanacCacheFile).
+; sets the image cache limit (RetroAchievements' images, and since 2.22.0
+; Steam's achievement icons, each held to it on its own), and clears a cache.
+; Only files named like Maestro's own cache files are ever deleted, as the
+; cache cap already does (IsRaImageCacheFile, IsSteamImageCacheFile,
+; IsAlmanacCacheFile).
 
 LoadStorageSettings() {
     global ASCS_SettingsFile
@@ -30,6 +32,7 @@ SetRaImageCacheLimit(content) {
     ApplyRaImageCacheLimit(content)
     WriteLog("Image cache limit set to " content " MB.")
     PruneRaImageCache()          ; a lower limit applies at once
+    PruneSteamImageCache()       ; 2.22.0: to Steam's icons too
     SendToFrontend('{"type":"storageSaved","ok":true}')
     SendStorage()
 }
@@ -53,9 +56,10 @@ StorageCacheJson(id, usage, limit := 0) {
 }
 
 SendStorage() {
-    global ASCS_RaImageFolder, ASCS_AlmanacDir, ASCS_RaImageCacheMB, ASCS_RaImageCacheLimit
+    global ASCS_RaImageFolder, ASCS_SteamImageFolder, ASCS_AlmanacDir, ASCS_RaImageCacheMB, ASCS_RaImageCacheLimit
     try {
         images := StorageUsage(ASCS_RaImageFolder, IsRaImageCacheFile)
+        steamImages := StorageUsage(ASCS_SteamImageFolder, IsSteamImageCacheFile)
         almanac := StorageUsage(ASCS_AlmanacDir, IsAlmanacCacheFile)
         forecastPath := WeatherCachePath()
         forecast := FileExist(forecastPath) ? Map("bytes", FileGetSize(forecastPath), "files", 1) : Map("bytes", 0, "files", 0)
@@ -71,6 +75,7 @@ SendStorage() {
         '{"type":"storage","limitMB":' ASCS_RaImageCacheMB
         ',"limits":[' limits ']'
         ',"caches":[' StorageCacheJson("images", images, ASCS_RaImageCacheLimit)
+        ',' StorageCacheJson("steamImages", steamImages, ASCS_RaImageCacheLimit)
         ',' StorageCacheJson("almanac", almanac)
         ',' StorageCacheJson("forecast", forecast) ']}'
     )
@@ -78,7 +83,7 @@ SendStorage() {
 
 ; id is checked by the caller (IsStorageCacheId).
 ClearStorageCache(id) {
-    global ASCS_RaImageFolder, ASCS_AlmanacDir
+    global ASCS_RaImageFolder, ASCS_SteamImageFolder, ASCS_AlmanacDir
     removed := 0, failed := 0
     if (id == "forecast") {
         if FileExist(WeatherCachePath()) {
@@ -89,8 +94,8 @@ ClearStorageCache(id) {
                 failed++
         }
     } else {
-        folder := id == "images" ? ASCS_RaImageFolder : ASCS_AlmanacDir
-        isOwn := id == "images" ? IsRaImageCacheFile : IsAlmanacCacheFile
+        folder := id == "images" ? ASCS_RaImageFolder : id == "steamImages" ? ASCS_SteamImageFolder : ASCS_AlmanacDir
+        isOwn := id == "images" ? IsRaImageCacheFile : id == "steamImages" ? IsSteamImageCacheFile : IsAlmanacCacheFile
         names := []
         if DirExist(folder) {
             Loop Files folder "\*.*", "F" {

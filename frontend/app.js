@@ -447,6 +447,11 @@ function handleWebMessage(event) {
         handleRaImage(token, rest.join("\n"));
         return;
     }
+    if (typeof data === "string" && data.startsWith("STIMG\n")) {
+        const [, token, ...rest] = data.split("\n");
+        handleSteamImage(token, rest.join("\n"));
+        return;
+    }
     if (typeof data === "string" && data.startsWith("RA\n")) {
         const [, kind, ...rest] = data.split("\n");
         if (kind === "summary" || kind === "recent") {
@@ -863,6 +868,13 @@ function handleWebMessage(event) {
                 sessions: Array.isArray(data.sessions) ? data.sessions.slice(0, 2500) : []
             };
             if (gamesState.playTimeView === "days") renderPlayTime();
+            break;
+        case "steamAchievements":
+            // 2.22.0: Steam's achievements, as Steam last saved them here.
+            receiveSteamAchievements(data);
+            break;
+        case "steamGame":
+            receiveSteamGame(data);
             break;
         case "retroAchievementsAt":
             // 2.2.0: kept replies come with when they were fetched.

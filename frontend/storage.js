@@ -6,6 +6,7 @@
 globalThis.MaestroStorage = (() => {
     const CACHES = [
         { id: "images", label: "RetroAchievements images", name: "RetroAchievements image cache", unit: ["image", "images"] },
+        { id: "steamImages", label: "Steam achievement icons", name: "Steam achievement icon cache", unit: ["icon", "icons"] },
         { id: "almanac", label: "Wikipedia almanac", name: "almanac cache", unit: ["feed", "feeds"] },
         { id: "forecast", label: "Forecast", name: "forecast cache", unit: ["file", "files"] }
     ];
@@ -59,6 +60,7 @@ globalThis.MaestroStorage = (() => {
     // What clearing a cache costs, for the confirmation.
     function clearMessage(id) {
         if (id === "images") return "Badges, game icons and your picture are downloaded again as they're shown.";
+        if (id === "steamImages") return "Achievement icons are downloaded again from Steam as they're shown.";
         if (id === "almanac") return "Today's Wikipedia feeds are downloaded again when the Today module next shows them.";
         return "The forecast is downloaded again when the Weather module next shows it.";
     }

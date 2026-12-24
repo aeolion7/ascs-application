@@ -1,0 +1,116 @@
+/* 2.22.0: Steam's achievements, read from Steam's files on this PC, beside
+   RetroAchievements' on Games. */
+
+/* ---- The switch between the two, in the heading's place ----
+   The heading row keeps its 46 px, so the switch coming in moves nothing. */
+.achievement-sources {
+  display: flex;
+  gap: 6px;
+}
+
+:root .achievement-sources .ra-award-tab {
+  padding: 0 14px;
+}
+
+/* ---- Covers where RetroAchievements has a game icon ----
+   Steam's covers stand upright, so the row's first column narrows to one. */
+.ra-with-image:has(> .steam-cover) {
+  grid-template-columns: 40px minmax(0, 1fr);
+}
+
+.ra-with-image > .steam-cover {
+  width: 40px;
+  height: 56px;
+}
+
+.ra-browser-head:has(> .steam-cover) {
+  grid-template-columns: 48px minmax(0, 1fr);
+}
+
+:root .steam-cover.ra-browser-icon {
+  width: 48px;
+  height: 72px;
+}
+
+:root .steam-cover b {
+  font-size: var(--t-sub);
+}
+
+/* ---- Icons: an achievement without one, or a fold of hidden ones, shows a
+   quiet glyph in the badge's frame. */
+:root .steam-image:has(> svg.icon),
+:root .steam-hidden .ra-image {
+  display: grid;
+  place-items: center;
+  border-color: var(--line-button);
+  background: linear-gradient(160deg, var(--surface-overlay), var(--surface-module));
+  box-shadow: var(--highlight);
+  color: var(--text-soft);
+}
+
+:root .steam-image.is-locked > svg.icon,
+:root .steam-hidden .ra-image > svg.icon {
+  opacity: .6;
+}
+
+/* ---- One game's list ---- */
+:root .ra-type.is-hidden {
+  border-color: var(--line-control);
+  color: var(--text-soft);
+}
+
+.ra-when.is-unlocked svg.icon {
+  color: var(--brand-tint-text);
+}
+
+/* The count toward a locked one: a short bar and "37 of 50", beside Locked. */
+.steam-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-soft);
+}
+
+.ra-meta > .steam-count {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+/* A set width: in Locked's row the count's column is only as wide as its
+   content, which a bar alone doesn't give. */
+:root .steam-count .ra-bar {
+  flex: none;
+  width: 96px;
+  margin-top: 0;
+}
+
+.steam-count small {
+  font-size: var(--t-sub);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.steam-saved {
+  color: var(--text-soft);
+}
+
+/* The fold of hidden ones: Show sits at the row's end. */
+:root .steam-hidden {
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+/* ---- A column's few rows stay at its top ----
+   Progress and Recent Unlocks fill the column's height, and a grid with room
+   to spare stretched its rows, so two games stood a column apart. */
+:root .ra-column > .ra-progress,
+:root .ra-column > .ra-unlocks {
+  align-content: start;
+}
+
+/* ---- The summary: four equal numbers in a row, no player header ---- */
+:root .steam-stats {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fit, minmax(calc(130px * var(--text-scale)), 1fr));
+}

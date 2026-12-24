@@ -2,7 +2,8 @@
 // The Podium (2.0.0): modules you can glance at or act on, each opening
 // its page. It reads the state the other pages keep, and asks for nothing new
 // beyond what they already ask for. From RetroAchievements it asks only for the
-// record of the game Now Playing shows (2.19.0), for its time on every device.
+// record of the game Now Playing shows (2.19.0), for its time on every device;
+// of Maestro (2.22.0), for Steam's achievements, which it reads from Steam's files.
 
 let homeTimer = null;
 
@@ -13,6 +14,7 @@ function startHomePolling() {
     send("GetWorkspaces");
     send("GetGamesLive");
     pollStarted("gamesLive");
+    askSteamAchievements();
     globalThis.startHomeExtras?.();
     globalThis.freshenHomeToday?.();
     homeTimer = setInterval(() => {
@@ -60,7 +62,8 @@ function homeGameActions(lead, game, title, progress) {
 }
 
 function showGameAchievements(progress) {
-    if (progress.id) openRaGame(progress.id);
+    if (progress.steam) openSteamGame(progress.gameId);
+    else if (progress.id) openRaGame(progress.id);
     else gamesSections.show("achievements");
 }
 
@@ -174,7 +177,7 @@ function nowProgressBar(progress, sessionCount = 0) {
     const fill = element("b");
     fill.style.width = `${progress.percent}%`;
     track.append(fill);
-    const label = progress.mastered ? "Mastered" : `${progress.achieved} of ${progress.possible} achievements`;
+    const label = progress.mastered ? (progress.steam ? "Perfect" : "Mastered") : `${progress.achieved} of ${progress.possible} achievements`;
     const caption = element("small", "", sessionCount ? `${label} · ${sessionCount} last session` : label);
     if (sessionCount) caption.title = "Unlocked in the last session: the newest unlocks, each within two hours of the next";
     bar.append(track, caption);
@@ -183,8 +186,9 @@ function nowProgressBar(progress, sessionCount = 0) {
 
 // Last Played on Games (2.19.0): where RetroAchievements last saw the game, and
 // beside it the badges of the last session's unlocks, on the one line Now
-// Playing gives the game's report, so the module keeps its height.
-function lastPlayedReport(last, sessionUnlocks) {
+// Playing gives the game's report, so the module keeps its height. A Steam
+// game's (2.22.0) are its Steam unlocks, by its id.
+function lastPlayedReport(last, sessionUnlocks, steamId = "") {
     const row = element("div", "home-now-report");
     const data = Games.parseRetroAchievements(gamesState.ra.summary, gamesState.ra.recent);
     if (data.presence && Games.raTitleKey(data.lastGame) === Games.raTitleKey(last.title)) {
@@ -197,11 +201,11 @@ function lastPlayedReport(last, sessionUnlocks) {
         const badges = element("div", "home-now-session");
         const shown = sessionUnlocks.slice(0, 8);
         shown.forEach(item => {
-            const badge = raImage(item.badge, "ra-badge");
-            badge.title = `${item.title} (${item.points})`;
+            const badge = steamId ? steamImage(steamItemToken(steamId, item), "ra-badge") : raImage(item.badge, "ra-badge");
+            badge.title = steamId ? item.name : `${item.title} (${item.points})`;
             badges.append(badge);
         });
-        requestRaImages(shown.map(item => item.badge));
+        if (!steamId) requestRaImages(shown.map(item => item.badge));
         row.append(badges);
     }
     return row.childElementCount ? [row] : [];
@@ -240,8 +244,11 @@ function drawNowPlaying(panel, view, { headingId, open, actions, detailed = fals
     const { lead, game, last } = Games.nowShown(gamesState.items, playing);
     const name = lead ? (lead.emulator === "steam" || lead.emulator === "pso" ? lead.title : Games.gameFromWindowTitle(lead.emulator, lead.title)) : "";
     const shown = game || last;
-    const progress = shown ? raProgressFor(shown) : null;
+    // 2.22.0: a Steam game's are Steam's, with its list for the next one and
+    // the last session's unlocks.
+    const progress = shown ? achievementProgressFor(shown) : null;
     const raGame = raGameRecord(progress);
+    const steamList = progress?.steam ? gamesState.steam.lists.get(progress.gameId) || null : null;
 
     const tall = view === "home" && tallness("now") > 1;
     // 2.20.0: the shelf's games, with their covers, when it shows.
@@ -249,7 +256,8 @@ function drawNowPlaying(panel, view, { headingId, open, actions, detailed = fals
     const signature = JSON.stringify([playing, game?.id, game?.seconds, last && [last.id, last.last, last.seconds, last.plays, last.launchable],
         shown ? gamesState.covers.has(shown.id) : false, progress?.achieved, progress?.possible, progress?.mastered, progress?.last, gamesState.loaded,
         detailed ? gamesState.ra.updatedAt : 0, tall, raGame ? [raGame.playtime, raGame.earned, raGame.earnedHardcore, raGame.achievements.length] : 0,
-        shown ? raAllSeconds(shown, raGame) : 0, shelfed.map(item => [item.id, item.last, gamesState.covers.has(item.id)])]);
+        shown ? raAllSeconds(shown, raGame) : 0, shelfed.map(item => [item.id, item.last, gamesState.covers.has(item.id)]),
+        progress?.steam ? [progress.newest, steamList?.updated ?? -1, steamList?.unlocked ?? -1] : 0]);
     if (panel.dataset.signature === signature) return;
     panel.dataset.signature = signature;
     // The game's RetroAchievements record (2.19.0): its time on every device,
@@ -257,6 +265,7 @@ function drawNowPlaying(panel, view, { headingId, open, actions, detailed = fals
     if (shown && $(view).classList.contains("active")) {
         requestCovers([shown]);
         askRaRecord(progress, shown);
+        if (progress?.steam) requestSteamGame(progress.gameId);
     }
 
     const copy = element("div", "home-now-copy");
@@ -305,9 +314,10 @@ function drawNowPlaying(panel, view, { headingId, open, actions, detailed = fals
         const meta = element("p", "home-now-meta", gameMeta(last, ["emulator", "system"]));
         meta.title = meta.textContent;
         copy.append(element("strong", "home-now-name", Games.displayTitle(last.title)), meta, lastPlayedStats(last, detailed, raGame));
-        const session = raGame ? Games.lastSessionUnlocks(raGame, lastPlayedAt(last, progress)) : [];
+        const session = steamList ? Games.steamSessionUnlocks(steamList, lastPlayedAt(last, progress))
+            : raGame ? Games.lastSessionUnlocks(raGame, lastPlayedAt(last, progress)) : [];
         if (progress?.possible) copy.append(nowProgressBar(progress, session.length));
-        if (detailed) copy.append(...lastPlayedReport(last, session));
+        if (detailed) copy.append(...lastPlayedReport(last, session, steamList ? progress.gameId : ""));
         if (shelfed.length) copy.append(...lastPlayedShelf(last, view));
         copy.append(lastPlayedActions(view, last, progress, tall));
         if (tall) copy.append(...nowPlayingMore(last, last.title, progress));
@@ -361,7 +371,12 @@ function nowPlayingMore(game, name, progress) {
     const parts = [];
     const record = raGameRecord(progress);
     const next = record ? Games.nextUp(record) : null;
-    if (next) {
+    // 2.22.0: a Steam game's next one, from its list.
+    const steamList = progress?.steam ? gamesState.steam.lists.get(progress.gameId) : null;
+    const steamUp = steamList ? Games.steamNext(steamList) : null;
+    if (steamUp?.achievement) {
+        parts.push(steamNextTarget(progress.gameId, steamUp.achievement, "home-now-next", "Next up"));
+    } else if (next) {
         const target = element("div", "home-now-next");
         const body = element("div", "ra-item-body");
         const line = element("div", "ra-unlock-head");

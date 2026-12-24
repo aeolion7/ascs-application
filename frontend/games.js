@@ -350,15 +350,23 @@
     // within `gapHours` of the next, when the newest is no more than
     // `windowHours` before the game was last played (else that session had
     // none). An estimate: RetroAchievements keeps no sessions. Newest first.
-    function lastSessionUnlocks(game, lastPlayed, { gapHours = 2, windowHours = 12 } = {}) {
-        const end = lastPlayed instanceof Date ? lastPlayed.getTime() : NaN;
-        if (!Number.isFinite(end)) return [];
+    function lastSessionUnlocks(game, lastPlayed, options) {
         const timed = (game?.achievements || []).map(item => ({
             item, at: Math.max(...raUnlocks(item).map(part => parseRaTime(part.date)?.getTime() ?? NaN).filter(Number.isFinite))
-        })).filter(entry => Number.isFinite(entry.at)).sort((a, b) => b.at - a.at);
-        if (!timed.length || timed[0].at < end - windowHours * 3600000) return [];
-        const session = [timed[0]];
-        for (const entry of timed.slice(1)) {
+        })).filter(entry => Number.isFinite(entry.at));
+        return newestSession(timed, lastPlayed, options);
+    }
+
+    // 2.22.0, shared with Steam's: of unlocks timed { item, at (ms) }, the
+    // newest, each within gapHours of the next, when the newest is no more
+    // than windowHours before lastPlayed. Newest first.
+    function newestSession(timed, lastPlayed, { gapHours = 2, windowHours = 12 } = {}) {
+        const end = lastPlayed instanceof Date ? lastPlayed.getTime() : NaN;
+        if (!Number.isFinite(end)) return [];
+        const sorted = [...timed].sort((a, b) => b.at - a.at);
+        if (!sorted.length || sorted[0].at < end - windowHours * 3600000) return [];
+        const session = [sorted[0]];
+        for (const entry of sorted.slice(1)) {
             if (session[session.length - 1].at - entry.at > gapHours * 3600000) break;
             session.push(entry);
         }
@@ -812,6 +820,132 @@
         return dropped;
     }
 
+    // ---- Steam achievements (2.22.0), read by Maestro from Steam's own files.
+    // Steam's ids are the library's ("st:" and the app id); its icons are file
+    // names only, which Maestro turns into addresses itself.
+    const STEAM_ID = /^st:[1-9]\d{0,9}$/;
+    const STEAM_ICON = /^[0-9A-Za-z_-]{1,96}\.jpg$/;
+
+    // The summary (steamAchievements): each library game with achievements, by
+    // id, as { possible, unlocked, newest } (newest unlock, Unix seconds), and
+    // the newest unlocks of all, newest first. Anything that doesn't fit is
+    // left out.
+    function parseSteamSummary(data) {
+        const games = new Map(), recent = [];
+        if (data && data.games && typeof data.games === "object" && !Array.isArray(data.games)) {
+            Object.entries(data.games).slice(0, 5000).forEach(([id, entry]) => {
+                if (!STEAM_ID.test(id) || !Array.isArray(entry)) return;
+                const possible = Math.min(count(entry[0]), 5000);
+                if (possible) games.set(id, { possible, unlocked: Math.min(count(entry[1]), possible), newest: count(entry[2]) });
+            });
+        }
+        (Array.isArray(data?.recent) ? data.recent : []).slice(0, 12).forEach(entry => {
+            if (!Array.isArray(entry) || !STEAM_ID.test(entry[0])) return;
+            const name = clean(entry[2], 160);
+            if (name && count(entry[1])) recent.push({ id: entry[0], time: count(entry[1]), name, icon: STEAM_ICON.test(entry[3]) ? entry[3] : "" });
+        });
+        return { games, recent, at: count(data?.at) };
+    }
+
+    // A Steam game's progress, shaped as RetroAchievements' is where the
+    // Library and Now Playing show one: every achievement unlocked is Perfect,
+    // in gold as Mastered is. `steam` tells them apart; it has no hardcore.
+    function steamProgress(entry, id) {
+        if (!entry?.possible) return null;
+        const achieved = Math.min(entry.unlocked, entry.possible);
+        return {
+            steam: true, gameId: id, possible: entry.possible, achieved, hardcore: achieved,
+            percent: Math.floor(achieved / entry.possible * 100), mastered: achieved >= entry.possible, newest: entry.newest
+        };
+    }
+
+    // The Library's column for Steam's games, by id alone.
+    function steamLibraryAchievements(items, games) {
+        const found = new Map();
+        (Array.isArray(items) ? items : []).forEach(game => {
+            const progress = game?.emulator === "steam" && games instanceof Map ? steamProgress(games.get(game.id), game.id) : null;
+            if (progress) found.set(game.id, progress);
+        });
+        return found;
+    }
+
+    // One game's list (steamGame): its achievements in Steam's order, each with
+    // its count so far for one counted toward. Null when it doesn't fit.
+    function parseSteamGame(data) {
+        if (!data || !STEAM_ID.test(data.id) || !Array.isArray(data.achievements)) return null;
+        const achievements = data.achievements.slice(0, 5000).filter(item => item && typeof item === "object").map((item, index) => {
+            const max = Array.isArray(item.progress) ? count(item.progress[1]) : 0;
+            const unlocked = item.unlocked === true;
+            return {
+                key: clean(item.key, 128), name: clean(item.name, 160) || `Achievement ${index + 1}`, description: clean(item.desc, 400),
+                hidden: item.hidden === true, icon: STEAM_ICON.test(item.icon) ? item.icon : "", gray: STEAM_ICON.test(item.gray) ? item.gray : "",
+                unlocked, time: unlocked ? count(item.time) : 0,
+                progress: max ? { now: Math.min(count(item.progress[0]), max), max } : null, order: index
+            };
+        });
+        return {
+            id: data.id, title: clean(data.title, 160), updated: count(data.updated), achievements,
+            possible: achievements.length, unlocked: achievements.filter(item => item.unlocked).length
+        };
+    }
+
+    // How many each of the browser's filters shows; hidden counts those still
+    // locked, which stay folded until shown.
+    function steamCounts(achievements) {
+        const list = Array.isArray(achievements) ? achievements : [];
+        const unlocked = list.filter(item => item.unlocked).length;
+        return { all: list.length, locked: list.length - unlocked, unlocked, hidden: list.filter(item => item.hidden && !item.unlocked).length };
+    }
+
+    // The browser's list: filtered (all, locked, unlocked) and sorted (Steam's
+    // order, newest unlocks first, or closest to unlocking: furthest along its
+    // count, then the rest in Steam's order, unlocked ones last). Unless shown,
+    // hidden achievements still locked are left out and counted in `hidden`.
+    function filterSteamAchievements(achievements, filter = "all", sort = "order", showHidden = false) {
+        let list = (Array.isArray(achievements) ? achievements : [])
+            .filter(item => (filter === "locked" ? !item.unlocked : filter === "unlocked" ? item.unlocked : true));
+        const folded = item => item.hidden && !item.unlocked;
+        const hidden = showHidden ? 0 : list.filter(folded).length;
+        if (!showHidden) list = list.filter(item => !folded(item));
+        const along = item => (item.unlocked ? -1 : item.progress ? item.progress.now / item.progress.max : 0);
+        if (sort === "unlocked") list = [...list].sort((a, b) => (b.unlocked - a.unlocked) || (b.time - a.time) || (a.order - b.order));
+        else if (sort === "closest") list = [...list].sort((a, b) => (along(b) - along(a)) || (a.order - b.order));
+        return { list, hidden };
+    }
+
+    // What to work toward next: of the achievements still locked and not
+    // hidden, the one furthest along its count, else the first in Steam's
+    // order. Null once every one is unlocked; while only hidden ones are left,
+    // `achievement` is null and `hidden` says how many.
+    function steamNext(game) {
+        const locked = (game?.achievements || []).filter(item => !item.unlocked);
+        if (!locked.length) return null;
+        const visible = locked.filter(item => !item.hidden);
+        const counted = visible.filter(item => item.progress && item.progress.now > 0)
+            .sort((a, b) => (b.progress.now / b.progress.max - a.progress.now / a.progress.max) || (a.order - b.order));
+        return { achievement: counted[0] || visible[0] || null, locked: locked.length, hidden: locked.length - visible.length };
+    }
+
+    // A Steam game's last session's unlocks, found as lastSessionUnlocks finds
+    // RetroAchievements'. Newest first.
+    function steamSessionUnlocks(game, lastPlayed, options) {
+        const timed = (game?.achievements || []).filter(item => item.unlocked && item.time > 0)
+            .map(item => ({ item, at: item.time * 1000 }));
+        return newestSession(timed, lastPlayed, options);
+    }
+
+    // Steam's Unix seconds as RetroAchievements writes times (UTC), so both
+    // read the same through formatRaTime and raWhen; "" for none.
+    function steamTimeText(seconds) {
+        const value = count(seconds);
+        return value ? new Date(value * 1000).toISOString().slice(0, 19).replace("T", " ") : "";
+    }
+
+    // The image token Maestro asks for an icon by: the app id and the file.
+    function steamIconToken(id, icon) {
+        return STEAM_ID.test(id) && STEAM_ICON.test(icon) ? `s:${id.slice(3)}/${icon}` : "";
+    }
+
     global.ASCSGames = {
         raBarClass, raUnlocks, raBarParts, EMULATORS, systemName, formatDuration, formatLastPlayed, formatPlayedAt, parseLocal, displayTitle, sortGames,
         filterGames, totalsByEmulator, gameFromWindowTitle, parseRetroAchievements, rankPercentile, titleKey, imageToken,
@@ -821,6 +955,8 @@
         gameNoteKey, playingTitle, nowShown, sessionSince, sessionStamp,
         parseRaTime, cleanZone, formatRaTime, raWhen,
         playDays, parseRaCompletion, sameConsole, matchRaIds, libraryAchievements, raTimeDue, allDeviceTotals, gamesBefore, splitTime, raTitleKey,
-        dropStaleCovers, raRecentPlayed, otherDeviceGames, raSyncText
+        dropStaleCovers, raRecentPlayed, otherDeviceGames, raSyncText,
+        parseSteamSummary, steamProgress, steamLibraryAchievements, parseSteamGame, steamCounts, filterSteamAchievements,
+        steamNext, steamSessionUnlocks, steamTimeText, steamIconToken
     };
 })(globalThis);

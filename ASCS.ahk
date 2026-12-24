@@ -15,7 +15,7 @@ Suspend(true)
 
 ; ==========================================
 ; AEOLIONWARE SUPER COMMAND SYSTEM
-; Version 2.21.0
+; Version 2.22.0
 ; ==========================================
 
 #Include webview\WebViewToo.ahk
@@ -25,7 +25,7 @@ Suspend(true)
 ; GLOBAL VARIABLES
 ; ==========================================
 
-global ASCS_Version := "2.21.0"
+global ASCS_Version := "2.22.0"
 global ASCS_App := ""
 global ASCS_WindowIcon := 0
 global ASCS_IconPath := A_ScriptDir "\frontend\assets\ascs.ico"
@@ -121,6 +121,11 @@ global ASCS_RaPlaytimes := 0           ; 2.20.0: game id -> Map(seconds, at), re
 global ASCS_RaSyncedAt := 0            ; 2.20.0: when the last whole Sync now ended, Unix seconds, read with the times
 global ASCS_RaSync := 0                ; 2.20.0: Sync now while it runs: Map(state, queue, done, total, stop…), else 0
 global ASCS_RaSyncGap := 2000          ; 2.20.0: ms from one game's reply to Sync now's next ask
+global ASCS_SteamAch := 0             ; 2.22.0: Steam achievements as read, and the work on them (SteamAchievements.ahk)
+global ASCS_SteamAchFile := ASCS_DataDir "\steam-achievements.txt"
+global ASCS_SteamAchSlice := 2500     ; 2.22.0: entries of Steam's files read a timer tick
+global ASCS_SteamImageQueue := []      ; 2.22.0: Steam achievement icons asked for, and their folder
+global ASCS_SteamImageFolder := ASCS_DataDir "\steam-images"
 global ASCS_HttpRequests := Map()
 global ASCS_PsoSession := 0
 global ASCS_PsoStarting := false       ; 2.14.0: Super + M4 is switching to the headphones
@@ -1400,6 +1405,12 @@ WebMessageTable() {
     table["StopRaSync"] := ["empty", StopRaSync, "Rejected StopRaSync payload."]
     ; 2.20.0: the play log's last 15 days, for the activity chart.
     table["GetPlayLog"] := ["empty", SendPlayLog, "Rejected GetPlayLog payload."]
+    ; 2.22.0: Steam's achievements, read from its own files: every library
+    ; game's count, and one game's list by its app id.
+    table["GetSteamAchievements"] := ["D)^(refresh)?$", SendSteamAchievements, "Rejected GetSteamAchievements payload."]
+    table["GetSteamGame"] := ["D)^[1-9]\d{0,9}$", SendSteamGame, "Rejected GetSteamGame payload."]
+    ; Their icons, up to 20 a message, each "s:<app id>/<file>.jpg".
+    table["GetSteamImages"] := ["D)^s:[1-9]\d{0,9}/[0-9A-Za-z_-]{1,96}\.jpg(,s:[1-9]\d{0,9}/[0-9A-Za-z_-]{1,96}\.jpg){0,19}$", SendSteamImages, "Rejected GetSteamImages payload."]
     table["RefreshRaPicture"] := ["none", RefreshRaPicture]
     table["GetRaImages"] := [600, SendRaImages]
     table["GetCalendarState"] := ["none", SendCalendarState]
@@ -1602,6 +1613,7 @@ SendNotice(message) => SendToFrontend('{"type":"notice","message":' JsonQuote(me
 #Include lib\features\Games.ahk
 #Include lib\features\PlayLog.ahk
 #Include lib\features\RaTimes.ahk
+#Include lib\features\SteamAchievements.ahk
 #Include lib\features\Sounds.ahk
 #Include lib\features\Calendar.ahk
 #Include lib\features\PhoneSync.ahk

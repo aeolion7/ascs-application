@@ -5350,6 +5350,7 @@
                 const MB = 1024 * 1024;
                 const storage = { type: "storage", limitMB: 500, limits: [100, 250, 500, 1000], caches: [
                     { id: "images", bytes: 460 * MB, files: 1121, limit: 500 * MB },
+                    { id: "steamImages", bytes: 2 * MB, files: 800, limit: 500 * MB },
                     { id: "almanac", bytes: 446000, files: 2 },
                     { id: "forecast", bytes: 0, files: 0 }] };
                 storageState = null;
@@ -5360,12 +5361,12 @@
                 checks.push(["Storage's messages are allowlisted", ["GetStorage", "SetCacheLimit", "ClearCache"].filter(type => !new Set(window.SMOKE_ALLOWLIST || []).has(type))]);
                 handleWebMessage({ data: storage });
                 const storageRows = [...$("storageRows").querySelectorAll(".storage-row")];
-                checks.push(["a row for each cache", storageRows.map(row => row.querySelector("strong").textContent).join() === "RetroAchievements images,Wikipedia almanac,Forecast" ? [] : [storageRows.length]]);
+                checks.push(["a row for each cache", storageRows.map(row => row.querySelector("strong").textContent).join() === "RetroAchievements images,Steam achievement icons,Wikipedia almanac,Forecast" ? [] : [storageRows.length]]);
                 checks.push(["the images against their limit", storageRows[0]?.querySelector("small").textContent === "1,121 images · 460.0 MB of 500 MB" ? [] : [storageRows[0]?.querySelector("small").textContent]]);
                 const storageFill = storageRows[0]?.querySelector(".metric-track > span");
                 checks.push(["on a bar, gold past 90%", storageFill?.style.width === "92%" && storageFill.classList.contains("is-high") && storageRows[0].querySelector(".metric-track").getAttribute("aria-valuenow") === "92" ? [] : [storageFill?.style.width]]);
-                checks.push(["only the image cache has a bar", storageRows.slice(1).every(row => !row.querySelector(".metric-track")) ? [] : ["a bar"]]);
-                checks.push(["an empty cache can't be cleared", storageRows[2]?.querySelector("button").disabled && !storageRows[0]?.querySelector("button").disabled ? [] : ["clearable"]]);
+                checks.push(["only the image caches have bars", storageRows[1]?.querySelector(".metric-track") && storageRows.slice(2).every(row => !row.querySelector(".metric-track")) ? [] : ["bars wrong"]]);
+                checks.push(["an empty cache can't be cleared", storageRows[3]?.querySelector("button").disabled && !storageRows[0]?.querySelector("button").disabled ? [] : ["clearable"]]);
                 checks.push(["the limits are offered, with the one that's set chosen", [...$("storageLimit").options].map(option => option.textContent).join() === "100 MB,250 MB,500 MB,1 GB" && $("storageLimit").value === "500" && !$("storageLimit").disabled ? [] : [$("storageLimit").value]]);
                 messages.length = 0;
                 $("storageLimit").value = "1000";

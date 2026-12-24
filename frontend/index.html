@@ -44,6 +44,7 @@
   <link rel="stylesheet" href="styles/65-2.19.0-last-played.css">
   <link rel="stylesheet" href="styles/66-2.20.0-play.css">
   <link rel="stylesheet" href="styles/67-2.21.0-polish.css">
+  <link rel="stylesheet" href="styles/68-2.22.0-steam-achievements.css">
 </head>
 <body>
   <div class="app-shell">
@@ -54,7 +55,7 @@
           <span>Aeolionware</span>
           <strong>Maestro</strong>
         </span>
-        <span id="sidebarVersion" hidden>Maestro <span>2.21.0</span></span>
+        <span id="sidebarVersion" hidden>Maestro <span>2.22.0</span></span>
       </div>
 
       <nav class="primary-nav" aria-label="Pages">
@@ -625,6 +626,7 @@
         <div id="gamesAchievementsPanel" role="tabpanel" aria-labelledby="gamesTabAchievements" hidden>
           <div class="ra-heading">
             <h2 id="achievementsHeading">RetroAchievements</h2>
+            <div class="achievement-sources" id="achievementSources" role="group" aria-label="Achievements from" hidden><button class="ra-award-tab" type="button" data-source="ra" aria-pressed="true">RetroAchievements</button><button class="ra-award-tab" type="button" data-source="steam" aria-pressed="false">Steam</button></div>
             <span class="ra-actions"><small class="ra-updated" id="raUpdated"></small><button class="secondary" type="button" id="raProfile" hidden>Profile</button><button class="secondary icon-action" type="button" id="refreshAchievements" aria-label="Refresh" title="Refresh from RetroAchievements" hidden><svg data-icon="restart"></svg></button></span>
           </div>
           <div id="gamesAchievements" class="games-achievements"></div>
@@ -2053,7 +2055,7 @@
           </section>
           <section class="module" aria-labelledby="prefStorageTitle">
             <div class="module-head"><h2 id="prefStorageTitle">Storage</h2></div>
-            <ul class="storage-rows" id="storageRows" data-placeholder="list" data-placeholder-count="3"></ul>
+            <ul class="storage-rows" id="storageRows" data-placeholder="list" data-placeholder-count="4"></ul>
             <label class="settings-field" for="storageLimit"><span>Image cache limit</span><select id="storageLimit" disabled></select><small>Past the limit, the images shown least recently are removed.</small></label>
           </section>
           <section class="module phone-sync" id="prefPhone" aria-labelledby="prefPhoneTitle">
@@ -2463,6 +2465,7 @@
   <script src="keymapview.js"></script>
   <script src="almanacview.js"></script>
   <script src="gamesview.js"></script>
+  <script src="steamview.js"></script>
   <script src="powerview.js"></script>
   <script src="app.js"></script>
   <script src="soundsview.js"></script>

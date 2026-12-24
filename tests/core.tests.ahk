@@ -4,16 +4,18 @@
 #Warn All, StdOut
 #Warn LocalSameAsGlobal, Off   ; test-level variables are globals here
 
-; Unit tests for lib\ASCS.Core.ahk, (2.14.2) lib\features\SavedItems.ahk and
-; (2.20.0) lib\features\RaTimes.ahk, which write files: each runs on a folder
-; of its own in %TEMP%, removed after, with the page, the log and the site
-; caught here. Run through tests\run-tests.ps1, or:
+; Unit tests for lib\ASCS.Core.ahk, (2.14.2) lib\features\SavedItems.ahk,
+; (2.20.0) lib\features\RaTimes.ahk and (2.22.0) lib\features\SteamAchievements.ahk,
+; which write files: each runs on a folder of its own in %TEMP%, removed after,
+; with the page, the log, the site and (2.22.0) Steam's folder stood in for
+; here. Run through tests\run-tests.ps1, or:
 ;   AutoHotkey64.exe tests\core.tests.ahk <results-file>
 ; Writes "PASS n FAIL m" plus one line per failure; exit code 1 on failure.
 
 #Include %A_ScriptDir%\..\lib\ASCS.Core.ahk
 #Include %A_ScriptDir%\..\lib\features\SavedItems.ahk
 #Include %A_ScriptDir%\..\lib\features\RaTimes.ahk
+#Include %A_ScriptDir%\..\lib\features\SteamAchievements.ahk
 
 global Passed := 0
 global Failures := []
@@ -586,6 +588,30 @@ ids := HidKeyIds("VID_2DC8&PID_3109&MI_00")
 Equal("USB HID ids", ControllerKey(ids["vid"], ids["pid"]), "2DC8:3109")
 Equal("no ids in other keys", HidKeyIds("ACPI\PNP0303"), 0)
 
+; Stand-ins for SteamAchievements.ahk (2.22.0): Steam's folder (one of the
+; tests' own), its account, the library, and what Games.ahk gives it.
+global ASCS_SteamAch := 0, ASCS_SteamAchSlice := 2500, ASCS_GameIndex := Map()
+global SteamRoot := A_Temp "\maestro-core-tests-steam", ASCS_SteamAchFile := SteamRoot "\steam-achievements.txt"
+SteamFolder() => SteamRoot
+SteamNewestAccount(steam) => Map("account", "42", "config", "")
+FileStamp(path) => FileExist(path) ? FileGetTime(path, "M") "/" FileGetSize(path) : "missing"
+HasValue(list, value) {
+    for item in list
+        if (item = value)
+            return true
+    return false
+}
+; Waits for the work on Steam's files to end.
+WaitSteamWork() {
+    start := A_TickCount
+    while (A_TickCount - start < 5000) {
+        if (!IsObject(ASCS_SteamAch) || !ASCS_SteamAch["busy"])
+            return true
+        Sleep(5)
+    }
+    return false
+}
+
 ; ------------------------------------------------------------ Steam app names (appinfo.vdf)
 HexToBuffer(hex) {
     buf := Buffer(StrLen(hex) // 2)
@@ -657,13 +683,37 @@ Equal("cache under the cap: only the partial write goes", JoinList(RaImagesToPru
 Equal("cache over the cap: least recently used go first, down to the target", JoinList(RaImagesToPrune(cacheFiles, 1000, 800)), "b-9.png.tmp,b-1.png")
 Equal("cache far over the cap", JoinList(RaImagesToPrune(cacheFiles, 100, 0)), "b-9.png.tmp,b-1.png,i-2.png,b-3.png")
 Equal("empty cache", RaImagesToPrune([], 100, 50).Length, 0)
+; 2.22.0: Steam's achievement icons: the address is built here, on Steam's
+; image server, from a token whose app id and file are checked.
+steamIcon := SteamAchievementImage("s:220/hl2_get_crowbar.jpg")
+Equal("Steam icon address", steamIcon["url"], "https://shared.akamai.steamstatic.com/community_assets/images/apps/220/hl2_get_crowbar.jpg")
+Equal("Steam icon cache file", steamIcon["file"], "220-hl2_get_crowbar.jpg")
+Equal("a hashed Steam icon", SteamAchievementImage("s:1112890/bce51bcb6137158e2413a60fe2e8fb03dbaa3364.jpg")["file"], "1112890-bce51bcb6137158e2413a60fe2e8fb03dbaa3364.jpg")
+Throws("a Steam icon with a path rejected", () => SteamAchievementImage("s:220/../x.jpg"), "Invalid")
+Throws("a Steam icon in a folder rejected", () => SteamAchievementImage("s:220/a/b.jpg"), "Invalid")
+Throws("a Steam icon with a host rejected", () => SteamAchievementImage("s:220/x.jpg@evil.example"), "Invalid")
+Throws("a Steam icon that isn't a JPEG rejected", () => SteamAchievementImage("s:220/x.png"), "Invalid")
+Throws("a Steam icon with no app rejected", () => SteamAchievementImage("s:0/x.jpg"), "Invalid")
+Throws("a Steam icon with a query rejected", () => SteamAchievementImage("s:220/x.jpg?y=1"), "Invalid")
+Throws("a Steam icon's name past 96 characters rejected", () => SteamAchievementImage("s:220/" StrRepeat("a", 97) ".jpg"), "Invalid")
+Throws("a RetroAchievements token isn't a Steam icon", () => SteamAchievementImage("b:250336"), "Invalid")
+Equal("Steam icon cache files", IsSteamImageCacheFile("220-hl2_get_crowbar.jpg") && IsSteamImageCacheFile("220-x.jpg.tmp"), true)
+Equal("anything else in its folder is left alone", IsSteamImageCacheFile("b-1.png") || IsSteamImageCacheFile("220-..\x.jpg") || IsSteamImageCacheFile("notes.txt") || IsSteamImageCacheFile("220-x.jpg.bak"), false)
+Equal("and a Steam icon isn't a RetroAchievements image", IsRaImageCacheFile("220-x.jpg"), false)
+steamCacheFiles := [
+    CacheEntry("220-a.jpg", 400, "20261103120000"),
+    CacheEntry("220-b.jpg", 400, "20250101000000"),
+    CacheEntry("b-1.png", 99999, "20000101000000"),
+    CacheEntry("400-c.jpg.tmp", 10, "20261103120000")
+]
+Equal("Steam's icons trimmed as the images are, their own files only", JoinList(ImagesToPrune(steamCacheFiles, 600, 400, IsSteamImageCacheFile)), "400-c.jpg.tmp,220-b.jpg")
 ; 2.9.0: Preferences › Storage.
 Equal("every offered limit is accepted", IsRaImageCacheLimit("100") && IsRaImageCacheLimit("250") && IsRaImageCacheLimit("500") && IsRaImageCacheLimit("1000"), true)
 Equal("an unoffered limit isn't", IsRaImageCacheLimit("300") || IsRaImageCacheLimit("0500"), false)
 Equal("junk limits aren't", IsRaImageCacheLimit("") || IsRaImageCacheLimit("1e3") || IsRaImageCacheLimit("-100") || IsRaImageCacheLimit("100000"), false)
 Equal("trimming goes to four-fifths", RaImageCacheTarget(500 * 1048576), 400 * 1048576)
-Equal("the three caches are known", IsStorageCacheId("images") && IsStorageCacheId("almanac") && IsStorageCacheId("forecast"), true)
-Equal("anything else isn't, in any case", IsStorageCacheId("Images") || IsStorageCacheId("") || IsStorageCacheId("data") || IsStorageCacheId("images|almanac"), false)
+Equal("the four caches are known", IsStorageCacheId("images") && IsStorageCacheId("steamImages") && IsStorageCacheId("almanac") && IsStorageCacheId("forecast"), true)
+Equal("anything else isn't, in any case", IsStorageCacheId("Images") || IsStorageCacheId("steamimages") || IsStorageCacheId("") || IsStorageCacheId("data") || IsStorageCacheId("images|almanac"), false)
 Equal("an almanac feed is the almanac's", IsAlmanacCacheFile("2026-11-16-featured.json") && IsAlmanacCacheFile("2026-11-16-holidays.json"), true)
 Equal("other files there aren't", IsAlmanacCacheFile("notes.json") || IsAlmanacCacheFile("2026-11-16-featured.json.bak") || IsAlmanacCacheFile("..\2026-11-16-featured.json"), false)
 
@@ -2508,6 +2558,252 @@ StartRaSync()
 Equal("sync button: not set up", LastSent(), '{"type":"raSync","state":"error","done":0,"total":0,"synced":' syncedBefore ',"message":"RetroAchievements isn`'t set up"}')
 RaUser := "Lion"
 try DirDelete(RaDir, true)
+
+; ------------------------------------------------------------ Steam achievements (2.22.0)
+; Binary KeyValues built for the tests: KvHex([[key, value], ...]), a table as
+; a nested Array, a string as type 0x01 and an integer as 0x02; KvFile adds the
+; end that closes the file.
+Utf8Hex(text) {
+    size := StrPut(text, "UTF-8")
+    bytes := Buffer(size)
+    StrPut(text, bytes, "UTF-8")
+    hex := ""
+    Loop size - 1
+        hex .= Format("{:02x}", NumGet(bytes, A_Index - 1, "UChar"))
+    return hex
+}
+Int32Hex(number) {
+    hex := ""
+    Loop 4
+        hex .= Format("{:02x}", (number >> (8 * (A_Index - 1))) & 0xFF)
+    return hex
+}
+KvHex(entries) {
+    hex := ""
+    for pair in entries {
+        if (pair[2] is Array)
+            hex .= "00" Utf8Hex(pair[1]) "00" KvHex(pair[2]) "08"
+        else if (Type(pair[2]) = "Integer")
+            hex .= "02" Utf8Hex(pair[1]) "00" Int32Hex(pair[2])
+        else
+            hex .= "01" Utf8Hex(pair[1]) "00" Utf8Hex(pair[2]) "00"
+    }
+    return hex
+}
+KvFile(entries) => HexToBuffer(KvHex(entries) "08")
+KvDump(table) {
+    text := ""
+    for key, value in table
+        text .= key "=" (value is Map ? "{" KvDump(value) "}" : value) ";"
+    return text
+}
+KvRead(data, budget := 1000000, maxEntries := 1000000) {
+    reader := SteamKvReader(data, data.Size, maxEntries)
+    Loop 100000
+        if reader.Read(budget)
+            break
+    return reader
+}
+WriteBytes(path, data) {
+    handle := FileOpen(path, "w")
+    handle.RawWrite(data, data.Size)
+    handle.Close()
+}
+
+; The string reader: native, and byte by byte where the bytes aren't UTF-8.
+text := HexToBuffer("61626300646500")
+cursor := 0
+Equal("steam: a string to its NUL", ReadCStringFast(text, text.Size, &cursor) "|" cursor, "abc|4")
+Equal("steam: the next string after it", ReadCStringFast(text, text.Size, &cursor) "|" cursor, "de|7")
+cursor := 0
+Equal("steam: a string with no NUL reads as none, to the end", ReadCStringFast(text, 3, &cursor) "|" cursor, "|3")
+
+; The reader: every type, both ends, and a file read in slices as in one go.
+kinds := HexToBuffer("01730061626300" "026900feffffff" "0366000000c03f" "04700007000000" "06630001020304"
+    . "077500ffffffffffffffff" "0a6c00feffffffffffffff" "007400" "016b007600" "08" "0b")
+reader := KvRead(kinds)
+Check("steam: every type reads", !reader.damaged)
+Equal("steam: string, int32, float, pointer, color", reader.root["s"] "|" reader.root["i"] "|" reader.root["f"] "|" reader.root["p"] "|" reader.root["c"], "abc|-2|1.5|7|67305985")
+Equal("steam: uint64 and int64", reader.root["u"] "|" reader.root["l"], "-1|-2")
+Equal("steam: a table, and 0x0B ends the file", reader.root["t"]["k"], "v")
+Equal("steam: keys keep their case", reader.root.Has("S"), false)
+whole := KvDump(KvRead(kinds).root)
+Equal("steam: read 1 entry a slice, the same as in one go", KvDump(KvRead(kinds, 1).root), whole)
+sliced := SteamKvReader(kinds, kinds.Size)
+Equal("steam: a slice that doesn't reach the end says so", sliced.Read(2) "|" sliced.done, "0|0")
+Equal("steam: an empty file is read, and holds nothing", KvRead(Buffer(0)).damaged "|" KvRead(Buffer(0)).root.Count, "0|0")
+for name, hex in Map("an unknown type", "05610000" "08", "a key with no NUL", "016b", "a number past the end", "026b000100",
+        "a string past the end", "016b00616263", "a table still open", "0074000161006200")
+    Check("steam: damaged by " name, KvRead(HexToBuffer(hex)).damaged)
+deep := "", deepEnd := ""
+Loop 63
+    deep .= "006100", deepEnd .= "08"
+Check("steam: 63 tables deep is read", !KvRead(HexToBuffer(deep deepEnd "08")).damaged)
+Check("steam: 64 deep is damaged", KvRead(HexToBuffer(deep "006100" deepEnd "08" "08")).damaged)
+Check("steam: more entries than allowed is damaged", KvRead(KvFile([["a", 1], ["b", 2], ["c", 3]]), 100, 2).damaged)
+Check("steam: as many as allowed isn't", !KvRead(KvFile([["a", 1], ["b", 2]]), 100, 2).damaged)
+badText := KvRead(HexToBuffer("016b0041ff4200" "016e004f4b00" "08"))
+Equal("steam: bytes that aren't UTF-8 are read byte by byte, and the next entry follows", badText.damaged "|" StrLen(badText.root["k"]) "|" badText.root["n"], "0|3|OK")
+
+; A schema and its unlocks, as Steam writes them.
+hexIcon := "0123456789abcdef0123456789abcdef01234567.jpg"
+steamSchema := [["100", [["gamename", "Test Quest"], ["version", "3"], ["stats", [
+    ["1", [["type", "ACHIEVEMENTS"], ["id", 1], ["bits", [
+        ["0", [["name", "FIRST"], ["display", [["name", [["french", "Premiers pas"], ["english", "First Steps"]]],
+            ["desc", [["english", "Finish the`ttutorial"]]], ["hidden", 0], ["icon", hexIcon], ["icon_gray", "fedcba9876543210fedcba9876543210fedcba98.jpg"]]]]],
+        ["10", [["name", "TENTH"], ["display", [["name", "Plain Name"], ["desc", "Plain desc"], ["hidden", 1],
+            ["icon", "ep1_old_style.jpg"], ["icon_gray", "..\escape.jpg"]]]]],
+        ["2", [["name", "KILLS"], ["display", [["name", [["french", "Seulement"]]]]],
+            ["progress", [["min_val", 0], ["max_val", 50], ["value", [["operation", "statvalue"], ["operand1", "Kills"]]]]]]],
+        ["3", [["name", "BADPROGRESS"], ["bit", 5], ["display", [["name", [["english", "Counted Wrong"]]]]],
+            ["progress", [["min_val", 0], ["max_val", 9], ["value", [["operation", "statvalue"], ["operand1", "Nothing"]]]]]]],
+        ["4", "not a table"],
+        ["40", [["name", "TOOFAR"]]]]]]],
+    ["3", [["type", "INT"], ["name", "Kills"], ["min", 0]]],
+    ["2", [["type", "4"], ["bits", [
+        ["0", [["name", "SECOND_STAT"], ["display", [["name", [["english", "Other Stat"]]]]]]],
+        ["1", [["name", "SAME_BIT"], ["bit", 0]]]]]]],
+    ["x", [["bits", [["0", [["name", "NOT_A_STAT"]]]]]]]]]]]]
+steamUnlocks := [["cache", [["crc", 123], ["PendingChanges", 0],
+    ["1", [["data", 1 | 32 | 1024 | 1048576], ["AchievementTimes", [["0", 1700000000], ["5", 1700000500], ["10", 1700000100], ["20", 1700000900]]]]],
+    ["2", [["data", 0]]],
+    ["3", [["data", 37]]]]]]
+schema := SteamSchemaAchievements(KvRead(KvFile(steamSchema)).root, 100)
+keys := ""
+for item in schema["achievements"]
+    keys .= item["key"] "@" item["stat"] ":" item["bit"] " "
+Equal("steam: achievements in Steam's order, by stat then bit, numerically", keys, "FIRST@1:0 KILLS@1:2 BADPROGRESS@1:5 TENTH@1:10 SECOND_STAT@2:0 ")
+Equal("steam: the game's name", schema["title"], "Test Quest")
+first := schema["achievements"][1], kills := schema["achievements"][2], tenth := schema["achievements"][4]
+Equal("steam: English, whatever the order of languages", first["name"], "First Steps")
+Equal("steam: a description as one line", first["desc"], "Finish the tutorial")
+Equal("steam: the first language when there's no English", kills["name"], "Seulement")
+Equal("steam: a name kept as plain text", tenth["name"] "|" tenth["desc"], "Plain Name|Plain desc")
+Equal("steam: hidden", first["hidden"] "|" tenth["hidden"], "0|1")
+Equal("steam: icons by file name, an older game's named too", first["icon"] "|" tenth["icon"], hexIcon "|ep1_old_style.jpg")
+Equal("steam: an icon name that's a path is left out", tenth["gray"], "")
+Equal("steam: progress toward the game's own stat", kills["progress"]["stat"] "|" kills["progress"]["min"] "|" kills["progress"]["max"], "3|0|50")
+Equal("steam: progress toward a stat it doesn't have is left out", schema["achievements"][3]["progress"], 0)
+Equal("steam: a schema for another app holds nothing", SteamSchemaAchievements(KvRead(KvFile(steamSchema)).root, 200)["achievements"].Length, 0)
+game := SteamAchievementsWithUnlocks(schema, SteamUserStats(KvRead(KvFile(steamUnlocks)).root))
+Equal("steam: possible, unlocked and the newest, a bit with no achievement left out", game["possible"] "|" game["unlocked"] "|" game["newest"], "5|3|1700000500")
+Equal("steam: what's unlocked, and when", first["unlocked"] "|" first["time"] "|" kills["unlocked"] "|" tenth["time"], "1|1700000000|0|1700000100")
+Equal("steam: the count toward one", kills["now"], 37)
+newest := ""
+for item in SteamNewestUnlocks(game["achievements"], 2)
+    newest .= item["key"] " "
+Equal("steam: the newest unlocks, newest first", newest, "BADPROGRESS TENTH ")
+everything := SteamAchievementsWithUnlocks(SteamSchemaAchievements(KvRead(KvFile(steamSchema)).root, 100),
+    SteamUserStats(KvRead(KvFile([["cache", [["1", [["data", -1]]]]]])).root))
+Equal("steam: data -1 is every bit, unlocked with no time kept", everything["unlocked"] "|" everything["newest"] "|" everything["achievements"][1]["time"], "4|0|0")
+Equal("steam: no unlocks file, nothing unlocked", SteamAchievementsWithUnlocks(SteamSchemaAchievements(KvRead(KvFile(steamSchema)).root, 100), Map())["unlocked"], 0)
+
+; What's kept, and the page's summary and list.
+recent := []
+for item in SteamNewestUnlocks(game["achievements"], 12)
+    recent.Push(Map("time", item["time"], "icon", item["icon"], "name", item["name"]))
+keptGames := Map("100", Map("schemaStamp", "20261222120000/5000", "userStamp", "missing", "possible", 5, "unlocked", 3, "newest", 1700000500, "recent", recent),
+    "7", Map("schemaStamp", "20261222120000/10", "userStamp", "20261222120001/20", "possible", 0, "unlocked", 0, "newest", 0, "recent", []))
+keptText := SteamAchievementsText("42", keptGames)
+Equal("steam: what's kept, read back", SteamAchievementsText("42", ParseSteamAchievementsText(keptText, "42")), keptText)
+Equal("steam: another account's isn't read", ParseSteamAchievementsText(keptText, "43").Count, 0)
+for name, line in Map("a stamp that isn't one", "game`t9`tyesterday`tmissing`t1`t0`t0", "more unlocked than possible", "game`t9`tmissing`tmissing`t1`t2`t0",
+        "an app id that isn't one", "game`t9a`tmissing`tmissing`t1`t0`t0", "a field short", "game`t9`tmissing`tmissing`t1`t0")
+    Equal("steam: kept line left out: " name, ParseSteamAchievementsText("maestro steam achievements 1`t42`n" line "`n", "42").Count, 0)
+for name, line in Map("an icon that's a path", "unlock`t9`t5`t..\x.jpg`tName", "a name too long", "unlock`t9`t5`t-`t" StrReplace(Format("{:161}", ""), " ", "n"),
+        "a game not kept", "unlock`t8`t5`t-`tName")
+    Equal("steam: kept unlock left out: " name, ParseSteamAchievementsText("maestro steam achievements 1`t42`ngame`t9`tmissing`tmissing`t1`t1`t5`n" line "`n", "42")["9"]["recent"].Length, 0)
+summary := SteamAchievementsJson(keptGames, 1700001000)
+Equal("steam: the summary, games with achievements and the newest unlocks", summary,
+    '{"type":"steamAchievements","state":"ok","games":{"st:100":[5,3,1700000500]},"recent":[["st:100",1700000500,"Counted Wrong",""],'
+    . '["st:100",1700000100,"Plain Name","ep1_old_style.jpg"],["st:100",1700000000,"First Steps","' hexIcon '"]],"at":1700001000}')
+list := SteamGameJson("100", game, 1700002000)
+Check("steam: the list starts with the game", InStr(list, '{"type":"steamGame","id":"st:100","title":"Test Quest","updated":1700002000,"achievements":[{"key":"FIRST","name":"First Steps"') = 1)
+Check("steam: a locked achievement counted toward", InStr(list, '{"key":"KILLS","name":"Seulement","desc":"","hidden":false,"icon":"","gray":"","unlocked":false,"time":0,"progress":[37,50]}'))
+Check("steam: a hidden one, unlocked", InStr(list, '"name":"Plain Name","desc":"Plain desc","hidden":true,"icon":"ep1_old_style.jpg","gray":"","unlocked":true,"time":1700000100}'))
+
+; The feature, on a Steam folder of the tests' own: a game in the library with
+; its two files, one in the library with none, and another account's unlocks.
+try DirDelete(SteamRoot, true)
+DirCreate(SteamRoot "\appcache\stats")
+statsDir := SteamRoot "\appcache\stats"
+WriteBytes(statsDir "\UserGameStatsSchema_100.bin", KvFile(steamSchema))
+WriteBytes(statsDir "\UserGameStats_42_100.bin", KvFile(steamUnlocks))
+WriteBytes(statsDir "\UserGameStats_99_100.bin", KvFile([["cache", [["1", [["data", -1]]]]]]))
+ASCS_GameIndex := Map("st:100", Map(), "st:200", Map(), "ra:5", Map())
+ASCS_SteamAch := 0, ASCS_SteamAchSlice := 3    ; a file read over many ticks
+Sent := []
+SendSteamAchievements("")
+Check("steam: the first look ends", WaitSteamWork())
+summaries := SentOfType("steamAchievements")
+Equal("steam: nothing kept yet, so one summary, once read", summaries.Length, 1)
+Check("steam: the game's count, this account's unlocks", summaries.Length && InStr(summaries[1], '"games":{"st:100":[5,3,1700000500]}'))
+kept := FileExist(ASCS_SteamAchFile) ? FileRead(ASCS_SteamAchFile, "UTF-8") : ""
+Check("steam: kept with the files' stamps", InStr(kept, "game`t100`t" FileStamp(statsDir "\UserGameStatsSchema_100.bin") "`t" FileStamp(statsDir "\UserGameStats_42_100.bin") "`t5`t3`t1700000500`n"))
+Equal("steam: a game Steam has no list for isn't kept", InStr(kept, "game`t200"), 0)
+Sent := []
+SendSteamAchievements("refresh")
+WaitSteamWork()
+Equal("steam: unchanged, the kept summary alone is sent", SentOfType("steamAchievements").Length, 1)
+ASCS_SteamAch := 0
+Sent := []
+SendSteamAchievements("")
+Check("steam: a new session sends what was kept, at once", Sent.Length && InStr(Sent[1], '"st:100":[5,3,1700000500]'))
+WaitSteamWork()
+; Asked before the library is built: an empty summary, then the build fills it.
+FileDelete(ASCS_SteamAchFile)
+ASCS_SteamAch := 0, ASCS_GameIndex := Map()
+Sent := []
+SendSteamAchievements("")
+WaitSteamWork()
+Check("steam: asked before the library, an empty summary is still sent", SentOfType("steamAchievements").Length = 1 && InStr(LastSent(), '"games":{}'))
+; Just after start-up the page shows games from its kept list before the
+; library is built: a list asked for then waits for the build, not refused.
+Sent := []
+SendSteamGame("100")
+Equal("steam: a list asked for before the library is built waits", Sent.Length, 0)
+ASCS_GameIndex := Map("st:100", Map(), "st:200", Map(), "ra:5", Map())
+SteamAchievementsLibraryBuilt()
+WaitSteamWork()
+Check("steam: once the library is built, its games are read", InStr(LastSent(), '"st:100":[5,3,1700000500]'))
+Check("steam: and the list asked for meanwhile is sent", SentOfType("steamGame").Length = 1 && InStr(SentOfType("steamGame")[1], '"id":"st:100","title":"Test Quest"'))
+Equal("steam: nothing is left waiting", ASCS_SteamAch["waiting"].Length, 0)
+Sent := []
+SendSteamGame("100")
+Check("steam: one game's list is read", WaitSteamWork())
+lists := SentOfType("steamGame")
+Check("steam: its list is sent, as of its unlocks file", lists.Length = 1 && InStr(lists[1], '"id":"st:100","title":"Test Quest","updated":' SteamFileUnix(statsDir "\UserGameStats_42_100.bin") ','))
+Sent := []
+SendSteamGame("300")
+Equal("steam: a game not in the library isn't read", LastSent(), '{"type":"steamGame","id":"st:300","error":"This game isn`'t in the library."}')
+SendSteamGame("200")
+WaitSteamWork()
+Equal("steam: a library game Steam has no list for", LastSent(), '{"type":"steamGame","id":"st:200","error":"Steam has no achievements on this PC for this game."}')
+; While the game runs: its unlocks change, and the summary and its open list follow.
+Sent := []
+CheckSteamAchievementsLive("100")
+Equal("steam: unchanged unlocks, nothing read", ASCS_SteamAch["busy"] "|" Sent.Length, "0|0")
+steamUnlocks[1][2][4] := ["2", [["data", 1], ["AchievementTimes", [["0", 1700000200]]]]]
+WriteBytes(statsDir "\UserGameStats_42_100.bin", KvFile(steamUnlocks))
+CheckSteamAchievementsLive("100")
+WaitSteamWork()
+Check("steam: changed unlocks, the summary follows", SentOfType("steamAchievements").Length = 1 && InStr(SentOfType("steamAchievements")[1], '"st:100":[5,4,1700000500]'))
+Check("steam: and so does the list the page has", SentOfType("steamGame").Length = 1 && InStr(SentOfType("steamGame")[1], '"key":"SECOND_STAT"'))
+CheckSteamAchievementsLive("999")
+Equal("steam: a game not kept isn't looked at", ASCS_SteamAch["busy"], false)
+; A damaged list: logged, kept as none so it isn't read again, and out of the summary.
+WriteBytes(statsDir "\UserGameStatsSchema_100.bin", HexToBuffer("007300016b00"))
+Sent := [], Logged := []
+SendSteamAchievements("")
+WaitSteamWork()
+Check("steam: a damaged list is logged", InStr(LastLogged(), "app 100's files couldn't be read"))
+Check("steam: and left out of the summary", InStr(LastSent(), '"games":{}'))
+Check("steam: and kept as none", InStr(FileRead(ASCS_SteamAchFile, "UTF-8"), "game`t100`t" FileStamp(statsDir "\UserGameStatsSchema_100.bin") "`t" FileStamp(statsDir "\UserGameStats_42_100.bin") "`t0`t0`t0"))
+DirDelete(statsDir, true)
+SendSteamAchievements("")
+Equal("steam: no stats folder, no Steam achievements", LastSent(), '{"type":"steamAchievements","state":"none"}')
+ASCS_SteamAch := 0, ASCS_SteamAchSlice := 2500
+try DirDelete(SteamRoot, true)
 
 SameBytes(a, b) {
     if (a.Size != b.Size)

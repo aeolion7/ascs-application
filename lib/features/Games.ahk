@@ -375,6 +375,9 @@ BuildGameLibrary() {
     }
 
     ASCS_GameIndex := index
+    ; 2.22.0: once the page has asked for Steam's achievements, the library's
+    ; Steam games are looked at again (their files' stamps), new ones too.
+    try SteamAchievementsLibraryBuilt()
     if (misses || fresh.Count != files.Count)
         GameFilesWrite(fresh)
     return "[" json "]"
@@ -625,18 +628,26 @@ SteamFolder() {
     return RegExMatch(path, "i)^[A-Z]:\\") && DirExist(path) ? path : ""
 }
 
-; The play-time file of the account that used Steam most recently, parsed
-; once and kept until it changes.
-CachedSteamPlaytime(steam) {
-    global ASCS_GameListCache
-    newest := "", newestTime := ""
+; The account that used Steam most recently: Map(account, config), its
+; userdata folder's name (its account id) and its localconfig.vdf; "" if none.
+; 2.22.0: Steam's achievement files are that account's too.
+SteamNewestAccount(steam) {
+    newest := "", newestTime := "", account := ""
     Loop Files steam "\userdata\*", "D" {
         if !RegExMatch(A_LoopFileName, "^\d{1,12}$")
             continue
         file := A_LoopFileFullPath "\config\localconfig.vdf"
         if FileExist(file) && StrCompare(FileGetTime(file, "M"), newestTime) > 0
-            newest := file, newestTime := FileGetTime(file, "M")
+            newest := file, newestTime := FileGetTime(file, "M"), account := A_LoopFileName
     }
+    return Map("account", account, "config", newest)
+}
+
+; The play-time file of the account that used Steam most recently, parsed
+; once and kept until it changes.
+CachedSteamPlaytime(steam) {
+    global ASCS_GameListCache
+    newest := SteamNewestAccount(steam)["config"]
     if (newest = "")
         return Map()
     stamp := FileStamp(newest)
@@ -1503,9 +1514,13 @@ SendGamesLive() {
     names := ProcessNames()
     running := RunningGameApps(names)
     playing := ""
-    for item in CurrentlyPlaying(running, names)
+    for item in CurrentlyPlaying(running, names) {
         playing .= (playing = "" ? "" : ",") '{"emulator":' JsonQuote(item["emulator"]) ',"title":' JsonQuote(item["title"])
             . (item["id"] != "" ? ',"id":' JsonQuote(item["id"]) : "") ',"since":' item["since"] '}'
+        ; 2.22.0: a running Steam game's unlocks, looked at again (one file's stamp).
+        if (item["emulator"] = "steam" && RegExMatch(item["id"], "^st:(\d{1,10})$", &steamApp))
+            try CheckSteamAchievementsLive(steamApp[1])
+    }
     apps := ""
     for name, state in running
         apps .= (apps = "" ? "" : ",") JsonQuote(name) ":" (state ? "true" : "false")
@@ -1749,6 +1764,8 @@ SendRetroAchievementsText(kind, text) {
 ;   check   check(text) throws, with its own message, at a reply it won't take
 ;   detail  true: Windows' own message when the request can't be made, rather
 ;           than "request failed"; only for an address that carries no key
+;   accept  the Accept header, for a reply that isn't JSON or a PNG (2.22.0:
+;           Steam's icons are JPEGs)
 
 HttpGetAsync(name, url, onDone, maxBytes := 2000000, binary := false, options := 0) {
     global ASCS_HttpRequests, ASCS_Version
@@ -1766,7 +1783,7 @@ HttpGetAsync(name, url, onDone, maxBytes := 2000000, binary := false, options :=
         ; the client, as Wikimedia's API policy asks, without the owner's email
         ; address: the owner's choice in 2.0.0 (one request a day per feed).
         request.SetRequestHeader("User-Agent", "Maestro/" ASCS_Version " (Aeolionware)")
-        request.SetRequestHeader("Accept", binary ? "image/png" : "application/json")
+        request.SetRequestHeader("Accept", options.Has("accept") ? options["accept"] : binary ? "image/png" : "application/json")
         request.Send()
         ASCS_HttpRequests[name] := Map("request", request, "started", A_TickCount, "done", onDone, "max", maxBytes, "binary", binary, "options", options)
         SetTimer(PollHttpRequests, 250)
@@ -1988,5 +2005,116 @@ SendRaImage(token, path) {
     data := ReadImageAsDataUri(path)
     if (data != "")
         try ASCS_App.PostWebMessageAsString("RAIMG`n" token "`n" data)
+}
+
+; ---- Steam achievement icons (2.22.0)
+; The one thing fetched for Steam's achievements: each icon the page shows,
+; asked by token ("s:220/name.jpg"). Maestro validates the token, builds the
+; address on Steam's image server itself, and keeps each icon in
+; data\steam-images, so each is downloaded once. Only JPEGs under 256 KB are
+; kept. At most four downloads run at once; kept icons are sent one per tick.
+; The folder shares the image cache limit (Preferences > Storage), measured
+; on its own.
+
+SendSteamImages(content) {
+    global ASCS_SteamImageQueue
+    for token in StrSplit(content, ",") {
+        if (A_Index > 20 || ASCS_SteamImageQueue.Length >= 400)
+            break
+        try {
+            SteamAchievementImage(token)        ; validates
+            ASCS_SteamImageQueue.Push(token)
+        }
+    }
+    if ASCS_SteamImageQueue.Length
+        SetTimer(PumpSteamImages, 20)
+}
+
+PumpSteamImages() {
+    global ASCS_SteamImageQueue, ASCS_SteamImageFolder, ASCS_HttpRequests
+    if !ASCS_SteamImageQueue.Length {
+        SetTimer(PumpSteamImages, 0)
+        return
+    }
+    token := ASCS_SteamImageQueue[1]
+    image := SteamAchievementImage(token)
+    path := ASCS_SteamImageFolder "\" image["file"]
+    if FileExist(path) {
+        ASCS_SteamImageQueue.RemoveAt(1)
+        ; Marked as recently used (at most once a day), for the cache limit.
+        try {
+            if (SubStr(FileGetTime(path, "M"), 1, 8) != SubStr(A_Now, 1, 8))
+                FileSetTime(A_Now, path, "M")
+        }
+        SendSteamImage(token, path)
+        return
+    }
+    downloads := 0
+    for name in ASCS_HttpRequests
+        if (SubStr(name, 1, 11) = "steamimage ")
+            downloads++
+    if (downloads >= 4)
+        return                                  ; wait for a free slot
+    ASCS_SteamImageQueue.RemoveAt(1)
+    if ASCS_HttpRequests.Has("steamimage " token)
+        return
+    HttpGetAsync("steamimage " token, image["url"], SteamImageDownloaded.Bind(token, path), 262144, true,
+        Map("type", "image/jpeg", "accept", "image/jpeg"))
+}
+
+SteamImageDownloaded(token, path, ok, result) {
+    global ASCS_SteamImageFolder
+    if !ok {
+        WriteLog("Steam achievement icon " token " unavailable: " result)
+        return
+    }
+    ; Kept only if it really is a JPEG (its first three bytes).
+    if (result.Size < 3 || NumGet(result, 0, "UChar") != 0xFF || NumGet(result, 1, "UChar") != 0xD8 || NumGet(result, 2, "UChar") != 0xFF) {
+        WriteLog("Steam achievement icon " token " was not a JPEG; discarded.")
+        return
+    }
+    try {
+        DirCreate(ASCS_SteamImageFolder)
+        handle := FileOpen(path ".tmp", "w")
+        handle.RawWrite(result, result.Size)
+        handle.Close()
+        FileMove(path ".tmp", path, 1)
+        SendSteamImage(token, path)
+        SetTimer(PruneSteamImageCache, -5000)   ; once the batch settles
+    } catch as err
+        WriteLog("Steam achievement icon " token " not kept: " err.Message)
+}
+
+SendSteamImage(token, path) {
+    global ASCS_App
+    data := ReadImageAsDataUri(path)
+    if (data != "")
+        try ASCS_App.PostWebMessageAsString("STIMG`n" token "`n" data)
+}
+
+; Keeps data\steam-images under the image cache limit; deletes only files named
+; as Maestro names Steam's icons.
+PruneSteamImageCache() {
+    global ASCS_SteamImageFolder, ASCS_RaImageCacheLimit, ASCS_RaImageCacheTarget
+    if !DirExist(ASCS_SteamImageFolder)
+        return
+    files := []
+    try {
+        Loop Files ASCS_SteamImageFolder "\*.*", "F"
+            files.Push(Map("name", A_LoopFileName, "size", A_LoopFileSize, "time", A_LoopFileTimeModified))
+    } catch as err {
+        WriteLog("Steam achievement icons not read: " err.Message)
+        return
+    }
+    removed := 0, failed := 0
+    for name in ImagesToPrune(files, ASCS_RaImageCacheLimit, ASCS_RaImageCacheTarget, IsSteamImageCacheFile) {
+        try {
+            FileDelete(ASCS_SteamImageFolder "\" name)
+            removed++
+        } catch
+            failed++
+    }
+    if (removed || failed)
+        WriteLog("Steam achievement icons trimmed: " removed " file(s) removed" (failed ? ", " failed " could not be" : "") ".")
 }
 

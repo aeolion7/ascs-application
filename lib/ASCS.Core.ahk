@@ -2254,6 +2254,368 @@ SteamCommonName(buffer, position, limit, v29, nameKey, commonKey) {
     return ""
 }
 
+; ------------------------------------------------------------ Steam achievements (2.22.0)
+; Steam keeps each game's achievements in appcache\stats, in binary KeyValues:
+; UserGameStatsSchema_<app>.bin lists them (a name and description in each
+; language, which are hidden, their icons' file names, and for some the stat
+; that counts toward one), and UserGameStats_<account>_<app>.bin says which
+; are unlocked (a bit each in a stat's "data") and when (its AchievementTimes,
+; Unix seconds). Each entry is a type byte and a null-terminated key, then its
+; value; 0x00 opens a table, and 0x08 (0x0B in some files) closes one.
+
+; ReadCString's string, read natively: StrGet stops at the NUL, and the bytes
+; it took must end on that NUL with nothing replaced, else (bytes that aren't
+; UTF-8) ReadCString reads it a byte at a time. On Steam's largest schema here
+; (1.3 MB) a walk took 78 ms this way and 250 ms with ReadCString.
+ReadCStringFast(data, limit, &cursor) {
+    if (cursor >= limit)
+        return ""
+    text := StrGet(data.Ptr + cursor, limit - cursor, "UTF-8")
+    ending := cursor + StrPut(text, "UTF-8") - 1
+    if (ending < limit && NumGet(data, ending, "UChar") = 0 && !InStr(text, Chr(0xFFFD))) {
+        cursor := ending + 1
+        return text
+    }
+    return ReadCString(data, limit, &cursor)
+}
+
+; Reads binary KeyValues a slice at a time, so a large file never holds the
+; thread: Read(entries) takes up to that many entries and returns true once the
+; file is read, or found damaged (.damaged, and the tree left empty: a type it
+; doesn't know, a string or number running past the end, tables 64 deep, more
+; than maxEntries entries, or a table still open at the end). Tables are Maps,
+; whose keys are case-sensitive as Steam's are; numbers are integers, or
+; floats for type 0x03.
+class SteamKvReader {
+    __New(data, size, maxEntries := 1000000) {
+        this.data := data, this.size := Min(size, data.Size), this.position := 0
+        this.root := Map(), this.tables := [this.root]
+        this.entries := 0, this.maxEntries := maxEntries
+        this.done := false, this.damaged := false
+    }
+
+    Read(budget) {
+        if this.done
+            return true
+        data := this.data, size := this.size, position := this.position, tables := this.tables
+        Loop budget {
+            if (position >= size)
+                return this.Finish(tables.Length > 1)
+            kind := NumGet(data, position, "UChar"), position++
+            if (kind = 0x08 || kind = 0x0B) {
+                if (tables.Length = 1)
+                    return this.Finish(false)
+                tables.Pop()
+                continue
+            }
+            start := position
+            key := ReadCStringFast(data, size, &position)
+            if (position <= start || NumGet(data, position - 1, "UChar") != 0)
+                return this.Finish(true)
+            this.entries += 1
+            if (this.entries > this.maxEntries)
+                return this.Finish(true)
+            table := tables[tables.Length]
+            switch kind {
+                case 0x00:
+                    if (tables.Length >= 64)
+                        return this.Finish(true)
+                    inner := Map()
+                    table[key] := inner
+                    tables.Push(inner)
+                case 0x01:
+                    start := position
+                    value := ReadCStringFast(data, size, &position)
+                    if (position <= start || NumGet(data, position - 1, "UChar") != 0)
+                        return this.Finish(true)
+                    table[key] := value
+                case 0x02, 0x04, 0x06:
+                    if (position + 4 > size)
+                        return this.Finish(true)
+                    table[key] := NumGet(data, position, "Int"), position += 4
+                case 0x03:
+                    if (position + 4 > size)
+                        return this.Finish(true)
+                    table[key] := NumGet(data, position, "Float"), position += 4
+                case 0x07, 0x0A:
+                    if (position + 8 > size)
+                        return this.Finish(true)
+                    table[key] := NumGet(data, position, "Int64"), position += 8
+                default:
+                    return this.Finish(true)
+            }
+        }
+        this.position := position
+        return false
+    }
+
+    Finish(damaged) {
+        this.done := true, this.damaged := damaged, this.data := 0
+        if damaged
+            this.root := Map()
+        return true
+    }
+}
+
+; A table's keys that are numbers (stat ids, bits), in numeric order.
+SteamKvNumbered(table) {
+    keys := ""
+    for key in table
+        if RegExMatch(key, "^\d{1,9}$")
+            keys .= (keys = "" ? "" : "`n") key
+    return keys = "" ? [] : StrSplit(Sort(keys, "N"), "`n")
+}
+
+; A schema's text as one line: the English, else the first language it has.
+SteamKvText(value, cap) {
+    if (value is Map) {
+        found := ""
+        if (value.Has("english") && !IsObject(value["english"]))
+            found := value["english"]
+        else
+            for language, text in value
+                if (!IsObject(text) && text != "") {
+                    found := text
+                    break
+                }
+        value := found
+    }
+    if IsObject(value)
+        return ""
+    return SubStr(Trim(RegExReplace(String(value), "[\x00-\x1F\x7F]+", " ")), 1, cap)
+}
+
+; An icon is kept only as a plain file name (40 hex digits, or a name of
+; letters, digits, _ and -, as Valve's older games have), never a path.
+SteamIconName(display, field) {
+    name := display.Has(field) && !IsObject(display[field]) ? String(display[field]) : ""
+    return RegExMatch(name, "i)^[0-9a-z_-]{1,96}\.jpg$") ? name : ""
+}
+
+; The stat an achievement counts toward and the count it needs (min_val to
+; max_val), or 0; the stat is one of the game's own, by its name.
+SteamAchievementProgress(entry, counters) {
+    if !(entry.Has("progress") && entry["progress"] is Map)
+        return 0
+    progress := entry["progress"]
+    value := progress.Has("value") && progress["value"] is Map ? progress["value"] : Map()
+    operation := value.Has("operation") && !IsObject(value["operation"]) ? String(value["operation"]) : ""
+    stat := value.Has("operand1") && !IsObject(value["operand1"]) ? String(value["operand1"]) : ""
+    low := progress.Has("min_val") && IsInteger(progress["min_val"]) ? Integer(progress["min_val"]) : 0
+    high := progress.Has("max_val") && IsInteger(progress["max_val"]) ? Integer(progress["max_val"]) : 0
+    if (operation != "statvalue" || !counters.Has(stat) || high <= low || high - low > 1000000000)
+        return 0
+    return Map("stat", Integer(counters[stat]), "min", low, "max", high)
+}
+
+; A game's achievements from its schema's tree, in Steam's order (by stat, then
+; bit): Map(title, achievements), each a Map of stat, bit, key (its API name),
+; name, desc, hidden, icon, gray (its locked icon) and progress (0, or what
+; SteamAchievementProgress gives).
+SteamSchemaAchievements(root, appid) {
+    result := Map("title", "", "achievements", [])
+    appid := String(appid)
+    game := root.Has(appid) ? root[appid] : 0
+    if !(game is Map)
+        return result
+    if game.Has("gamename")
+        result["title"] := SteamKvText(game["gamename"], 160)
+    stats := game.Has("stats") && game["stats"] is Map ? game["stats"] : Map()
+    counters := Map()
+    for id, stat in stats
+        if (stat is Map && !stat.Has("bits") && stat.Has("name") && !IsObject(stat["name"]) && RegExMatch(id, "^\d{1,9}$"))
+            counters[String(stat["name"])] := id
+    seen := Map(), list := result["achievements"]
+    for id in SteamKvNumbered(stats) {
+        stat := stats[id]
+        if !(stat is Map && stat.Has("bits") && stat["bits"] is Map)
+            continue
+        bits := stat["bits"]
+        for key in SteamKvNumbered(bits) {
+            entry := bits[key]
+            if !(entry is Map)
+                continue
+            bit := entry.Has("bit") && IsInteger(entry["bit"]) ? Integer(entry["bit"]) : Integer(key)
+            if (bit < 0 || bit > 31 || seen.Has(id ":" bit))
+                continue
+            seen[id ":" bit] := true
+            display := entry.Has("display") && entry["display"] is Map ? entry["display"] : Map()
+            hidden := display.Has("hidden") && !IsObject(display["hidden"]) ? display["hidden"] : 0
+            item := Map("stat", Integer(id), "bit", bit,
+                "key", entry.Has("name") ? SteamKvText(entry["name"], 128) : "",
+                "name", display.Has("name") ? SteamKvText(display["name"], 160) : "",
+                "desc", display.Has("desc") ? SteamKvText(display["desc"], 400) : "",
+                "hidden", IsInteger(hidden) && Integer(hidden) = 1,
+                "icon", SteamIconName(display, "icon"), "gray", SteamIconName(display, "icon_gray"),
+                "progress", SteamAchievementProgress(entry, counters))
+            if (item["name"] = "")
+                item["name"] := item["key"] != "" ? item["key"] : "Achievement " (list.Length + 1)
+            list.Push(item)
+            if (list.Length >= 5000)
+                return result
+        }
+    }
+    return result
+}
+
+; A game's stats from its unlocks file's tree: Map(stat id -> Map(data, times)),
+; where data is the stat's value (for achievements, a bit each) and times maps
+; a bit to when it was unlocked.
+SteamUserStats(root) {
+    stats := Map()
+    cache := root.Has("cache") && root["cache"] is Map ? root["cache"] : Map()
+    for id, block in cache {
+        if !(block is Map && RegExMatch(id, "^\d{1,9}$") && block.Has("data") && IsInteger(block["data"]))
+            continue
+        times := Map()
+        if (block.Has("AchievementTimes") && block["AchievementTimes"] is Map)
+            for bit, at in block["AchievementTimes"]
+                if (RegExMatch(bit, "^\d{1,2}$") && IsInteger(at) && at > 0)
+                    times[Integer(bit)] := Integer(at)
+        stats[id] := Map("data", Integer(block["data"]), "times", times)
+    }
+    return stats
+}
+
+; The schema's achievements with what's unlocked: each gains unlocked, time
+; (0 when Steam kept none) and now (for one counted toward, its count so far,
+; from 0 to max - min). Returns Map(title, possible, unlocked, newest,
+; achievements).
+SteamAchievementsWithUnlocks(schema, stats) {
+    unlocked := 0, newest := 0
+    for item in schema["achievements"] {
+        block := stats.Has(String(item["stat"])) ? stats[String(item["stat"])] : 0
+        on := IsObject(block) && (((block["data"] & 0xFFFFFFFF) >> item["bit"]) & 1)
+        item["unlocked"] := on ? true : false
+        item["time"] := on && block["times"].Has(item["bit"]) ? block["times"][item["bit"]] : 0
+        item["now"] := 0
+        if IsObject(item["progress"]) {
+            counter := stats.Has(String(item["progress"]["stat"])) ? stats[String(item["progress"]["stat"])]["data"] : 0
+            item["now"] := Max(0, Min(counter, item["progress"]["max"]) - item["progress"]["min"])
+        }
+        if on {
+            unlocked++
+            newest := Max(newest, item["time"])
+        }
+    }
+    return Map("title", schema["title"], "possible", schema["achievements"].Length, "unlocked", unlocked,
+        "newest", newest, "achievements", schema["achievements"])
+}
+
+; The newest of the unlocked achievements, newest first: at most `count`.
+SteamNewestUnlocks(achievements, count) {
+    lines := ""
+    for index, item in achievements
+        if (item["unlocked"] && item["time"] > 0)
+            lines .= (lines = "" ? "" : "`n") Format("{:012d}|{:05d}", item["time"], index)
+    newest := []
+    if (lines = "")
+        return newest
+    for line in StrSplit(Sort(lines, "R"), "`n") {
+        newest.Push(achievements[Integer(SubStr(line, 14))])
+        if (newest.Length >= count)
+            break
+    }
+    return newest
+}
+
+; data\steam-achievements.txt: what Maestro last read of each Steam game's
+; achievements, so only a game whose files changed is read again. A header
+; with the account, then for each game, by its app id:
+;   game, app, schema's stamp, unlocks' stamp, possible, unlocked, newest
+;   unlock, app, time, icon (or -), name: its newest unlocks, at most 12
+; tab-separated. Read back line by line; a line that doesn't fit is left out.
+SteamAchievementsText(account, games) {
+    text := "maestro steam achievements 1`t" account "`n"
+    for app, game in games {
+        text .= "game`t" app "`t" game["schemaStamp"] "`t" game["userStamp"] "`t" game["possible"] "`t" game["unlocked"] "`t" game["newest"] "`n"
+        for unlock in game["recent"]
+            text .= "unlock`t" app "`t" unlock["time"] "`t" (unlock["icon"] = "" ? "-" : unlock["icon"]) "`t" unlock["name"] "`n"
+    }
+    return text
+}
+
+ParseSteamAchievementsText(text, account) {
+    games := Map()
+    lines := StrSplit(text, "`n", "`r")
+    if (!lines.Length || lines[1] !== "maestro steam achievements 1`t" account)
+        return games
+    for line in lines {
+        if (A_Index = 1 || line = "")
+            continue
+        field := StrSplit(line, "`t")
+        if (field[1] == "game" && field.Length = 7 && RegExMatch(field[2], "^\d{1,10}$")
+            && SteamStampValid(field[3]) && SteamStampValid(field[4]) && RegExMatch(field[5], "^\d{1,4}$")
+            && RegExMatch(field[6], "^\d{1,4}$") && RegExMatch(field[7], "^\d{1,10}$")
+            && Integer(field[6]) <= Integer(field[5]) && games.Count < 5000)
+            games[field[2]] := Map("schemaStamp", field[3], "userStamp", field[4], "possible", Integer(field[5]),
+                "unlocked", Integer(field[6]), "newest", Integer(field[7]), "recent", [])
+        else if (field[1] == "unlock" && field.Length = 5 && games.Has(field[2]) && RegExMatch(field[3], "^\d{1,10}$")
+            && (field[4] == "-" || RegExMatch(field[4], "i)^[0-9a-z_-]{1,96}\.jpg$"))
+            && field[5] != "" && StrLen(field[5]) <= 160 && games[field[2]]["recent"].Length < 12)
+            games[field[2]]["recent"].Push(Map("time", Integer(field[3]), "icon", field[4] == "-" ? "" : field[4], "name", field[5]))
+    }
+    return games
+}
+
+; A file's stamp as FileStamp makes it (modified time / size), or "missing".
+SteamStampValid(stamp) => stamp == "missing" || RegExMatch(stamp, "^\d{14}/\d{1,12}$")
+
+; The page's summary: each game with achievements, by its library id, as
+; [possible, unlocked, newest unlock], and the newest unlocks of all, newest
+; first (at most 12), as [id, time, name, icon].
+SteamAchievementsJson(games, checkedAt) {
+    list := "", events := ""
+    for app, game in games {
+        if !game["possible"]
+            continue
+        list .= (list = "" ? "" : ",") JsonQuote("st:" app) ":[" game["possible"] "," game["unlocked"] "," game["newest"] "]"
+        for index, unlock in game["recent"]
+            events .= (events = "" ? "" : "`n") Format("{:012d}|{}|{}", unlock["time"], app, index)
+    }
+    recent := ""
+    if (events != "")
+        for line in StrSplit(Sort(events, "R"), "`n") {
+            part := StrSplit(line, "|")
+            unlock := games[part[2]]["recent"][Integer(part[3])]
+            recent .= (recent = "" ? "" : ",") "[" JsonQuote("st:" part[2]) "," unlock["time"] "," JsonQuote(unlock["name"]) "," JsonQuote(unlock["icon"]) "]"
+            if (A_Index >= 12)
+                break
+        }
+    return '{"type":"steamAchievements","state":"ok","games":{' list '},"recent":[' recent '],"at":' checkedAt '}'
+}
+
+; One game's list for the page: each achievement in Steam's order, and for one
+; counted toward, [its count so far, the count it needs].
+SteamGameJson(app, game, updated) {
+    items := ""
+    for item in game["achievements"]
+        items .= (items = "" ? "" : ",") '{"key":' JsonQuote(item["key"]) ',"name":' JsonQuote(item["name"])
+            . ',"desc":' JsonQuote(item["desc"]) ',"hidden":' (item["hidden"] ? "true" : "false")
+            . ',"icon":' JsonQuote(item["icon"]) ',"gray":' JsonQuote(item["gray"])
+            . ',"unlocked":' (item["unlocked"] ? "true" : "false") ',"time":' item["time"]
+            . (IsObject(item["progress"]) ? ',"progress":[' item["now"] "," (item["progress"]["max"] - item["progress"]["min"]) "]" : "") "}"
+    return '{"type":"steamGame","id":' JsonQuote("st:" app) ',"title":' JsonQuote(game["title"]) ',"updated":' updated
+        . ',"achievements":[' items ']}'
+}
+
+; Steam achievement icons by token: "s:<app id>/<file>", the file as the game's
+; schema names it (SteamIconName's rule). Returns Map(url, file); the address is
+; always built here, on Steam's image server, and the cache file name from the
+; app id and the file. Steam's older address (cdn.akamai.steamstatic.com/
+; steamcommunity/public/images/apps/) lacks newer games' icons; this one has
+; every icon tried, old names and new (2026-12-22).
+SteamAchievementImage(token) {
+    if RegExMatch(token, "i)^s:([1-9]\d{0,9})/([0-9a-z_-]{1,96}\.jpg)$", &m)
+        return Map("url", "https://shared.akamai.steamstatic.com/community_assets/images/apps/" m[1] "/" m[2], "file", m[1] "-" m[2])
+    throw Error("Invalid Steam achievement icon.")
+}
+
+; Only files named as Maestro names Steam's icons are counted, trimmed or cleared.
+IsSteamImageCacheFile(name) {
+    return RegExMatch(name, "i)^[1-9]\d{0,9}-[0-9a-z_-]{1,96}\.jpg(\.tmp)?$") > 0
+}
+
 ; RetroAchievements images by token: "b:<digits>" is a badge, "i:<digits>" a
 ; game icon, "u:<name>" a user's picture. Returns Map(url, file); the address is
 ; always built here, on media.retroachievements.org, and the cache file name
@@ -2798,10 +3160,14 @@ IsRaImageCacheFile(name) {
 ; YYYYMMDDHH24MISS of last use), returns the names to delete. Leftover .tmp
 ; files always go. If the images total more than `limit` bytes, the least
 ; recently used are removed until the total is at most `target`.
-RaImagesToPrune(files, limit, target) {
+RaImagesToPrune(files, limit, target) => ImagesToPrune(files, limit, target, IsRaImageCacheFile)
+
+; The same for any image cache (2.22.0: Steam's icons too); isOwn tells the
+; cache's own files from anything else in its folder, which is never touched.
+ImagesToPrune(files, limit, target, isOwn) {
     remove := [], keep := [], total := 0
     for file in files {
-        if !IsRaImageCacheFile(file["name"])
+        if !isOwn(file["name"])
             continue
         if (SubStr(file["name"], -4) = ".tmp") {
             remove.Push(file["name"])
@@ -3005,7 +3371,7 @@ RaImageCacheTarget(limitBytes) {
 
 ; The caches Storage lists and can clear.
 IsStorageCacheId(id) {
-    return id == "images" || id == "almanac" || id == "forecast"
+    return id == "images" || id == "steamImages" || id == "almanac" || id == "forecast"
 }
 
 ; A Wikipedia almanac feed Maestro wrote, as data\almanac\yyyy-MM-dd-kind.json.
